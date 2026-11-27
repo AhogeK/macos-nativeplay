@@ -17,6 +17,7 @@ final class SettingsPanel: NSVisualEffectView {
     private let motion = NSPopUpButton()
     private let motionNote = NSTextField(labelWithString: "")
     private let output = NSPopUpButton()
+    private let present = NSPopUpButton()
     private let contentNote = NSTextField(labelWithString: "")
     private let boost = NSButton(checkboxWithTitle: "HDR highlight boost (HDR stream only)", target: nil, action: nil)
     private let cleanup = NSButton(checkboxWithTitle: "Artifact clean-up", target: nil, action: nil)
@@ -70,6 +71,8 @@ final class SettingsPanel: NSVisualEffectView {
         motion.addItems(withTitles: InterpolationMode.allCases.map(\.displayName))
         output.addItems(withTitles: ["Native stream", "1440p (2K)", "2160p (4K)"])
         output.target = self; output.action = #selector(outputChanged)
+        present.addItems(withTitles: ["1 frame", "2 frames", "3 frames"])
+        present.target = self; present.action = #selector(presentChanged)
         motion.target = self; motion.action = #selector(motionChanged)
         chroma.addItems(withTitles: RenderView.ChromaFilter.allCases.map(\.displayName))
         chroma.target = self; chroma.action = #selector(chromaChanged)
@@ -117,6 +120,7 @@ final class SettingsPanel: NSVisualEffectView {
             row("Power", power, powerNote),
             row("Upscaler", upscaler, statusNote),
             row("Output", output, contentNote),
+            row("Present", present),
             row("Motion", motion, motionNote),
             row("Picture", aiGrade, aiStrength, sharpRow, look, boost, cleanup, compare),
             row("Monitor", hud, hudOpacity, hudNote),
@@ -166,6 +170,7 @@ final class SettingsPanel: NSVisualEffectView {
             }
         }
         output.selectItem(at: v.outputHeight == 2160 ? 2 : v.outputHeight == 1440 ? 1 : 0)
+        present.selectItem(at: v.frameLatency - 1)
         let heavy4K = v.outputHeight == 2160 && v.upscale == .neuralHQ
         contentNote.stringValue = "Content \(v.contentResolution)" + (heavy4K ? " · HQ 4K is heavy; use MetalFX/fast" : "")
         contentNote.toolTip = "Actual game-content resolution, not the size of the letterboxed drawable"
@@ -187,7 +192,7 @@ final class SettingsPanel: NSVisualEffectView {
             motionNote.stringValue = "60 fps: no extra frames"
         }
         motionNote.isHidden = false
-        upscaler.selectItem(withTitle: v.upscale.rawValue)
+        upscaler.selectItem(at: RenderView.Upscale.allCases.firstIndex(of: v.upscale) ?? 0)
         let running = v.activeScaler.isEmpty ? "starting" : "\(v.activeScaler) running"
         statusNote.stringValue = "\(v.streamHDR ? "HDR" : "SDR") stream · \(running)"
         statusNote.textColor = v.streamHDR ? .systemOrange : .secondaryLabelColor
@@ -225,7 +230,14 @@ final class SettingsPanel: NSVisualEffectView {
         done()
     }
     @objc private func upscalerChanged() {
-        if let t = upscaler.titleOfSelectedItem, let u = RenderView.Upscale(rawValue: t) { renderView?.setUpscale(u) }
+        let all = RenderView.Upscale.allCases
+        let i = upscaler.indexOfSelectedItem
+        guard i >= 0, i < all.count else { return }
+        renderView?.setUpscale(all[i])
+        done()
+    }
+    @objc private func presentChanged() {
+        renderView?.setFrameLatency(present.indexOfSelectedItem + 1)
         done()
     }
     @objc private func outputChanged() {

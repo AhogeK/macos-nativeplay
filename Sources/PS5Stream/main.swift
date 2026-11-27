@@ -46,6 +46,7 @@ struct Options {
     var buffered = false
     var outputHeight: Int?
     var upscale: RenderView.Upscale?
+    var frameLatency: Int?
     var builtinScreen = false
     var traceLatency = false
     var metalHUD = (UserDefaults.standard.object(forKey: "metalHUD") as? NSNumber)?.boolValue ?? true
@@ -75,6 +76,8 @@ struct Options {
                 case "bilinear": upscale = .bilinear
                 default: print("unknown upscaler \(value)")
                 }
+            case "--frame-latency":
+                frameLatency = it.next().flatMap { Int($0) }
             case "--screen":
                 if it.next() == "builtin" { builtinScreen = true }
             case "--bitrate": bitrate = it.next().flatMap { UInt32($0) } ?? bitrate
@@ -191,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.traceLatency = options.traceLatency
         if let h = options.outputHeight { view.setOutputHeight(h) }
         if let u = options.upscale { view.setUpscale(u) }
+        if let latency = options.frameLatency { view.setFrameLatency(latency) }
         let container = VideoContainer(video: view)
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1512, height: 850),

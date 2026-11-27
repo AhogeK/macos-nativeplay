@@ -182,7 +182,7 @@ private final class FrameTrace {
         self.generated = generated
     }
 }
-final class RenderView: NSView {
+final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     var onKey: ((UInt16, Bool) -> Void)?
     /// How the stream is enlarged (U cycles). Neural modes run FSRCNNX on luma for a sharp 2x frame;
     /// MetalFX/bilinear scale directly. Output resolution decides whether a 2x target exists.
@@ -196,6 +196,7 @@ final class RenderView: NSView {
     private(set) var chromaFilter = ChromaFilter(rawValue: UserDefaults.standard.string(forKey: "chromaFilter") ?? "") ?? .balanced
 
     private(set) var upscale = Upscale(rawValue: UserDefaults.standard.string(forKey: "upscale") ?? "") ?? .neuralHQ
+    private(set) var frameLatency = min(max((UserDefaults.standard.object(forKey: "frameLatency") as? NSNumber)?.intValue ?? 2, 1), 3)
     private var useMetalFX: Bool { upscale == .metalFX }
     private lazy var neuralHQ = NeuralUpscaler(device: device, network: fsrcnnxHQ)
     private lazy var neuralFast = NeuralUpscaler(device: device, network: fsrcnnxFast)
@@ -261,7 +262,8 @@ final class RenderView: NSView {
     /// CAS destination. Sharpening reads `outputTexture` and writes here, so neighbouring threads never
     /// see each other's partially sharpened pixels (an in-place read_write texture has no such ordering).
     private var sharpenTexture: MTLTexture?
-    private var link: CADisplayLink?
+    private var link: CAMetalDisplayLink?
+    private var lastTargetTimestamp: CFTimeInterval = 0
     private var layerIsHDR: Bool?
     private var warnedFormat = false
 
@@ -390,6 +392,7 @@ final class RenderView: NSView {
         metalLayer.framebufferOnly = true
         metalLayer.isOpaque = true
         metalLayer.contentsGravity = .resize
+        metalLayer.maximumDrawableCount = 3
         metalLayer.backgroundColor = NSColor.black.cgColor
         wantsLayer = true
         layer = metalLayer
@@ -435,9 +438,19 @@ final class RenderView: NSView {
                 self?.fullScreenChanged()
             }
         }
-        guard window != nil, link == nil else { return }
-        link = displayLink(target: self, selector: #selector(tick))
-        link?.add(to: .main, forMode: .common)
+        if window == nil {
+            link?.invalidate()
+            link = nil
+            return
+        }
+        guard link == nil, let window else { return }
+        let dl = CAMetalDisplayLink(metalLayer: metalLayer)
+        dl.delegate = self
+        dl.preferredFrameLatency = Float(frameLatency)
+        let hz = Float(window.screen?.maximumFramesPerSecond ?? 120)
+        dl.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, hz), maximum: hz, preferred: hz)
+        dl.add(to: .main, forMode: .common)
+        link = dl
     }
 
     // MARK: - Settings (keys and the settings panel both go through these)
@@ -451,6 +464,13 @@ final class RenderView: NSView {
         upscale = u
         UserDefaults.standard.set(u.rawValue, forKey: "upscale")
         print("render: upscaling with \(upscale.rawValue)")
+        onSettingsChanged?()
+    }
+    func setFrameLatency(_ value: Int) {
+        frameLatency = min(max(value, 1), 3)
+        UserDefaults.standard.set(frameLatency, forKey: "frameLatency")
+        link?.preferredFrameLatency = Float(frameLatency)
+        print("render: present latency \(frameLatency)")
         onSettingsChanged?()
     }
     func setInterpolation(_ mode: InterpolationMode) {
@@ -867,11 +887,15 @@ final class RenderView: NSView {
         return parts.joined(separator: " ")
     }
 
-    @objc private func tick(_ link: CADisplayLink) {
+    func metalDisplayLink(_ metalLink: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
         let tickAt = traceLatency ? CACurrentMediaTime() : 0
+        let refresh = lastTargetTimestamp > 0
+            ? max(update.targetTimestamp - lastTargetTimestamp, 0.001)
+            : 1.0 / Double(max(window?.screen?.maximumFramesPerSecond ?? 120, 1))
+        lastTargetTimestamp = update.targetTimestamp
         if !loggedDisplay, let screen = window?.screen {
             loggedDisplay = true
-            let hz = 1 / max(link.targetTimestamp - link.timestamp, 0.001)
+            let hz = 1 / max(refresh, 0.001)
             print(String(format: "display: %@ | link %.0f Hz (screen max %ld Hz) | EDR headroom now %.1fx, potential %.1fx, reference %.1fx | backing scale %.0f",
                          screen.localizedName, hz, screen.maximumFramesPerSecond,
                          screen.maximumExtendedDynamicRangeColorComponentValue,
@@ -884,7 +908,6 @@ final class RenderView: NSView {
         // from the last presentation instead of a fixed every-other-tick phase: a frame that lands
         // just after a consume tick otherwise waits a whole extra display refresh.
         if interpolating && interpolationMode == .fps60 && cadence.halfRate {
-            let refresh = max(link.targetTimestamp - link.timestamp, 0.001)
             let interval = max(refresh, 1.0 / 60.0)
             if CACurrentMediaTime() - lastPresentAt < interval - 0.001 { return }
         }
@@ -925,9 +948,10 @@ final class RenderView: NSView {
         prepare(srcW: srcW, srcH: srcH, outW: outW, outH: outH)
         guard let rgb = rgbTexture, let outTexture = outputTexture else { return }
         var out = outTexture
-        guard let drawable = metalLayer.nextDrawable(), let cb = queue.makeCommandBuffer() else {
+        let drawable = update.drawable
+        guard let cb = queue.makeCommandBuffer() else {
             noDrawable += 1
-            // No free drawable this refresh: keep the frame for the next one instead of losing it.
+            // No usable command buffer this refresh: keep the frame for the next one instead of losing it.
             lock.lock()
             pending.insert(frame, at: 0)
             lock.unlock()
