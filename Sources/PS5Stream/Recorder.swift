@@ -1,7 +1,7 @@
 // Records exactly what's on screen (R toggles) to ~/Movies, for demo clips and bug reports.
 //
 // Each presented frame is copied on the GPU into an 8-bit BT.709 frame and handed to the hardware HEVC
-// encoder with the time it was shown, so 120 fps sessions record at 120 fps. HDR frames are tone-mapped
+// encoder with the time it was shown, so the clip uses the screen's frame rate. HDR frames are tone-mapped
 // to SDR on the way (most players and sites show SDR), keeping the highlight boost's extra range as
 // brighter-but-not-clipped highlights. The per-second stats line is saved next to the video
 // (<name>.stats.txt) so captions can quote the real numbers.

@@ -73,7 +73,7 @@ final class SettingsPanel: NSVisualEffectView {
         motion.addItems(withTitles: InterpolationMode.allCases.map(\.displayName))
         output.addItems(withTitles: ["Native stream", "1440p (2K)", "2160p (4K)"])
         output.target = self; output.action = #selector(outputChanged)
-        present.addItems(withTitles: ["1 frame", "2 frames", "3 frames"])
+        present.addItems(withTitles: ["1 frame", "2 frames"])
         present.target = self; present.action = #selector(presentChanged)
         motion.target = self; motion.action = #selector(motionChanged)
         chroma.addItems(withTitles: RenderView.ChromaFilter.allCases.map(\.displayName))
@@ -176,7 +176,7 @@ final class SettingsPanel: NSVisualEffectView {
                     : "60 fps"
             case .max:
                 powerNote.stringValue = v.interpolating && v.cadence.halfRate
-                    ? "60 fps, \(v.interpolationMode == .fps120 ? "30→120" : "30→60") frame generation"
+                    ? "60 fps, 30→60 frame generation"
                     : "60 fps"
             }
         }
@@ -190,17 +190,13 @@ final class SettingsPanel: NSVisualEffectView {
         if !FrameInterpolator.isSupported {
             motionNote.stringValue = "Needs macOS 26"
         } else if v.interpolationMode == .off {
-            motionNote.stringValue = "30 fps: lowest aiming latency"
+            motionNote.stringValue = "Native stream"
         } else if v.power == .cool {
             motionNote.stringValue = "Not in Cool"
-        } else if v.interpolationMode == .fps120 && v.power != .max {
-            motionNote.stringValue = "120 fps needs Max"
-        } else if v.interpTooSlow {
-            motionNote.stringValue = "30 fps: frame generation too slow"
         } else if v.cadence.halfRate {
-            motionNote.stringValue = "30 → \(v.interpolationMode == .fps60 ? 60 : 120) fps"
+            motionNote.stringValue = "30 → 60 generated"
         } else {
-            motionNote.stringValue = "60 fps: no extra frames"
+            motionNote.stringValue = "60 fps native: no generation"
         }
         motionNote.isHidden = false
         upscaler.selectItem(at: RenderView.Upscale.allCases.firstIndex(of: v.upscale) ?? 0)

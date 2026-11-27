@@ -1,9 +1,9 @@
 // PS5Stream: PS5 Remote Play with GPU upscaling to the Mac's native panel resolution.
 //
-//   PS5Stream --host 192.168.1.20 [--hdr] [--bitrate 100000] [--resolution 1080|1440|2160] [--no-dualsense] [--windowed] [--interpolate off|60|120] [--chroma soft|balanced|sharp] [--buffered] [--on-quit ask|rest|keep] [--verbose] [--hud|--no-hud] [--hud-opacity 0.35]
+//   PS5Stream --host 192.168.1.20 [--hdr] [--bitrate 100000] [--resolution 1080|1440|2160] [--no-dualsense] [--windowed] [--interpolate off|60] [--chroma soft|balanced|sharp] [--buffered] [--on-quit ask|rest|keep] [--verbose] [--hud|--no-hud] [--hud-opacity 0.35]
 //   PS5Stream --file clip.mov          (offline test of the render pipeline)
 //
-// Keys: E cycles the power mode (Max, Balanced, Cool), U cycles the upscaler (Neural HQ, Neural fast, MetalFX, bilinear), I cycles frame generation (Off, 60, 120), H toggles the HDR highlight boost, D toggles artifact clean-up, C toggles split-screen compare, L toggles the enhanced look, G toggles the AI grade, R starts and stops recording, M toggles the microphone, S or Cmd-, shows the settings panel, Cmd-Q quits, Cmd-Ctrl-F full screen.
+// Keys: E cycles the power mode (Max, Balanced, Cool), U cycles the upscaler (Neural HQ, Neural fast, MetalFX, bilinear), I cycles frame generation (Native ↔ 30→60 generated), H toggles the HDR highlight boost, D toggles artifact clean-up, C toggles split-screen compare, L toggles the enhanced look, G toggles the AI grade, R starts and stops recording, M toggles the microphone, S or Cmd-, shows the settings panel, Cmd-Q quits, Cmd-Ctrl-F full screen.
 // Without a controller: arrows = d-pad, Return = cross, Esc = circle, P = PS, O = options, T = touchpad.
 
 import AVFoundation
@@ -213,6 +213,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("window: testing on built-in display \(screen.localizedName)")
         } else {
             window.center()
+        }
+        // First launch: match the panel instead of making the user discover the two settings.
+        // A 4K/Retina screen gets a 2160p MetalFX target; a 1440p external gets 1440p.
+        if options.outputHeight == nil,
+           UserDefaults.standard.object(forKey: "outputHeight") == nil,
+           let screen = builtInScreen() ?? NSScreen.main {
+            let pixelHeight = Int((screen.frame.height * screen.backingScaleFactor).rounded())
+            if pixelHeight >= 2000 {
+                view.setOutputHeight(2160)
+            } else if pixelHeight >= 1300 {
+                view.setOutputHeight(1440)
+            }
+            if options.upscale == nil,
+               UserDefaults.standard.object(forKey: "upscale") == nil,
+               view.outputHeight > 0 {
+                view.setUpscale(.metalFX)
+            }
         }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)

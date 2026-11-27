@@ -1,6 +1,6 @@
 # macos-nativeplay
 
-PS5 Remote Play as a native Mac app (**PS5Stream.app**). The PS5's 1080p60 HEVC stream is decoded in hardware, cleaned of compression artifacts, and rendered at the stream's own 1080p or a fixed 1440p/2160p target, with a neural network, MetalFX or Lanczos for the larger targets, and shown in SDR by default (HDR is opt-in) on an XDR display. On a 120 Hz screen it can also generate frames to 90 or 120 fps.
+PS5 Remote Play as a native Mac app (**PS5Stream.app**). The PS5's 1080p60 HEVC stream is decoded in hardware, cleaned of compression artifacts, and rendered at the stream's own 1080p or a fixed 1440p/2160p target, with a neural network, MetalFX or Lanczos for the larger targets, and shown in SDR by default (HDR is opt-in) on an XDR display. For a 30 fps source it can generate one in-between frame: 30→60, never 120.
 
 The connection and pairing use the library from [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) (a git submodule in `vendor/chiaki-ng`). The video, audio, input, controller feedback and rendering code is in `Sources/PS5Stream`.
 
@@ -33,15 +33,15 @@ Only the M5 Pro has been measured. The M5 family has neural accelerators in the 
 
 | Mac | Suggested settings | Notes |
 |---|---|---|
-| M5 Pro / M5 Max | Anything, including **Max** (60/120 fps frame generation + Neural HQ) | Measured on a 14" M5 Pro: Balanced ~5.5 ms, Cool ~3 ms of GPU work per frame. |
-| M5, M4 Pro / Max, M3 Max, M2 Max, M1 Max | **Balanced** (Neural HQ, 60 fps). Max may work on Max-class chips. | 60 fps frame generation from a 30 fps source costs ~15 ms per in-between at full 1080p and adds one frame of latency; 120 fps from 30 fps is more expensive and falls back to 60 when it cannot keep up. |
+| M5 Pro / M5 Max | Anything, including **Max** (30→60 frame generation + Neural HQ) | Measured on a 14" M5 Pro: Balanced ~5.5 ms, Cool ~3 ms of GPU work per frame. |
+| M5, M4 Pro / Max, M3 Max, M2 Max, M1 Max | **Balanced** (Neural HQ, 60 fps). Max may work on Max-class chips. | 30→60 frame generation from a 30 fps source costs ~15 ms per in-between at full 1080p and adds one frame of latency. Native 60 fps streams are never generated. |
 | M4, M3 Pro, M2 Pro, M1 Pro | **Cool** (Neural fast) or upscaler **MetalFX**; try Neural HQ and watch the GPU ms | Neural HQ is roughly 10–15 ms here, which leaves little headroom. |
 | M1, M2, M3 (base) | **Cool** with upscaler **MetalFX** or **Neural fast** | Clean-up (~0.5 ms) and highlight boost are cheap and fine on every Mac. |
 
 **Display**
 
 - **HDR and highlight boost** need an HDR display: the XDR screen on a 14"/16" MacBook Pro (M1 Pro and later), a Pro Display XDR, or another HDR monitor. On other screens, macOS tone-maps the HDR stream to SDR. SDR is the default (pass `--hdr` to opt in): it looks sharper at the same bitrate, and the PS5's HDR tone map is often worse.
-- **Frame generation** works on a 60 Hz display at **60 fps**, the default: for a 30 fps game it drops the repeated PS5 pictures and generates one full-resolution frame at phase 0.5, so the picture updates every display frame with one frame of added latency. The generated and real frames use the same upscaler, so sharpness does not alternate. A native 60 fps game is shown untouched. **120 fps** additionally needs a 120 Hz display (a 14"/16" MacBook Pro with ProMotion, or a 120 Hz external monitor) and adds more latency; both modes wait for the interpolation before showing the real frame, and 60 waits less.
+- **Frame generation** is only **30→60**: for a 30 fps game it drops the repeated PS5 pictures and generates one full-resolution frame at phase 0.5, so the picture updates every display frame with one frame of added latency. The generated and real frames use the same upscaler, so sharpness does not alternate. A native 60 fps game is shown untouched. There is no 90/120 generation; the on-screen rate never exceeds the real stream plus its optional in-between.
 - **SDR colour** is presented as sRGB, the same treatment chiaki's OpenGL renderer uses. Tagging BT.709 OETF pixels with CoreGraphics' ITU-R BT.709 space made it apply BT.1886 display gamma and crush near-black detail; an explicit BT.709→sRGB decode over-lifted shadows. sRGB keeps the original contrast and shadow detail.
 
 **Network**
@@ -96,6 +96,8 @@ You can close chiaki-ng after pairing. It doesn't need to run alongside PS5Strea
 3. If the PS5 is in rest mode, it wakes up. If your profile has a passcode and chiaki-ng doesn't have it saved, the app asks for it.
 4. The game appears. Press **S** to open the settings panel.
 
+On first launch the app picks a matching picture target: a Retina/4K display starts at **2160p + MetalFX**, a 1440p display at **1440p + MetalFX**, and a 1080p display at **Native stream**. Explicit CLI flags or a saved choice always win; change it under **Output**.
+
 To connect to a different PS5 address later, run:
 
 ```bash
@@ -115,8 +117,8 @@ Press **S** (or **⌘,**, or choose **Show/Hide Settings** from the menu bar) to
 | **Output** | **Native stream** renders the 1080p stream itself (1920×1080), not the window size. **1440p (2K)** and **2160p (4K)** render fixed 16:9 targets (2560×1440 or 3840×2160 for a 1080p stream). 1440p uses one Lanczos pass and skips the neural network. 2160p uses the selected upscaler; when Neural HQ produces exactly 2×, the extra Lanczos is skipped. On the internal 4112×2312 panel the final present still scales 4K to the window. **4K + Neural HQ is ~12 ms on a clean process; use MetalFX (~4 ms) or Neural fast (~6–7 ms) for more headroom.** |
 | **Sharpness** | Contrast-adaptive sharpening after scaling, 0–1 (default 0.5). Restores bite to edges and texture without halos; `K` toggles it. |
 | **Chroma** | How the quarter-resolution colour (4:2:0) is reconstructed. **Soft** is bilinear (most faithful), **Balanced** (default) is Catmull-Rom (crisp edges), **Sharp** is Lanczos2 (more bite, slight ringing). All use a 4×4 tap footprint; only the filter changes. |
-| **Frame generation** | Apple's VideoToolbox machine-learning interpolation, **Off / 60 / 120 fps** (default 60). **60** only generates for a 30 fps source: the PS5 sends each picture twice in its 60 fps stream, so repeats are dropped and one full-resolution phase-0.5 frame is generated, giving true 60 fps with one frame of added latency. A three-frame queue holds the generated/real pair plus the next arrival; when the display is late, a generated frame is dropped before a real one. Generation is rate-matched, so a game drifting between 30 and 40 fps does not produce 64–74 frames/s. Generated and real frames use the same upscaler. If the model is busy, that frame is shown without an in-between but still through the same serial queue, so it can never overtake an older frame (the earlier "rewind" bug). Once a game is identified as 30 fps, it stays 30→60 for the stream, so a 60 fps menu does not reset interpolation. A native 60 fps source is shown untouched. **120** additionally generates for 60 fps sources; 30 fps at 120 needs three full-resolution frames, is Max-only, and falls back to 60 when the model cannot keep up. 120 needs Max; 60 runs in Balanced and Max. |
-| **Present** | How far ahead `CAMetalDisplayLink` may acquire a drawable: **1**, **2** (default) or **3** frames. Lower values can reduce queued frames, but compositing still dominates here; measured 1 vs 2 made no difference. |
+| **Frame generation** | Apple's VideoToolbox machine-learning interpolation, **Native or 30→60** (default Native). It only generates for a 30 fps source: the PS5 sends each picture twice in its 60 fps stream, so repeats are dropped and one full-resolution phase-0.5 frame is generated, giving true 60 fps with one frame of added latency. A small queue holds the generated/real pair plus the next arrival; when the display is late, a generated frame is dropped before a real one. Generation is rate-matched, so a game drifting between 30 and 40 fps does not produce 64–74 frames/s. Generated and real frames use the same upscaler. If the model is busy, that frame is shown without an in-between but still through the same serial queue, so it can never overtake an older frame (the earlier "rewind" bug). Once a game is identified as 30 fps, it stays 30→60 for the stream. A native 60 fps source is shown untouched; no 90/120 mode. |
+| **Present** | How far ahead `CAMetalDisplayLink` may acquire a drawable: **1** or **2** (default) frames. `preferredFrameLatency` only accepts these two values; 3 is not a valid API option. Lower values can reduce queued frames, but compositing still dominates here. The trace line now reports `target-lead` (planned present minus callback) and `pres-lag` (actual present minus planned) so the remaining path is visible. |
 | **Performance HUD** | Apple's Metal HUD in the top-right: FPS, GPU time, frame interval, memory and Game Mode. The checkbox and opacity slider take effect at the next launch. |
 | **AI grade** | Off by default, with a strength slider (0–1.5×). A small neural network that shifts the picture's light and colour toward real camera footage: richer foliage and sky, warmer natural light, truer contrast. It adapts to each scene, but it only changes light and colour, so it can't smear or invent detail. About 1.5 ms per frame. Works with or without the enhanced look. |
 | **Enhanced look** | Off by default. A grade on the upscaled picture: more local contrast (depth in clouds, buildings and faces), richer muted colours, a gentle contrast curve and a faint cinematic tint. It's a colour grade of the video, not re-rendering, so it can't add detail or lighting the game didn't draw. Under 0.5 ms per frame. Try it with split screen (`C`) to see the difference. |
@@ -171,14 +173,14 @@ Pass options with `open -a PS5Stream --args <options>`, or run `/Applications/PS
 | `--bitrate <kbps>` | Stream bitrate, default `100000` (100 Mbit/s) |
 | `--no-dualsense` | Ask for plain rumble instead of DualSense haptics and adaptive triggers. DualSense features are on by default, even if the controller connects after launch. |
 | `--windowed` | Start in a window instead of full screen. Live streams start full screen by default. |
-| `--interpolate off\|60\|120` | Start with frame generation off, 60 fps (default, 30 fps sources only) or 120 fps. 60 runs in Balanced/Max; 120 needs Max. |
+| `--interpolate off\|60` | Start with Native stream or 30→60 frame generation (30 fps sources only). 60 runs in Balanced/Max. |
 | `--chroma soft\|balanced\|sharp` | Chroma reconstruction filter, default `balanced`. |
 | `--buffered` | Keep up to six frames while interpolating (the old queue) for unstable Wi-Fi; fewer drops, more latency. |
 | `--resolution 1080\|1440\|2160` | Ask for a higher stream resolution. Standard PS5s refuse anything above 1080. |
 | `--output-height 0\|1440\|2160` | Render target: `0` is the stream's own 1080p (default), or a fixed 1440p/2160p target. |
 | `--upscaler hq\|fast\|metalfx\|bilinear` | Override the saved upscaler for this launch. |
 | `--screen builtin` | Put the initial window on the built-in XDR display instead of the focused display (useful for repeatable tests). |
-| `--frame-latency 1\|2\|3` | Override `CAMetalDisplayLink.preferredFrameLatency` for this launch (default 2). |
+| `--frame-latency 1\|2` | Override `CAMetalDisplayLink.preferredFrameLatency` for this launch (default 2). |
 | `--on-quit ask\|rest\|keep` | What happens to the PS5 when you quit |
 | `--verbose` | Print chiaki's log and pipeline counters |
 | `--file clip.mov` | Play a local video through the renderer, without a console |
@@ -190,7 +192,7 @@ Pass options with `open -a PS5Stream --args <options>`, or run `/Applications/PS
 
 ### Recording a demo clip
 
-Recording saves what the app actually renders: full resolution, at the frame rate on screen (up to 120 fps), with no Screen Recording permission needed. HDR is converted to SDR so the clip looks right everywhere. A `.stats.txt` file with the per-second fps and GPU numbers is saved next to the video.
+Recording saves what the app actually renders: full resolution, at the frame rate on screen (Native stream or 30→60 generated), with no Screen Recording permission needed. HDR is converted to SDR so the clip looks right everywhere. A `.stats.txt` file with the per-second fps and GPU numbers is saved next to the video.
 
 1. Apple's Metal performance HUD is on by default; toggle it under **Settings → Monitor** and set its opacity there. It is a window overlay, so it does not appear in recordings.
 2. Press **C** for the split screen (plain scaling on the left, the full pipeline on the right). It's most convincing with fine detail: foliage, fences, signs, distant buildings.
@@ -203,7 +205,7 @@ Recording saves what the app actually renders: full resolution, at the frame rat
 
    It adds a title, labels for the two halves, and a link to this project at the end. If the fps counter wasn't on, it also captions each second with the measured mode, fps and GPU time (`--captions` forces these on). Change the text with `--title` and `--link`. The result is saved next to the recording as `… demo.mp4`.
 
-Most video sites and players show 60 fps at most, so a 120 fps clip plays at 60 there. The caption still shows the real on-screen rate.
+Most video sites and players show 60 fps at most; the recorder never produces above 60 fps now that 120 generation is removed.
 
 ## Troubleshooting
 
@@ -252,7 +254,7 @@ open build/PS5Stream.app --args --file samples/test-1080p.mov
 | `Renderer.swift` | Metal rendering, colour conversion, highlight boost, power modes |
 | `ArtifactCleaner.swift` | Deband and deblock pass before upscaling |
 | `NeuralUpscaler.swift`, `FSRCNNX*.swift` | FSRCNNX 2x network; the HQ path uses Metal 4 tensor ops (generated by `Tools/gen-fsrcnnx.py`) |
-| `FrameInterpolator.swift` | 30 → 60/120 or 60 → 120 fps with VideoToolbox frame interpolation |
+| `FrameInterpolator.swift` | 30 → 60 fps with VideoToolbox frame interpolation; native 60 fps streams pass through |
 | `FrameCadence.swift` | Detects the game's real frame rate (30 fps games arrive as repeated frames in the 60 fps stream) |
 | `EnhancedLook.swift` | Enhanced look: local contrast, vibrance, grade (L) |
 | `NeuralGrade.swift`, `NeuralGradeWeights.swift` | AI grade network (G); the weights are generated by `Tools/relight/train.py` |

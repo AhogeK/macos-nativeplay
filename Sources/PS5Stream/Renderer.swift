@@ -163,6 +163,7 @@ private final class FrameTrace {
     let decodeAt: CFTimeInterval
     let cadenceAt: CFTimeInterval
     let tickAt: CFTimeInterval
+    let targetAt: CFTimeInterval
     let generated: Bool
     var drawableAt: CFTimeInterval = 0
     var submitAt: CFTimeInterval = 0
@@ -175,10 +176,12 @@ private final class FrameTrace {
     var presentedFallback = false
     var gpu: [GPUStage: CFTimeInterval] = [:]
 
-    init(decodeAt: CFTimeInterval, cadenceAt: CFTimeInterval, tickAt: CFTimeInterval, generated: Bool) {
+    init(decodeAt: CFTimeInterval, cadenceAt: CFTimeInterval, tickAt: CFTimeInterval,
+         targetAt: CFTimeInterval, generated: Bool) {
         self.decodeAt = decodeAt
         self.cadenceAt = cadenceAt
         self.tickAt = tickAt
+        self.targetAt = targetAt
         self.generated = generated
     }
 }
@@ -196,7 +199,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     private(set) var chromaFilter = ChromaFilter(rawValue: UserDefaults.standard.string(forKey: "chromaFilter") ?? "") ?? .balanced
 
     private(set) var upscale = Upscale(rawValue: UserDefaults.standard.string(forKey: "upscale") ?? "") ?? .neuralHQ
-    private(set) var frameLatency = min(max((UserDefaults.standard.object(forKey: "frameLatency") as? NSNumber)?.intValue ?? 2, 1), 3)
+    private(set) var frameLatency = min(max((UserDefaults.standard.object(forKey: "frameLatency") as? NSNumber)?.intValue ?? 2, 1), 2)
     private var useMetalFX: Bool { upscale == .metalFX }
     private lazy var neuralHQ = NeuralUpscaler(device: device, network: fsrcnnxHQ)
     private lazy var neuralFast = NeuralUpscaler(device: device, network: fsrcnnxFast)
@@ -286,21 +289,23 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     /// 0 keeps the decoded stream's own resolution; 1440/2160 render a fixed 16:9 target.
     private(set) var outputHeight = (UserDefaults.standard.object(forKey: "outputHeight") as? NSNumber)?.intValue ?? 0
     private var queuePeak = 0
+    private var frameGapSince: CFTimeInterval = 0
+    private var maxFrameGapMs = 0.0
+    private var frameGapSamples = 0
     private var queueLimit: Int {
         guard interpolating else { return 1 }
         if buffered { return maxQueued + 4 }
         switch interpolationMode {
         case .fps60: return cadence.halfRate ? 3 : 1
-        case .fps120: return cadence.halfRate ? 5 : 3
         case .off: return maxQueued
         }
     }
 
-    /// Frame generation target (I cycles Off, 60, 120). 60 only generates for a 30 fps source and
-    /// runs in Balanced or Max; 120 also generates for 60 fps and needs Max.
+    /// I cycles Native and 30→60 generation. Only 30 fps sources are generated.
     private(set) var interpolationMode: InterpolationMode = {
         if let raw = UserDefaults.standard.string(forKey: "interpolateMode") {
-            if raw == "90" { return .fps60 }  // the old 90 mode could not hold its cadence; prefer 60
+            if raw == "90" { return .fps60 }  // the old 90 mode could not hold its cadence
+            if raw == "120" { return .off }   // the 120 mode was never real; return to native
             if let mode = InterpolationMode(rawValue: raw) { return mode }
         }
         if let old = UserDefaults.standard.object(forKey: "interpolate") as? Bool { return old ? .fps60 : .off }
@@ -311,14 +316,12 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         switch interpolationMode {
         case .off: return false
         case .fps60: return power != .cool
-        case .fps120: return power == .max
         }
     }
     var interpolating: Bool {
-        interpolationMode != .off && FrameInterpolator.isSupported && !interpTooSlow && interpolationAllowed
+        interpolationMode != .off && FrameInterpolator.isSupported && interpolationAllowed
     }
     private var wasInterpolating = false
-    private(set) var interpTooSlow = false  // 30 fps at 120 exceeds the model; 60 runs at full size
     /// Detects 30 fps games inside the 60 fps stream (repeated frames).
     let cadence = FrameCadence()
 
@@ -328,7 +331,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     /// reports it's getting hot, and goes to Cool on battery or in Low Power Mode; plugging the charger
     /// back in restores the chosen mode.
     /// GPU work per frame on the M5 Pro at full clock (busy % is misleading: the GPU clocks down):
-    ///   Max:      90 or 120 fps interpolation + Neural HQ on real frames; interpolation dominates
+    ///   Max:      30→60 frame generation + Neural HQ on real frames; generation dominates
     ///   Balanced: Neural HQ, 60 fps (~5.5 ms per frame)
     ///   Cool:     Neural fast, 60 fps (~3 ms per frame)
     enum Power: Int, CaseIterable, Comparable {
@@ -467,7 +470,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         onSettingsChanged?()
     }
     func setFrameLatency(_ value: Int) {
-        frameLatency = min(max(value, 1), 3)
+        frameLatency = min(max(value, 1), 2)
         UserDefaults.standard.set(frameLatency, forKey: "frameLatency")
         link?.preferredFrameLatency = Float(frameLatency)
         print("render: present latency \(frameLatency)")
@@ -478,8 +481,8 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
             print("render: frame interpolation needs macOS 26")
             return
         }
-        interpTooSlow = false
         interpolationMode = mode
+        interpolator?.reset()
         UserDefaults.standard.set(mode.rawValue, forKey: "interpolateMode")
         print("render: frame generation \(mode.displayName)")
         onSettingsChanged?()
@@ -501,7 +504,6 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         onSettingsChanged?()
     }
     func setPower(_ p: Power) {
-        interpTooSlow = false
         powerChoice = p
         UserDefaults.standard.set(p.rawValue, forKey: "power")
         print("render: power mode \(p.name)" + (power != p ? " (limited to \(power.name) by \(powerLimitReason))" : ""))
@@ -592,22 +594,16 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     /// a native 60 fps stream goes straight to the render queue.
     func submit(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval = CACurrentMediaTime()) {
         let on = interpolating
-        let mode = interpolationMode
         if on != wasInterpolating {
             wasInterpolating = on
             interpolator?.reset()  // don't blend with a frame from before the pause
         }
         let repeatFrame = cadence.observe(pixelBuffer)
         let cadenceAt = CACurrentMediaTime()
-        let needsGeneration = on && (mode == .fps120 || cadence.halfRate)
-        if !cadence.halfRate && interpTooSlow { interpTooSlow = false }
-        if interpolationMode == .fps120, interpolating, cadence.halfRate, let ip = interpolator,
-           ip.lastMs > 40, !interpTooSlow {
-            interpTooSlow = true
-            print(String(format: "interpolation: 30 fps source needs %.0f ms per frame for 120; staying at 60 fps", ip.lastMs))
-        }
+        let mode = interpolationMode
+        let needsGeneration = on && cadence.halfRate
         let generate: Bool
-        if needsGeneration, !interpTooSlow {
+        if needsGeneration {
             lock.lock()
             generate = interpBacklog < 2
             if generate { interpBacklog += 1 } else { interpSkipped += 1 }
@@ -637,7 +633,22 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     }
 
     private func enqueue(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval, cadenceAt: CFTimeInterval, generated: Bool = false) {
+        let now = CACurrentMediaTime()
         lock.lock()
+        if frameGapSince > 0 {
+            let gap = (now - frameGapSince) * 1000
+            if gap > 25 {
+                maxFrameGapMs = max(maxFrameGapMs, gap)
+                frameGapSamples += 1
+                if frameGapSamples % 60 == 1 {
+                    let age = (Date().timeIntervalSince1970 - Input.lastInputAt) * 1000
+                    print(String(format: "render: frame gap %.1f ms (max %.1f), input age %.0f ms, queue %d/%d, interp %d, halfRate %@, generated %@",
+                                 gap, maxFrameGapMs, age, pending.count, queueLimit, interpBacklog,
+                                 cadence.halfRate ? "yes" : "no", generated ? "yes" : "no"))
+                }
+            }
+        }
+        frameGapSince = now
         pending.append(QueuedFrame(buffer: pixelBuffer, decodeAt: decodeAt, cadenceAt: cadenceAt, generated: generated))
         // Frame generation delivers a pair (generated, real). When the display is late, drop the
         // optional in-between before a real picture: dropping the real frame is what made the
@@ -850,15 +861,20 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         var drawableSubmit: [Double] = [], submitGPU: [Double] = [], submitPresent: [Double] = []
         var decodePresent: [Double] = [], neural: [Double] = [], lanczos: [Double] = []
         var post: [Double] = [], blit: [Double] = []
+        var targetLead: [Double] = [], presentLag: [Double] = []
         for t in traces {
             if t.cadenceAt > 0 { decodeCadence.append((t.cadenceAt - t.decodeAt) * 1000) }
             if t.tickAt > 0 { cadenceTick.append((t.tickAt - t.cadenceAt) * 1000) }
             if t.drawableAt > 0 { tickDrawable.append((t.drawableAt - t.tickAt) * 1000) }
             if t.submitAt > 0 { drawableSubmit.append((t.submitAt - t.drawableAt) * 1000) }
             if t.gpuDoneAt > 0 { submitGPU.append((t.gpuDoneAt - t.submitAt) * 1000) }
+            if t.targetAt > 0, t.tickAt > 0 {
+                targetLead.append((t.targetAt - t.tickAt) * 1000)
+            }
             if t.presentedAt > 0 {
                 submitPresent.append((t.presentedAt - t.submitAt) * 1000)
                 decodePresent.append((t.presentedAt - t.decodeAt) * 1000)
+                if t.targetAt > 0 { presentLag.append((t.presentedAt - t.targetAt) * 1000) }
             }
             if let start = t.gpu[.start], let end = t.gpu[.neural] { neural.append((end - start) * 1000) }
             if let start = t.gpu[.neural], let end = t.gpu[.lanczos] { lanczos.append((end - start) * 1000) }
@@ -880,6 +896,8 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         add("cb-gpu", submitGPU)
         add("sub-pres", submitPresent)
         add("dec-pres", decodePresent)
+        add("target-lead", targetLead)
+        add("pres-lag", presentLag)
         add("fsrcnnx", neural)
         add("lanczos", lanczos)
         add("post", post)
@@ -920,7 +938,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         let submittedAt = frame.submittedAt
         let trace = traceLatency ? FrameTrace(
             decodeAt: frame.decodeAt, cadenceAt: frame.cadenceAt, tickAt: tickAt,
-            generated: frame.generated) : nil
+            targetAt: update.targetPresentationTimestamp, generated: frame.generated) : nil
         taken += 1
         guard let info = describe(pb) else {
             if !warnedFormat {
@@ -1115,13 +1133,11 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
             print("render: power \(p.name)" + (p != powerChoice ? " (stepped down from \(powerChoice.name): \(powerLimitReason))" : ""))
             onSettingsChanged?()
         }
-        let generating = interpolating && (cadence.halfRate || interpolationMode == .fps120)
+        let generating = interpolating && cadence.halfRate
         let netName = upscale == .neuralHQ && p >= .balanced ? "Neural HQ" : "Neural fast"
         let scalerName = neural ? (upscale == .neuralHQ && p >= .balanced ? "Neural HQ" : "Neural fast")
             : fx != nil ? "MetalFX" : direct ? "native" : useMetalFX ? "bilinear" : "Lanczos"
-        let fpsTarget = interpolationMode == .fps60 ? 60 : 120
-        let cadenceName = cadence.halfRate ? "30->\(fpsTarget)" : "60->\(fpsTarget)"
-        let interp = generating ? String(format: "%d fps (%@ interp %.1f ms) ", fpsTarget, cadenceName, interpolator?.lastMs ?? 0) : ""
+        let interp = generating ? String(format: "frame generation 30→60 (%.1f ms) ", interpolator?.lastMs ?? 0) : ""
         var mode = p.name + " | " + interp + (neural ? netName : scalerName) + (info.hdr ? " HDR" : " SDR")
         mode += cleaning ? " clean" : ""
         mode += (aiGrading ? String(format: " ai-grade %.1f", aiGradeStrength) : "")

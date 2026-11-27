@@ -1,14 +1,11 @@
-// Frame generation to 90 or 120 fps with Apple's machine-learning frame interpolation
-// (VideoToolbox, macOS 26+).
+// Frame generation for 30 fps games with Apple's machine-learning frame interpolation
+// (VideoToolbox, macOS 26+). The 60 fps stream sends each game picture twice; FrameCadence
+// drops the repeat and this module generates one full-resolution frame at phase 0.5.
+// Native 60 fps games are shown untouched. There is no 120 fps generation: that mode was
+// never able to hold its cadence and has been removed.
 //
-// 60 fps games at 90: every second new frame gets one generated frame halfway to the next,
-// so the panel shows real, generated, real, real, generated... (3:2 on a 120 Hz panel).
-// 30 fps games (each picture sent twice in the 60 fps stream, see FrameCadence): repeats are
-// dropped and two frames are generated between real pictures, at 1/3 and 2/3, so motion is
-// evenly paced at 90.
-// At 120: one generated frame at 1/2 for 60 fps, three at 1/4, 1/2 and 3/4 for 30 fps.
-// The cost is latency: the real frame waits for the interpolation and is shown after its
-// in-betweens.
+// The cost is one frame of latency: the real frame waits for the interpolation and is shown
+// after its in-between.
 //
 // The low-latency interpolator only accepts 8-bit 4:2:0. HDR frames are 10-bit, so they're
 // reduced to 8 bits with a little noise (dither) first; that turns would-be banding in the
@@ -40,27 +37,23 @@ kernel void dither(texture2d<float, access::read> src [[texture(0)]],
 }
 """
 
-/// Frame generation target. `off` never runs the interpolator; 60 generates one frame for a 30 fps
-/// source only, and 120 additionally generates frames for a 60 fps source. 60 runs in Balanced and
-/// Max; 120 needs Max.
+/// Frame generation target. `off` follows the PS5 stream natively; `fps60` generates one
+/// in-between for a 30 fps source in Balanced or Max. 60 fps sources are never generated.
 enum InterpolationMode: String, CaseIterable {
     case off
     case fps60 = "60"
-    case fps120 = "120"
 
     var displayName: String {
         switch self {
-        case .off: return "Off"
-        case .fps60: return "60 fps (30→60)"
-        case .fps120: return "120 fps"
+        case .off: return "Native"
+        case .fps60: return "30→60 generated"
         }
     }
 
     var next: InterpolationMode {
         switch self {
         case .off: return .fps60
-        case .fps60: return .fps120
-        case .fps120: return .off
+        case .fps60: return .off
         }
     }
 }
@@ -81,6 +74,7 @@ final class FrameInterpolator {
     private var previous: CVPixelBuffer?  // last frame, 8-bit, as fed to the interpolator
     private var frameIndex: Int64 = 0
     private var failed = false
+    private var retryAfter: CFTimeInterval = 0
 
 
     /// Milliseconds the last interpolation took, for the stats line.
@@ -110,12 +104,13 @@ final class FrameInterpolator {
     /// `repeatFrame` and `halfRate` come from FrameCadence: in a 30 fps game the repeats carry nothing
     /// new, so they're dropped and the gap is filled with generated frames instead.
     func push(_ frame: CVPixelBuffer, repeatFrame: Bool = false, halfRate: Bool = false,
-              mode: InterpolationMode = .fps120, generate: Bool = true,
+              mode: InterpolationMode = .fps60, generate: Bool = true,
               completion: (() -> Void)? = nil,
               emit: @escaping (CVPixelBuffer, Bool) -> Void) {
         let arrived = CACurrentMediaTime()
         queue.async { [self] in
             defer { completion?() }
+            if failed, CACurrentMediaTime() >= retryAfter { failed = false }
             guard mode != .off else { emit(frame, false); return }
             // Busy model: show the real frame without an in-between, but still on this serial queue
             // so it cannot overtake an older interpolation result. Bypassing the queue here made a
@@ -159,11 +154,7 @@ final class FrameInterpolator {
                     creditMode = .fps60
                     phases = []
                 }
-            case .fps120:
-                creditMode = .fps120
-                phases = halfRate ? [0.25, 0.5, 0.75] : [0.5]
             }
-
             if #available(macOS 26.0, *), !failed {
                 if phases.isEmpty {
                     remember(frame)  // keep the previous frame for the next generated pair
@@ -190,6 +181,8 @@ final class FrameInterpolator {
             self.generateCredit = 1
             self.lastUniqueAt = 0
             self.halfPhase = false
+            self.failed = false
+            self.retryAfter = 0
         }
     }
 
@@ -201,7 +194,8 @@ final class FrameInterpolator {
             guard start(w, h, slots) else { failed = true; return [] }
         }
         guard let processor = session as? VTFrameProcessor, let input = modelInput(frame) else { return [] }
-        defer { previous = input }
+        var keepPrevious = true
+        defer { if keepPrevious { previous = input } }
         guard let prev = previous, let pool = outputPool else { return [] }
         var outs: [CVPixelBuffer] = []
         for _ in phases {
@@ -226,11 +220,24 @@ final class FrameInterpolator {
         let done = DispatchSemaphore(value: 0)
         var error: Error?
         processor.process(parameters: params) { _, e in error = e; done.signal() }
-        done.wait()
+        if done.wait(timeout: .now() + .milliseconds(100)) == .timedOut {
+            lastMs = (CACurrentMediaTime() - t0) * 1000
+            print("interpolation: timed out after 100 ms; showing real frames")
+            failed = true
+            retryAfter = CACurrentMediaTime() + 5
+            session = nil
+            keepPrevious = false
+            previous = nil
+            return []
+        }
         lastMs = (CACurrentMediaTime() - t0) * 1000
         if let error {
-            print("interpolation: failed (\(error)); showing 60 fps")
+            print("interpolation: failed (\(error)); showing real frames")
             failed = true
+            retryAfter = CACurrentMediaTime() + 5
+            session = nil
+            keepPrevious = false
+            previous = nil
             return []
         }
         var result: [CVPixelBuffer] = []
