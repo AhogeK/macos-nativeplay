@@ -16,6 +16,8 @@ final class SettingsPanel: NSVisualEffectView {
     private let statusNote = NSTextField(labelWithString: "")
     private let motion = NSPopUpButton()
     private let motionNote = NSTextField(labelWithString: "")
+    private let output = NSPopUpButton()
+    private let contentNote = NSTextField(labelWithString: "")
     private let boost = NSButton(checkboxWithTitle: "HDR highlight boost (HDR stream only)", target: nil, action: nil)
     private let cleanup = NSButton(checkboxWithTitle: "Artifact clean-up", target: nil, action: nil)
     private let look = NSButton(checkboxWithTitle: "Enhanced look (depth + colour)", target: nil, action: nil)
@@ -25,7 +27,9 @@ final class SettingsPanel: NSVisualEffectView {
     private let sharpLabel = NSTextField(labelWithString: "Sharpness")
     private let chroma = NSPopUpButton()
     private let mic = NSButton(checkboxWithTitle: "Microphone", target: nil, action: nil)
-    private let fps = NSButton(checkboxWithTitle: "FPS counter on screen", target: nil, action: nil)
+    private let hud = NSButton(checkboxWithTitle: "Performance HUD (Metal)", target: nil, action: nil)
+    private let hudOpacity = NSSlider(value: 0.35, minValue: 0.1, maxValue: 1, target: nil, action: nil)
+    private let hudNote = NSTextField(labelWithString: "")
     private let compare = NSButton(checkboxWithTitle: "Split screen: standard | enhanced", target: nil, action: nil)
     private let record = NSButton(title: "Start recording", target: nil, action: nil)
     private let recordNote = NSTextField(labelWithString: "Saves to Movies (R)")
@@ -54,7 +58,7 @@ final class SettingsPanel: NSVisualEffectView {
         let header = NSStackView(views: [title, hint, NSView(), close])
         header.alignment = .firstBaseline
 
-        for note in [powerNote, motionNote, recordNote] {
+        for note in [powerNote, motionNote, recordNote, contentNote] {
             note.font = .systemFont(ofSize: 11)
             note.textColor = .secondaryLabelColor
         }
@@ -64,6 +68,8 @@ final class SettingsPanel: NSVisualEffectView {
         upscaler.addItems(withTitles: RenderView.Upscale.allCases.map(\.rawValue))
         upscaler.target = self; upscaler.action = #selector(upscalerChanged)
         motion.addItems(withTitles: InterpolationMode.allCases.map(\.displayName))
+        output.addItems(withTitles: ["Native stream", "1440p (2K)", "2160p (4K)"])
+        output.target = self; output.action = #selector(outputChanged)
         motion.target = self; motion.action = #selector(motionChanged)
         chroma.addItems(withTitles: RenderView.ChromaFilter.allCases.map(\.displayName))
         chroma.target = self; chroma.action = #selector(chromaChanged)
@@ -82,11 +88,15 @@ final class SettingsPanel: NSVisualEffectView {
         sharpRow.spacing = 6
         record.bezelStyle = .rounded
         record.controlSize = .small
-        for b in [boost, cleanup, look, aiGrade, mic, compare, record, fps] { b.target = self; b.action = #selector(toggled(_:)) }
+        for b in [boost, cleanup, look, aiGrade, mic, compare, record, hud] { b.target = self; b.action = #selector(toggled(_:)) }
         vibrationLevel.target = self; vibrationLevel.action = #selector(vibrationChanged)
         vibrationLevel.isContinuous = true
         vibrationLevel.widthAnchor.constraint(equalToConstant: 200).isActive = true
-        vibrationNote.font = .systemFont(ofSize: 11)
+        hudOpacity.target = self; hudOpacity.action = #selector(hudOpacityChanged)
+        hudOpacity.isContinuous = true
+        hudOpacity.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        hudNote.font = .systemFont(ofSize: 11)
+        hudNote.textColor = .secondaryLabelColor
         vibrationNote.textColor = .secondaryLabelColor
 
         func row(_ label: String, _ views: NSView...) -> NSView {
@@ -106,8 +116,10 @@ final class SettingsPanel: NSVisualEffectView {
             header,
             row("Power", power, powerNote),
             row("Upscaler", upscaler, statusNote),
+            row("Output", output, contentNote),
             row("Motion", motion, motionNote),
-            row("Picture", aiGrade, aiStrength, sharpRow, look, boost, cleanup, compare, fps),
+            row("Picture", aiGrade, aiStrength, sharpRow, look, boost, cleanup, compare),
+            row("Monitor", hud, hudOpacity, hudNote),
             row("Colour", chroma),
             row("Audio", mic),
             row("Controller", vibrationLevel, vibrationNote),
@@ -153,6 +165,10 @@ final class SettingsPanel: NSVisualEffectView {
                     : "60 fps"
             }
         }
+        output.selectItem(at: v.outputHeight == 2160 ? 2 : v.outputHeight == 1440 ? 1 : 0)
+        let heavy4K = v.outputHeight == 2160 && v.upscale == .neuralHQ
+        contentNote.stringValue = "Content \(v.contentResolution)" + (heavy4K ? " · HQ 4K is heavy; use MetalFX/fast" : "")
+        contentNote.toolTip = "Actual game-content resolution, not the size of the letterboxed drawable"
         motion.selectItem(withTitle: v.interpolationMode.displayName)
         motion.isEnabled = FrameInterpolator.isSupported
         if !FrameInterpolator.isSupported {
@@ -188,7 +204,11 @@ final class SettingsPanel: NSVisualEffectView {
         sharpness.toolTip = String(format: "Sharpness %.2f", v.sharpnessValue)
         aiStrength.toolTip = String(format: "Strength %.1fx", v.aiGradeStrength)
         compare.state = v.compare ? .on : .off
-        fps.state = v.showFPS ? .on : .off
+        let hudOn = (UserDefaults.standard.object(forKey: "metalHUD") as? NSNumber)?.boolValue ?? true
+        let opacity = (UserDefaults.standard.object(forKey: "hudOpacity") as? NSNumber)?.doubleValue ?? 0.35
+        hud.state = hudOn ? .on : .off
+        hudOpacity.floatValue = Float(opacity)
+        hudNote.stringValue = String(format: "Opacity %.0f%% · next launch", opacity * 100)
         record.title = v.isRecording ? "Stop recording" : "Start recording"
         recordNote.stringValue = v.isRecording ? "Recording… (R to stop)" : "Saves to Movies (R)"
         if let live = micLive?() {
@@ -206,6 +226,12 @@ final class SettingsPanel: NSVisualEffectView {
     }
     @objc private func upscalerChanged() {
         if let t = upscaler.titleOfSelectedItem, let u = RenderView.Upscale(rawValue: t) { renderView?.setUpscale(u) }
+        done()
+    }
+    @objc private func outputChanged() {
+        let values = [0, 1440, 2160]
+        let i = output.indexOfSelectedItem
+        if i >= 0, i < values.count { renderView?.setOutputHeight(values[i]) }
         done()
     }
     @objc private func motionChanged() {
@@ -229,11 +255,21 @@ final class SettingsPanel: NSVisualEffectView {
         case aiGrade: v.setAIGrade(b.state == .on)
         case mic: toggleMic?()
         case compare: v.setCompare(b.state == .on)
-        case fps: v.setShowFPS(b.state == .on)
+        case hud:
+            let on = b.state == .on
+            UserDefaults.standard.set(on, forKey: "metalHUD")
+            setenv("MTL_HUD_ENABLED", on ? "1" : "0", 1)
+            hudNote.stringValue = "HUD \(on ? "on" : "off") · restart to apply"
         case record: v.toggleRecording()
         default: break
         }
         done()
+    }
+    @objc private func hudOpacityChanged() {
+        let value = min(max(hudOpacity.floatValue, 0.1), 1)
+        UserDefaults.standard.set(Double(value), forKey: "hudOpacity")
+        setenv("MTL_HUD_OPACITY", String(format: "%.2f", value), 1)
+        hudNote.stringValue = String(format: "Opacity %.0f%% · restart to apply", Double(value) * 100)
     }
     @objc private func strengthChanged() { renderView?.setAIGradeStrength(aiStrength.floatValue) }
     @objc private func sharpnessChanged() { renderView?.setSharpness(sharpness.floatValue) }
@@ -250,10 +286,50 @@ final class SettingsPanel: NSVisualEffectView {
     }
 }
 
-/// Window content: the video, with the settings panel floating over its top-left corner.
+/// A small readout of the resolution the game is actually rendered at. The drawable is larger
+/// because it includes letterbox bars; this deliberately reports the picture, not the layer.
+private final class ContentBadge: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.62).cgColor
+        layer?.cornerRadius = 5
+        label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        label.textColor = .white
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    var text: String {
+        get { label.stringValue }
+        set {
+            label.stringValue = newValue
+            invalidateIntrinsicContentSize()
+        }
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let size = label.intrinsicContentSize
+        return NSSize(width: size.width + 16, height: size.height + 6)
+    }
+}
+
+/// Window content: the video, with the settings panel and a resolution readout over it.
 final class VideoContainer: NSView {
     let video: RenderView
     let settings: SettingsPanel
+    private let contentBadge = ContentBadge()
 
     init(video: RenderView) {
         self.video = video
@@ -265,12 +341,25 @@ final class VideoContainer: NSView {
         settings.translatesAutoresizingMaskIntoConstraints = false
         settings.isHidden = true
         addSubview(settings)
+        contentBadge.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(contentBadge)
         NSLayoutConstraint.activate([
             settings.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             settings.topAnchor.constraint(equalTo: topAnchor, constant: 20),
+            contentBadge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            contentBadge.topAnchor.constraint(equalTo: topAnchor, constant: 16),
         ])
-        video.onSettingsChanged = { [weak self] in self?.settings.refresh() }
+        video.onSettingsChanged = { [weak self] in
+            self?.settings.refresh()
+            self?.updateContentBadge()
+        }
         video.onToggleSettings = { [weak self] in self?.toggleSettings() }
+        updateContentBadge()
+    }
+
+    private func updateContentBadge() {
+        contentBadge.isHidden = video.contentSize.0 == 0
+        contentBadge.text = "Content \(video.contentResolution)"
     }
 
     required init?(coder: NSCoder) { fatalError() }

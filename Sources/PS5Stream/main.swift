@@ -1,14 +1,23 @@
 // PS5Stream: PS5 Remote Play with GPU upscaling to the Mac's native panel resolution.
 //
-//   PS5Stream --host 192.168.1.20 [--hdr] [--bitrate 30000] [--resolution 1080|1440|2160] [--no-dualsense] [--windowed] [--interpolate off|60|120] [--chroma soft|balanced|sharp] [--buffered] [--on-quit ask|rest|keep] [--verbose]
+//   PS5Stream --host 192.168.1.20 [--hdr] [--bitrate 100000] [--resolution 1080|1440|2160] [--no-dualsense] [--windowed] [--interpolate off|60|120] [--chroma soft|balanced|sharp] [--buffered] [--on-quit ask|rest|keep] [--verbose] [--hud|--no-hud] [--hud-opacity 0.35]
 //   PS5Stream --file clip.mov          (offline test of the render pipeline)
 //
-// Keys: E cycles the power mode (Max, Balanced, Cool), U cycles the upscaler (Neural HQ, Neural fast, MetalFX, bilinear), I cycles frame generation (Off, 60, 120), H toggles the HDR highlight boost, D toggles artifact clean-up, C toggles split-screen compare, L toggles the enhanced look, G toggles the AI grade, F toggles the on-screen fps counter, R starts and stops recording, M toggles the microphone, S or Cmd-, shows the settings panel, Cmd-Q quits, Cmd-Ctrl-F full screen.
+// Keys: E cycles the power mode (Max, Balanced, Cool), U cycles the upscaler (Neural HQ, Neural fast, MetalFX, bilinear), I cycles frame generation (Off, 60, 120), H toggles the HDR highlight boost, D toggles artifact clean-up, C toggles split-screen compare, L toggles the enhanced look, G toggles the AI grade, R starts and stops recording, M toggles the microphone, S or Cmd-, shows the settings panel, Cmd-Q quits, Cmd-Ctrl-F full screen.
 // Without a controller: arrows = d-pad, Return = cross, Esc = circle, P = PS, O = options, T = touchpad.
 
 import AVFoundation
 import AppKit
+import CoreGraphics
 import GameController
+
+private func builtInScreen() -> NSScreen? {
+    NSScreen.screens.first { screen in
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        else { return false }
+        return CGDisplayIsBuiltin(number.uint32Value) != 0
+    }
+}
 
 enum QuitAction: String {
     case ask, rest, keep
@@ -19,7 +28,7 @@ struct Options {
     var file: String?
     var hdr = false  // SDR by default: sharper for the same bitrate, and the PS5's HDR tone map is often worse
     var verbose = false
-    var bitrate: UInt32 = 30000  // 30 Mbit/s: good 1080p quality with headroom for camera-turn and scene-change bursts
+    var bitrate: UInt32 = 100000  // 100 Mbit/s: chiaki-ng's maximum, for a wired link; lower it if lost packets climb
     var height: UInt32 = 1080  // requested stream height; width follows at 16:9
     var width: UInt32 { height * 16 / 9 }
     var seconds: Double?
@@ -29,13 +38,18 @@ struct Options {
     var look: Bool?
     var grade: Bool?
     var gradeStrength: Float?
-    var fps = false
     var record = false
     var dualsense = true  // ask for haptics/adaptive triggers even if the controller connects after launch
     var fullscreen = true
     var interpolation: InterpolationMode?
     var chroma: RenderView.ChromaFilter?
     var buffered = false
+    var outputHeight: Int?
+    var upscale: RenderView.Upscale?
+    var builtinScreen = false
+    var traceLatency = false
+    var metalHUD = (UserDefaults.standard.object(forKey: "metalHUD") as? NSNumber)?.boolValue ?? true
+    var hudOpacity = (UserDefaults.standard.object(forKey: "hudOpacity") as? NSNumber)?.doubleValue ?? 0.35
 
     init(_ args: [String]) {
         let saved = UserDefaults.standard.integer(forKey: "resolution")
@@ -50,6 +64,19 @@ struct Options {
             case "--no-dualsense": dualsense = false
             case "--windowed": fullscreen = false
             case "--verbose": verbose = true
+            case "--output-height":
+                outputHeight = it.next().flatMap { Int($0.replacingOccurrences(of: "p", with: "")) }
+            case "--upscaler":
+                let value = it.next()?.lowercased() ?? ""
+                switch value {
+                case "hq", "neuralhq": upscale = .neuralHQ
+                case "fast", "neuralfast": upscale = .neuralFast
+                case "metalfx": upscale = .metalFX
+                case "bilinear": upscale = .bilinear
+                default: print("unknown upscaler \(value)")
+                }
+            case "--screen":
+                if it.next() == "builtin" { builtinScreen = true }
             case "--bitrate": bitrate = it.next().flatMap { UInt32($0) } ?? bitrate
             case "--resolution":
                 height = it.next().flatMap { UInt32($0.replacingOccurrences(of: "p", with: "")) } ?? height
@@ -62,11 +89,15 @@ struct Options {
             case "--grade": grade = true
             case "--no-grade": grade = false
             case "--grade-strength": gradeStrength = it.next().flatMap { Float($0) }
-            case "--fps": fps = true
             case "--record": record = true
             case "--interpolate": interpolation = it.next().flatMap { InterpolationMode(rawValue: $0) }
             case "--chroma": chroma = it.next().flatMap { RenderView.ChromaFilter(rawValue: $0) }
             case "--buffered": buffered = true
+            case "--trace-latency": traceLatency = true
+            case "--hud": metalHUD = true
+            case "--no-hud": metalHUD = false
+            case "--hud-opacity":
+                if let v = it.next().flatMap(Double.init), (0...1).contains(v) { hudOpacity = v }
             case "--on-quit": onQuit = it.next().flatMap { QuitAction(rawValue: $0) }
             default: print("unknown option \(a)")
             }
@@ -157,6 +188,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let mode = options.interpolation { view.setInterpolation(mode) }
         if let filter = options.chroma { view.setChromaFilter(filter) }
         if options.buffered { view.setBuffered(true) }
+        view.traceLatency = options.traceLatency
+        if let h = options.outputHeight { view.setOutputHeight(h) }
+        if let u = options.upscale { view.setUpscale(u) }
         let container = VideoContainer(video: view)
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1512, height: 850),
@@ -166,12 +200,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView = container
         installMenu(settings: container)
         window.collectionBehavior = [.fullScreenPrimary]
-        window.center()
+        if options.builtinScreen, let screen = builtInScreen() {
+            let size = NSSize(width: 1512, height: 850)
+            let frame = NSRect(x: screen.frame.midX - size.width / 2,
+                               y: screen.frame.midY - size.height / 2,
+                               width: size.width, height: size.height)
+            window.setFrame(frame, display: false)
+            print("window: testing on built-in display \(screen.localizedName)")
+        } else {
+            window.center()
+        }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
         NSApp.activate(ignoringOtherApps: true)
         if options.fullscreen && !options.testFeedback {
-            DispatchQueue.main.async { [weak self] in self?.window?.toggleFullScreen(nil) }
+            // Let AppKit finish ordering the window before asking for a fullscreen space. Asking in
+            // the same run-loop turn can leave a normal 16:9 window at the visible-frame size.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self else { return }
+                NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
+                self.window.toggleFullScreen(nil)
+            }
         }
 
         if options.testFeedback {
@@ -192,7 +241,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let l = options.look { view.setEnhancedLook(l) }
         if let s = options.gradeStrength { view.setAIGradeStrength(s) }
         if let g = options.grade { view.setAIGrade(g) }
-        if options.fps { view.setShowFPS(true) }
         if options.record {
             // Start once frames are on screen (the recording takes the window's size).
             func tryStart() {
@@ -212,7 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fail("No paired console found. Pair the PS5 in chiaki-ng first.")
         }
         client.verbose = options.verbose
-        client.decoder.onFrame = { [weak view] pb in view?.submit(pb) }
+        client.decoder.onFrame = { [weak view] pb, decodedAt in view?.submit(pb, decodeAt: decodedAt) }
         // Track the source's recent peak for the highlight boost: follow rises at once, let it fall
         // slowly so the boost doesn't pump between bright and dark shots.
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self, weak view] _ in
@@ -466,8 +514,11 @@ func redirectOutputIfDetached() {
 
 redirectOutputIfDetached()
 setvbuf(stdout, nil, _IOLBF, 0)
+let options = Options(CommandLine.arguments)
+setenv("MTL_HUD_ENABLED", options.metalHUD ? "1" : "0", 1)
+setenv("MTL_HUD_OPACITY", String(format: "%.2f", options.hudOpacity), 1)
 let app = NSApplication.shared
-let delegate = AppDelegate(options: Options(CommandLine.arguments))
+let delegate = AppDelegate(options: options)
 app.delegate = delegate
 app.setActivationPolicy(.regular)
 app.run()

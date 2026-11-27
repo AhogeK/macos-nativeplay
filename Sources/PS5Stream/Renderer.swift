@@ -141,6 +141,11 @@ fragment float4 fmain(VOut in [[stage_in]],
     }
     return float4(rgb, 1.0);
 }
+fragment float4 presentF(VOut in [[stage_in]],
+                         texture2d<float> src [[texture(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    return src.sample(s, in.uv);
+}
 """
 
 private struct Uniforms {
@@ -151,10 +156,36 @@ private struct Uniforms {
 
 }
 
+
+/// One displayed frame's path through the pipeline. Mutated on the main thread only.
+private final class FrameTrace {
+    enum GPUStage: Int, Hashable { case start, neural, lanczos, post, blit }
+    let decodeAt: CFTimeInterval
+    let cadenceAt: CFTimeInterval
+    let tickAt: CFTimeInterval
+    let generated: Bool
+    var drawableAt: CFTimeInterval = 0
+    var submitAt: CFTimeInterval = 0
+    var gpuStartAt: CFTimeInterval = 0
+    var gpuEndAt: CFTimeInterval = 0
+    var gpuDoneAt: CFTimeInterval = 0
+    var callbackAt: CFTimeInterval = 0
+    var presentedAt: CFTimeInterval = 0
+    var presentedRaw: CFTimeInterval = 0
+    var presentedFallback = false
+    var gpu: [GPUStage: CFTimeInterval] = [:]
+
+    init(decodeAt: CFTimeInterval, cadenceAt: CFTimeInterval, tickAt: CFTimeInterval, generated: Bool) {
+        self.decodeAt = decodeAt
+        self.cadenceAt = cadenceAt
+        self.tickAt = tickAt
+        self.generated = generated
+    }
+}
 final class RenderView: NSView {
     var onKey: ((UInt16, Bool) -> Void)?
-    /// How 1080p becomes the panel's resolution (U cycles). Neural modes run FSRCNNX on luma for a
-    /// sharp 2x frame, then Lanczos fits it to the window; MetalFX/bilinear upscale directly.
+    /// How the stream is enlarged (U cycles). Neural modes run FSRCNNX on luma for a sharp 2x frame;
+    /// MetalFX/bilinear scale directly. Output resolution decides whether a 2x target exists.
     enum Upscale: String, CaseIterable { case neuralHQ = "Neural HQ", neuralFast = "Neural fast", metalFX = "MetalFX", bilinear }
     /// How chroma is reconstructed when the 4:2:0 planes are converted to RGB.
     enum ChromaFilter: String, CaseIterable {
@@ -175,6 +206,19 @@ final class RenderView: NSView {
     private(set) var streamHDR = false
     /// The scaler that actually ran last, so the panel can show reality instead of the chosen name.
     private(set) var activeScaler = "—"
+    /// Decoded stream size and the resolution the picture was actually rendered at. The drawable is
+    /// larger (the layer includes letterbox bars); this is what the game content is.
+    private(set) var sourceSize = (0, 0)
+    private(set) var contentSize = (0, 0)
+    var contentResolution: String {
+        guard sourceSize.0 > 0, contentSize.0 > 0 else { return "—" }
+        if contentSize.0 == sourceSize.0 && contentSize.1 == sourceSize.1 {
+            return "\(sourceSize.1 >= 2160 ? "4K" : sourceSize.1 >= 1440 ? "2K" : "\(sourceSize.1)p") native"
+        }
+        let factor = Double(contentSize.0) / Double(sourceSize.0)
+        let target = contentSize.1 >= 2160 ? "2160p (4K)" : contentSize.1 >= 1440 ? "1440p (2K)" : "\(contentSize.1)p"
+        return String(format: "%dp → %@ · %.2fx", sourceSize.1, target, factor)
+    }
     /// Brightest the source has been recently (nits), from the decoder. The curve maps this to 1000.
     var sourcePeakNits: Double = 400
     private let boostKnee: Float = 200, boostTarget: Float = 1000
@@ -197,10 +241,6 @@ final class RenderView: NSView {
     private lazy var grade = NeuralGrade(device: device)
     private var splitCompose: MTLComputePipelineState!
     private var casPipeline: MTLComputePipelineState!
-    /// Live fps readout drawn into the frame (F toggles, remembered).
-    private(set) var showFPS = UserDefaults.standard.bool(forKey: "fpsOverlay")
-    private lazy var fpsOverlay = FPSOverlay(device: device)
-    private var lastGenerated = 0
     /// Records the window's picture to ~/Movies (R toggles).
     private(set) lazy var recorder = Recorder(device: device)
 
@@ -209,6 +249,8 @@ final class RenderView: NSView {
     private let metalLayer = CAMetalLayer()
     private var textureCache: CVMetalTextureCache!
     private var pipeline: MTLRenderPipelineState!
+    /// Final pass into the drawable, used instead of a blit so framebufferOnly can stay on.
+    private var presentPipeline: MTLRenderPipelineState!
     private var scaler: MTLFXSpatialScaler?
     private var scalerHDR: Bool?
     private lazy var bilinear = MPSImageBilinearScale(device: device)
@@ -227,8 +269,10 @@ final class RenderView: NSView {
 
     private struct QueuedFrame {
         let buffer: CVPixelBuffer
-        let submittedAt: CFTimeInterval
+        let decodeAt: CFTimeInterval
+        let cadenceAt: CFTimeInterval
         let generated: Bool
+        var submittedAt: CFTimeInterval { decodeAt }
     }
     /// Decoded frames waiting for a screen refresh. Wi-Fi delivers frames in bursts, so keeping only
     /// the newest one threw away the first of every pair; a short queue shows both on successive
@@ -237,6 +281,8 @@ final class RenderView: NSView {
     private let maxQueued = 2
     /// Restore the old six-frame interpolation queue for unstable Wi-Fi (--buffered).
     private(set) var buffered = false
+    /// 0 keeps the decoded stream's own resolution; 1440/2160 render a fixed 16:9 target.
+    private(set) var outputHeight = (UserDefaults.standard.object(forKey: "outputHeight") as? NSNumber)?.intValue ?? 0
     private var queuePeak = 0
     private var queueLimit: Int {
         guard interpolating else { return 1 }
@@ -256,7 +302,7 @@ final class RenderView: NSView {
             if let mode = InterpolationMode(rawValue: raw) { return mode }
         }
         if let old = UserDefaults.standard.object(forKey: "interpolate") as? Bool { return old ? .fps60 : .off }
-        return .fps60
+        return .off  // frame generation is opt-in; it can smear detail at 30 fps
     }()
     private lazy var interpolator = FrameInterpolator(device: device)
     private var interpolationAllowed: Bool {
@@ -311,6 +357,13 @@ final class RenderView: NSView {
     private var gpuMsSum = 0.0
     private var lastStats = CACurrentMediaTime()
     var extraStats: (() -> String)?
+    /// P0a measurement only: per-frame decode/cadence/queue/GPU/display timestamps.
+    var traceLatency = false
+    private var traceSamples: [FrameTrace] = []
+    private var traceAnomalies = 0
+    private var traceEvent: MTLSharedEvent?
+    private var traceListener: MTLSharedEventListener?
+    private var traceSignalValue: UInt64 = 1
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -322,13 +375,21 @@ final class RenderView: NSView {
         pd.fragmentFunction = lib.makeFunction(name: "fmain")
         pd.colorAttachments[0].pixelFormat = .rgba16Float
         pipeline = try! device.makeRenderPipelineState(descriptor: pd)
+        let ppd = MTLRenderPipelineDescriptor()
+        ppd.vertexFunction = lib.makeFunction(name: "vmain")
+        ppd.fragmentFunction = lib.makeFunction(name: "presentF")
+        ppd.colorAttachments[0].pixelFormat = .rgba16Float
+        presentPipeline = try! device.makeRenderPipelineState(descriptor: ppd)
         splitCompose = try! device.makeComputePipelineState(function: lib.makeFunction(name: "splitCompose")!)
         casPipeline = try! device.makeComputePipelineState(function: lib.makeFunction(name: "cas")!)
 
         metalLayer.device = device
         metalLayer.pixelFormat = .rgba16Float
-        metalLayer.framebufferOnly = false  // we blit into the drawable
-        metalLayer.contentsGravity = .resizeAspect
+        // Direct-to-display needs an opaque render-target-only drawable. The final pass owns
+        // the letterbox bars, so the drawable may cover the whole 16:10 window.
+        metalLayer.framebufferOnly = true
+        metalLayer.isOpaque = true
+        metalLayer.contentsGravity = .resize
         metalLayer.backgroundColor = NSColor.black.cgColor
         wantsLayer = true
         layer = metalLayer
@@ -337,6 +398,8 @@ final class RenderView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+
+    override var isOpaque: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
     // MARK: - Cursor
@@ -358,6 +421,9 @@ final class RenderView: NSView {
 
     private func fullScreenChanged() {
         window?.invalidateCursorRects(for: self)
+        if isFullScreen {
+            NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
+        }
         if isFullScreen && !keepsCursor { NSCursor.setHiddenUntilMouseMoves(true) }  // takes effect without waiting for a move
     }
 
@@ -408,6 +474,12 @@ final class RenderView: NSView {
         buffered = on
         print("render: queue \(on ? "buffered (up to 6 frames)" : "low-latency")")
     }
+    func setOutputHeight(_ height: Int) {
+        outputHeight = [0, 1440, 2160].contains(height) ? height : 0
+        UserDefaults.standard.set(outputHeight, forKey: "outputHeight")
+        print("render: output \(outputHeight == 0 ? "native" : "\(outputHeight)p")")
+        onSettingsChanged?()
+    }
     func setPower(_ p: Power) {
         interpTooSlow = false
         powerChoice = p
@@ -444,12 +516,6 @@ final class RenderView: NSView {
         if recorder.isRecording { recorder.end() }
         else if let out = outputTexture { recorder.begin(width: out.width, height: out.height) }
         else { print("record: nothing on screen yet") }
-        onSettingsChanged?()
-    }
-    func setShowFPS(_ on: Bool) {
-        showFPS = on
-        UserDefaults.standard.set(on, forKey: "fpsOverlay")
-        print("render: fps overlay \(on ? "on" : "off")")
         onSettingsChanged?()
     }
     func setEnhancedLook(_ on: Bool) {
@@ -492,7 +558,6 @@ final class RenderView: NSView {
         case "h" where !cmd: setHighlightBoost(!highlightBoost)
         case "s" where !cmd: onToggleSettings?()
         case "c" where !cmd: setCompare(!compare)
-        case "f" where !cmd: setShowFPS(!showFPS)
         case "l" where !cmd: setEnhancedLook(!enhanceLook)
         case "g" where !cmd: setAIGrade(!aiGrade)
         case "r" where !cmd: toggleRecording()
@@ -505,15 +570,15 @@ final class RenderView: NSView {
 
     /// Called from the decoder thread. 60 fps mode only touches the interpolator for a 30 fps source;
     /// a native 60 fps stream goes straight to the render queue.
-    func submit(_ pixelBuffer: CVPixelBuffer) {
+    func submit(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval = CACurrentMediaTime()) {
         let on = interpolating
         let mode = interpolationMode
-        let submittedAt = CACurrentMediaTime()
         if on != wasInterpolating {
             wasInterpolating = on
             interpolator?.reset()  // don't blend with a frame from before the pause
         }
         let repeatFrame = cadence.observe(pixelBuffer)
+        let cadenceAt = CACurrentMediaTime()
         let needsGeneration = on && (mode == .fps120 || cadence.halfRate)
         if !cadence.halfRate && interpTooSlow { interpTooSlow = false }
         if interpolationMode == .fps120, interpolating, cadence.halfRate, let ip = interpolator,
@@ -544,16 +609,16 @@ final class RenderView: NSView {
                         self.lock.unlock()
                     },
                     emit: { [weak self] pb, generated in
-                        self?.enqueue(pb, submittedAt: submittedAt, generated: generated)
+                        self?.enqueue(pb, decodeAt: decodeAt, cadenceAt: cadenceAt, generated: generated)
                     })
         } else {
-            enqueue(pixelBuffer, submittedAt: submittedAt)
+            enqueue(pixelBuffer, decodeAt: decodeAt, cadenceAt: cadenceAt)
         }
     }
 
-    private func enqueue(_ pixelBuffer: CVPixelBuffer, submittedAt: CFTimeInterval, generated: Bool = false) {
+    private func enqueue(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval, cadenceAt: CFTimeInterval, generated: Bool = false) {
         lock.lock()
-        pending.append(QueuedFrame(buffer: pixelBuffer, submittedAt: submittedAt, generated: generated))
+        pending.append(QueuedFrame(buffer: pixelBuffer, decodeAt: decodeAt, cadenceAt: cadenceAt, generated: generated))
         // Frame generation delivers a pair (generated, real). When the display is late, drop the
         // optional in-between before a real picture: dropping the real frame is what made the
         // cadence stutter and the picture jump.
@@ -638,12 +703,19 @@ final class RenderView: NSView {
 
     // MARK: - Sizing
 
-    /// Largest size with the source's aspect ratio that fits the view, in device pixels.
+    /// The picture target, not the drawable. Native keeps the stream's resolution (1080p on a PS5);
+    /// 1440/2160 are explicit content resolutions. The final present pass letterboxes this into the
+    /// layer, so the drawable can be a different size.
     private func targetSize(srcW: Int, srcH: Int) -> (Int, Int) {
+        if outputHeight == 0 { return (srcW, srcH) }
+        let h = max(2, outputHeight & ~1)
+        return (max(2, h * srcW / srcH & ~1), h)
+    }
+
+    /// Physical pixels of the layer, including the bars around a 16:9 stream.
+    private func layerPixelSize() -> (Int, Int) {
         let scale = window?.backingScaleFactor ?? 2
-        let vw = bounds.width * scale, vh = bounds.height * scale
-        let s = min(vw / CGFloat(srcW), vh / CGFloat(srcH))
-        return (max(2, Int(CGFloat(srcW) * s) & ~1), max(2, Int(CGFloat(srcH) * s) & ~1))
+        return (max(2, Int(bounds.width * scale) & ~1), max(2, Int(bounds.height * scale) & ~1))
     }
 
     private func makeTexture(_ w: Int, _ h: Int) -> MTLTexture? {
@@ -654,6 +726,29 @@ final class RenderView: NSView {
         return device.makeTexture(descriptor: td)
     }
 
+    /// Final pass into the drawable. A render pass, not a blit, is legal with framebufferOnly
+    /// and is the direct-to-display path: clear the bars, then draw the 16:9 texture centred.
+    private func encodePresent(_ cb: MTLCommandBuffer, source: MTLTexture,
+                               drawable: CAMetalDrawable, traceBase: UInt64?) {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
+        pass.colorAttachments[0].storeAction = .store
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
+        let dw = Double(drawable.texture.width), dh = Double(drawable.texture.height)
+        let sw = Double(source.width), sh = Double(source.height)
+        let s = min(dw / sw, dh / sh)
+        let w = sw * s, h = sh * s
+        enc.setViewport(MTLViewport(originX: (dw - w) * 0.5, originY: (dh - h) * 0.5,
+                                    width: w, height: h, znear: 0, zfar: 1))
+        enc.setRenderPipelineState(presentPipeline)
+        enc.setFragmentTexture(source, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        enc.endEncoding()
+        signalTrace(cb, base: traceBase, offset: 4)
+    }
+
     private func prepare(srcW: Int, srcH: Int, outW: Int, outH: Int) {
         let scale = window?.backingScaleFactor ?? 2
         if metalLayer.contentsScale != scale {
@@ -661,6 +756,10 @@ final class RenderView: NSView {
                          metalLayer.contentsScale, scale, bounds.width, bounds.height,
                          metalLayer.drawableSize.width, metalLayer.drawableSize.height))
             metalLayer.contentsScale = scale
+        }
+        let (layerW, layerH) = layerPixelSize()
+        if metalLayer.drawableSize != CGSize(width: layerW, height: layerH) {
+            metalLayer.drawableSize = CGSize(width: layerW, height: layerH)
         }
         if rgbTexture?.width != srcW || rgbTexture?.height != srcH {
             rgbTexture = makeTexture(srcW, srcH)
@@ -671,7 +770,6 @@ final class RenderView: NSView {
         if sizeMatches, modeMatches { return }
         if !sizeMatches {
             outputTexture = makeTexture(outW, outH)
-            metalLayer.drawableSize = CGSize(width: outW, height: outH)
         }
 
         scaler = nil
@@ -698,8 +796,79 @@ final class RenderView: NSView {
     private var lastPresentAt: CFTimeInterval = 0
     /// Diagnostics for --verbose: display-link ticks, frames taken, drawables refused.
     private(set) var ticks = 0, taken = 0, noDrawable = 0
+    /// Register the four GPU boundaries for one frame. Host notification times are relative
+    /// markers, not GPU clock timestamps; they are only used in --trace-latency mode.
+    private func beginTrace(_ cb: MTLCommandBuffer, _ trace: FrameTrace) -> UInt64? {
+        if traceEvent == nil {
+            traceEvent = device.makeSharedEvent()
+            traceListener = MTLSharedEventListener(dispatchQueue: DispatchQueue(
+                label: "ps5stream.gpu-trace", qos: .userInteractive))
+        }
+        guard let event = traceEvent, let listener = traceListener else { return nil }
+        let base = traceSignalValue
+        traceSignalValue += 5
+        let stages: [(UInt64, FrameTrace.GPUStage)] = [
+            (0, .start), (1, .neural), (2, .lanczos), (3, .post), (4, .blit),
+        ]
+        for (offset, stage) in stages {
+            event.notify(listener, atValue: base + offset) { [weak trace] _, _ in
+                guard let trace else { return }
+                DispatchQueue.main.async { trace.gpu[stage] = CACurrentMediaTime() }
+            }
+        }
+        cb.encodeSignalEvent(event, value: base)
+        return base
+    }
+
+    private func signalTrace(_ cb: MTLCommandBuffer, base: UInt64?, offset: UInt64) {
+        guard let base, let event = traceEvent else { return }
+        cb.encodeSignalEvent(event, value: base + offset)
+    }
+
+    private func traceLine(_ traces: [FrameTrace]) -> String {
+        var decodeCadence: [Double] = [], cadenceTick: [Double] = [], tickDrawable: [Double] = []
+        var drawableSubmit: [Double] = [], submitGPU: [Double] = [], submitPresent: [Double] = []
+        var decodePresent: [Double] = [], neural: [Double] = [], lanczos: [Double] = []
+        var post: [Double] = [], blit: [Double] = []
+        for t in traces {
+            if t.cadenceAt > 0 { decodeCadence.append((t.cadenceAt - t.decodeAt) * 1000) }
+            if t.tickAt > 0 { cadenceTick.append((t.tickAt - t.cadenceAt) * 1000) }
+            if t.drawableAt > 0 { tickDrawable.append((t.drawableAt - t.tickAt) * 1000) }
+            if t.submitAt > 0 { drawableSubmit.append((t.submitAt - t.drawableAt) * 1000) }
+            if t.gpuDoneAt > 0 { submitGPU.append((t.gpuDoneAt - t.submitAt) * 1000) }
+            if t.presentedAt > 0 {
+                submitPresent.append((t.presentedAt - t.submitAt) * 1000)
+                decodePresent.append((t.presentedAt - t.decodeAt) * 1000)
+            }
+            if let start = t.gpu[.start], let end = t.gpu[.neural] { neural.append((end - start) * 1000) }
+            if let start = t.gpu[.neural], let end = t.gpu[.lanczos] { lanczos.append((end - start) * 1000) }
+            if let start = t.gpu[.lanczos], let end = t.gpu[.post] { post.append((end - start) * 1000) }
+            if let start = t.gpu[.post], let end = t.gpu[.blit] { blit.append((end - start) * 1000) }
+        }
+        var parts: [String] = []
+        func add(_ name: String, _ values: [Double]) {
+            guard !values.isEmpty else { return }
+            let sorted = values.sorted()
+            let p50 = sorted[sorted.count / 2]
+            let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+            parts.append(String(format: "%@ %.2f/%.2f", name, p50, p95))
+        }
+        add("dec-cad", decodeCadence)
+        add("cad-tick", cadenceTick)
+        add("tick-draw", tickDrawable)
+        add("draw-cb", drawableSubmit)
+        add("cb-gpu", submitGPU)
+        add("sub-pres", submitPresent)
+        add("dec-pres", decodePresent)
+        add("fsrcnnx", neural)
+        add("lanczos", lanczos)
+        add("post", post)
+        add("blit", blit)
+        return parts.joined(separator: " ")
+    }
 
     @objc private func tick(_ link: CADisplayLink) {
+        let tickAt = traceLatency ? CACurrentMediaTime() : 0
         if !loggedDisplay, let screen = window?.screen {
             loggedDisplay = true
             let hz = 1 / max(link.targetTimestamp - link.timestamp, 0.001)
@@ -726,6 +895,9 @@ final class RenderView: NSView {
         lastPresentAt = CACurrentMediaTime()
         let pb = frame.buffer
         let submittedAt = frame.submittedAt
+        let trace = traceLatency ? FrameTrace(
+            decodeAt: frame.decodeAt, cadenceAt: frame.cadenceAt, tickAt: tickAt,
+            generated: frame.generated) : nil
         taken += 1
         guard let info = describe(pb) else {
             if !warnedFormat {
@@ -748,6 +920,8 @@ final class RenderView: NSView {
 
         configureLayer(hdr: info.hdr)
         let (outW, outH) = targetSize(srcW: srcW, srcH: srcH)
+        sourceSize = (srcW, srcH)
+        contentSize = (outW, outH)
         prepare(srcW: srcW, srcH: srcH, outW: outW, outH: outH)
         guard let rgb = rgbTexture, let outTexture = outputTexture else { return }
         var out = outTexture
@@ -759,6 +933,8 @@ final class RenderView: NSView {
             lock.unlock()
             return
         }
+        trace?.drawableAt = CACurrentMediaTime()
+        let traceBase = trace.flatMap { beginTrace(cb, $0) }
 
         // Neural path: FSRCNNX doubles the luma, Lanczos fits that single channel to the window, then the
         // colour conversion (and highlight boost) runs once, straight into the output at window size.
@@ -774,7 +950,11 @@ final class RenderView: NSView {
         // soft at 60 fps. In-betweens are full 1080p now, so there is no resolution switch either.
         let useHQ = upscale == .neuralHQ && power >= .balanced
         let net = useHQ ? neuralHQ : upscale == .neuralHQ || upscale == .neuralFast ? neuralFast : nil
-        if let net, outW > srcW, let luma2x = net.encode(cb, luma: luma) {
+        // FSRCNNX is a 2x network. Running it for 1440p would render 4K and immediately downsample
+        // it: slower and softer than one direct 1080p→1440p scale. Only use it when the target is at
+        // least 2x in both axes.
+        let neuralFits = outW >= srcW * 2 && outH >= srcH * 2
+        if let net, neuralFits, let luma2x = net.encode(cb, luma: luma) {
             if lumaOutTexture?.width != outW || lumaOutTexture?.height != outH {
                 let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: outW, height: outH, mipmapped: false)
                 d.usage = [.shaderRead, .shaderWrite]
@@ -782,12 +962,21 @@ final class RenderView: NSView {
                 lumaOutTexture = device.makeTexture(descriptor: d)
             }
             if let lumaOut = lumaOutTexture {
-                // FSRCNNX is 2x (3840 wide). Lanczos fits that to the window in one resample, also when
-                // the window is slightly wider (4112): bilinear there would soften the reconstructed edge.
-                lanczos.encode(commandBuffer: cb, sourceTexture: luma2x, destinationTexture: lumaOut)
-                lumaIn = lumaOut; target = out; neural = true
+                if luma2x.width == outW, luma2x.height == outH {
+                    lumaIn = luma2x
+                } else {
+                    // FSRCNNX is 2x. Lanczos fits it once to the chosen output: no extra resample
+                    // when the target is exactly 4K (3840×2160).
+                    lanczos.encode(commandBuffer: cb, sourceTexture: luma2x, destinationTexture: lumaOut)
+                    lumaIn = lumaOut
+                }
+                target = out; neural = true
             }
         }
+
+        // Mark the end of pre-scale work even when the network was skipped, so a skipped event
+        // cannot make the following stage absorb the neural time.
+        signalTrace(cb, base: traceBase, offset: 1)
 
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
@@ -813,11 +1002,14 @@ final class RenderView: NSView {
             fx.colorTexture = rgb
             fx.outputTexture = out
             fx.encode(commandBuffer: cb)
-        } else if !useMetalFX || scaler != nil {
+        } else if useMetalFX {
             bilinear.encode(commandBuffer: cb, sourceTexture: rgb, destinationTexture: out)
         } else {
+            // A single Lanczos pass is the correct 1080p→1440p filter; it is also the fallback for
+            // downscaling and for a 2x target that is not exactly FSRCNNX's output.
             lanczos.encode(commandBuffer: cb, sourceTexture: rgb, destinationTexture: out)
         }
+        signalTrace(cb, base: traceBase, offset: 2)
         // Sharpen last, after the scaler and before the grades, so the detail it recovers survives.
         // Ping-pong: read the scaler output, write a separate texture.
         if sharpness > 0, let ce = cb.makeComputeCommandEncoder() {
@@ -877,11 +1069,20 @@ final class RenderView: NSView {
                 }
             }
         }
-        if showFPS { fpsOverlay?.encode(cb, frame: out, hdr: info.hdr) }
+        signalTrace(cb, base: traceBase, offset: 3)
         if let recorder, recorder.isRecording { recorder.capture(cb, frame: out, hdr: info.hdr) }
-        if let blit = cb.makeBlitCommandEncoder() {
-            blit.copy(from: out, to: drawable.texture)
-            blit.endEncoding()
+        encodePresent(cb, source: out, drawable: drawable, traceBase: traceBase)
+        if let trace {
+            drawable.addPresentedHandler { d in
+                let raw = d.presentedTime
+                let fallback = raw <= 0
+                let at = fallback ? CACurrentMediaTime() : raw
+                DispatchQueue.main.async {
+                    trace.presentedAt = at
+                    trace.presentedRaw = raw
+                    trace.presentedFallback = fallback
+                }
+            }
         }
         cb.present(drawable)
         let p = power
@@ -893,7 +1094,7 @@ final class RenderView: NSView {
         let generating = interpolating && (cadence.halfRate || interpolationMode == .fps120)
         let netName = upscale == .neuralHQ && p >= .balanced ? "Neural HQ" : "Neural fast"
         let scalerName = neural ? (upscale == .neuralHQ && p >= .balanced ? "Neural HQ" : "Neural fast")
-            : fx != nil ? "MetalFX" : direct ? "native" : useMetalFX ? "Lanczos" : "bilinear"
+            : fx != nil ? "MetalFX" : direct ? "native" : useMetalFX ? "bilinear" : "Lanczos"
         let fpsTarget = interpolationMode == .fps60 ? 60 : 120
         let cadenceName = cadence.halfRate ? "30->\(fpsTarget)" : "60->\(fpsTarget)"
         let interp = generating ? String(format: "%d fps (%@ interp %.1f ms) ", fpsTarget, cadenceName, interpolator?.lastMs ?? 0) : ""
@@ -904,22 +1105,49 @@ final class RenderView: NSView {
         mode += (boosting ? String(format: " boost %.0f->%.0f nits", srcPeak, boostTarget) : "")
         mode += compare ? " | compare" : ""
         mode += isRecording ? " | REC" : ""
-        mode += showFPS ? " | fps overlay" : ""
         cb.addCompletedHandler { [weak self] cb in
             _ = (lumaRef, chromaRef, pb)  // keep the source frame alive until the GPU is done with it
-            let ms = (cb.gpuEndTime - cb.gpuStartTime) * 1000
-            let latency = (CACurrentMediaTime() - submittedAt) * 1000  // submit -> GPU ready, a lower bound
+            let gpuStart = cb.gpuStartTime
+            let gpuEnd = cb.gpuEndTime
+            let callbackAt = CACurrentMediaTime()
+            // A completed handler can run after the drawable is already on screen. Use the GPU's
+            // host-time end stamp for the trace; the callback time measures CPU wake-up, not render.
+            let readyAt = gpuEnd > 0 ? gpuEnd : callbackAt
+            let ms = gpuEnd > 0 && gpuStart > 0 ? (gpuEnd - gpuStart) * 1000 : 0
+            let latency = (readyAt - submittedAt) * 1000
             DispatchQueue.main.async {
-                self?.record(gpuMs: ms, latencyMs: latency, mode: mode, scaler: neural ? netName : scalerName, src: (srcW, srcH), out: (outW, outH))
+                trace?.gpuStartAt = gpuStart
+                trace?.gpuEndAt = gpuEnd
+                trace?.gpuDoneAt = readyAt
+                trace?.callbackAt = callbackAt
+                self?.record(gpuMs: ms, latencyMs: latency, mode: mode, scaler: neural ? netName : scalerName, src: (srcW, srcH), out: (outW, outH), trace: trace)
             }
         }
+        trace?.submitAt = CACurrentMediaTime()
         cb.commit()
     }
 
-    private func record(gpuMs: Double, latencyMs: Double, mode: String, scaler: String, src: (Int, Int), out: (Int, Int)) {
+    private func record(gpuMs: Double, latencyMs: Double, mode: String, scaler: String, src: (Int, Int), out: (Int, Int), trace: FrameTrace? = nil) {
         presented += 1
         gpuMsSum += gpuMs
         latencySamples.append(latencyMs)
+        if let trace {
+            traceSamples.append(trace)
+            let decPres = trace.presentedAt > 0 ? (trace.presentedAt - trace.decodeAt) * 1000 : Double.nan
+            let suspicious = trace.presentedAt > 0 &&
+                (decPres < 12 || trace.presentedAt < trace.gpuDoneAt)
+            if traceLatency, suspicious, traceAnomalies < 20 {
+                traceAnomalies += 1
+                print(String(format:
+                    "trace anomaly #%d fallback=%@ dec-pres=%.2f cb-gpu=%.2f sub-pres=%.2f pres-gpu=%.2f callback-gpu=%.2f raw=%.6f pres=%.6f gpuEnd=%.6f callback=%.6f",
+                    traceAnomalies, trace.presentedFallback ? "yes" : "no",
+                    decPres, (trace.gpuDoneAt - trace.submitAt) * 1000,
+                    (trace.presentedAt - trace.submitAt) * 1000,
+                    (trace.presentedAt - trace.gpuDoneAt) * 1000,
+                    (trace.callbackAt - trace.gpuDoneAt) * 1000,
+                    trace.presentedRaw, trace.presentedAt, trace.gpuEndAt, trace.callbackAt))
+            }
+        }
         let now = CACurrentMediaTime()
         let dt = now - lastStats
         guard dt >= 1 else { return }
@@ -935,33 +1163,22 @@ final class RenderView: NSView {
         let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
         lock.unlock()
         let gameRateNote = cadence.gameFPS > 0 ? " game \(cadence.gameFPS) fps," : ""
-        var line = clock + " " + String(
+        var line = clock + " " + contentResolution + " | " + String(
             format: "%@ | %dx%d -> %dx%d |\(gameRateNote) in %.0f fps, shown %.0f fps, skipped %d | GPU %.2f ms | latency p50 %.0f ms p95 %.0f ms | queue peak %d",
             mode, src.0, src.1, out.0, out.1,
             Double(got) / dt, Double(presented) / dt, skipped, gpuMsSum / Double(presented), p50, p95, peak)
         if ipSkip > 0 { line += " | interp skip \(ipSkip)" }
+        if traceLatency, !traceSamples.isEmpty { line += " | " + traceLine(traceSamples) }
         if let extra = extraStats?(), !extra.isEmpty { line += " | " + extra }
         activeScaler = scaler
         window?.title = line
         onSettingsChanged?()
-        // Overlay: frames on screen, the game's own frame rate (new pictures from the PS5, not counting
-        // repeats in its 60 fps stream) and how many frames were generated, as separate facts.
-        let shown = Int((Double(presented) / dt).rounded())
-        let gen = (interpolator?.generated ?? 0)
-        let genPerSec = Int((Double(gen - lastGenerated) / dt).rounded())
-        lastGenerated = gen
-        var hud = "\(shown) fps on screen"
-        if cadence.gameFPS > 0 { hud += "  ·  game \(cadence.gameFPS) fps" }
-        if interpolating && genPerSec > 0 { hud += "  ·  \(genPerSec) generated" }
-        hud += String(format: "  ·  %@  ·  %.1f ms GPU  ·  %.0f ms latency", scaler, gpuMsSum / Double(presented), p50)
-        // Frame generation runs in VideoToolbox, outside the render time above.
-        if interpolating, let ip = interpolator { hud += String(format: " + %.1f ms frame gen", ip.lastMs) }
-        fpsOverlay?.update(hud, pixelSize: CGFloat(out.1) * 0.022)
         if let recorder, recorder.isRecording { recorder.note(line) }
         print(line)
         presented = 0
         gpuMsSum = 0
         latencySamples.removeAll(keepingCapacity: true)
+        traceSamples.removeAll(keepingCapacity: true)
         lastStats = now
     }
 }

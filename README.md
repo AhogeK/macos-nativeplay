@@ -1,6 +1,6 @@
 # macos-nativeplay
 
-PS5 Remote Play as a native Mac app (**PS5Stream.app**). The PS5's 1080p60 HEVC stream is decoded in hardware, cleaned of compression artifacts, upscaled to the display's native resolution with a neural network, and shown in SDR by default (HDR is opt-in) on an XDR display. On a 120 Hz screen it can also generate frames to 90 or 120 fps.
+PS5 Remote Play as a native Mac app (**PS5Stream.app**). The PS5's 1080p60 HEVC stream is decoded in hardware, cleaned of compression artifacts, and rendered at the stream's own 1080p or a fixed 1440p/2160p target, with a neural network, MetalFX or Lanczos for the larger targets, and shown in SDR by default (HDR is opt-in) on an XDR display. On a 120 Hz screen it can also generate frames to 90 or 120 fps.
 
 The connection and pairing use the library from [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) (a git submodule in `vendor/chiaki-ng`). The video, audio, input, controller feedback and rendering code is in `Sources/PS5Stream`.
 
@@ -47,7 +47,7 @@ Only the M5 Pro has been measured. The M5 family has neural accelerators in the 
 **Network**
 
 - Connect the PS5 with **Ethernet** if you can. Put the Mac on **5 GHz or 6 GHz Wi-Fi** (Wi-Fi 6/6E/7) close to the router, or use Ethernet.
-- The default bitrate is 30 Mbit/s, which is visually transparent for a 1080p H.265 stream and leaves headroom for scene-change bursts. `--bitrate 100000` is available for a wired link; if the picture still stutters, try `--bitrate 20000`.
+- The default bitrate is **100 Mbit/s**, the top of chiaki-ng's range, for the best image on a wired link. If the picture stutters or the title's `lost` count climbs, lower it: 30 Mbit/s is visually transparent for a 1080p H.265 stream and leaves headroom for scene-change bursts; 20 Mbit/s is a safer Wi-Fi fallback.
 
 **Controller**
 
@@ -106,17 +106,18 @@ open -a PS5Stream --args --host 10.0.0.42
 
 ### Settings panel
 
-Press **S** (or **⌘,**, or choose **Show/Hide Settings** from the menu bar) to show or hide the panel over the video. Every option can be changed there with a click, and the panel shows what's actually running. In full screen the pointer stays visible while the panel is open. After a click, keys go straight back to the game.
+Press **S** (or **⌘,**, or choose **Show/Hide Settings** from the menu bar) to show or hide the panel over the video. Every option can be changed there with a click, and the panel shows what's actually running. A **Content** badge in the top-right reports the stream/output resolution (`1080p native`, `1080p → 1440p (2K)`, or `1080p → 2160p (4K)`), so it does not get confused with the letterboxed drawable. In full screen the pointer stays visible while the panel is open. After a click, keys go straight back to the game.
 
 | Setting | What it does |
 |---|---|
 | **Power** | **Cool**: Neural fast at 60 fps, the least GPU work. **Balanced** (default): Neural HQ at 60 fps. **Max**: Neural HQ, with 60 fps interpolation for 30 fps games (120 is optional in Motion). The app steps down by itself when the Mac gets hot, and uses Cool on battery or in Low Power Mode; plugging the charger back in restores your choice. |
 | **Upscaler** | How the 1080p stream is enlarged to the screen. **Neural HQ** and **Neural fast** run the FSRCNNX neural network on the GPU (the sharpest results). **MetalFX** is Apple's spatial upscaler. **Bilinear** is plain resizing, the cheapest. |
+| **Output** | **Native stream** renders the 1080p stream itself (1920×1080), not the window size. **1440p (2K)** and **2160p (4K)** render fixed 16:9 targets (2560×1440 or 3840×2160 for a 1080p stream). 1440p uses one Lanczos pass; 2160p bypasses the network. On the internal 4112×2312 panel the final present still scales 4K to the window. **4K + Neural HQ is ~30 ms and not usable; use Neural fast (~6–8 ms) or MetalFX (~3 ms).** |
 | **Sharpness** | Contrast-adaptive sharpening after scaling, 0–1 (default 0.5). Restores bite to edges and texture without halos; `K` toggles it. |
 | **Chroma** | How the quarter-resolution colour (4:2:0) is reconstructed. **Soft** is bilinear (most faithful), **Balanced** (default) is Catmull-Rom (crisp edges), **Sharp** is Lanczos2 (more bite, slight ringing). All use a 4×4 tap footprint; only the filter changes. |
 | **Frame generation** | Apple's VideoToolbox machine-learning interpolation, **Off / 60 / 120 fps** (default 60). **60** only generates for a 30 fps source: the PS5 sends each picture twice in its 60 fps stream, so repeats are dropped and one full-resolution phase-0.5 frame is generated, giving true 60 fps with one frame of added latency. A three-frame queue holds the generated/real pair plus the next arrival; when the display is late, a generated frame is dropped before a real one. Generation is rate-matched, so a game drifting between 30 and 40 fps does not produce 64–74 frames/s. Generated and real frames use the same upscaler. If the model is busy, that frame is shown without an in-between but still through the same serial queue, so it can never overtake an older frame (the earlier "rewind" bug). Once a game is identified as 30 fps, it stays 30→60 for the stream, so a 60 fps menu does not reset interpolation. A native 60 fps source is shown untouched. **120** additionally generates for 60 fps sources; 30 fps at 120 needs three full-resolution frames, is Max-only, and falls back to 60 when the model cannot keep up. 120 needs Max; 60 runs in Balanced and Max. |
 | **HDR boost (HDR stream only)** | Only affects `--hdr` streams. The PS5 masters highlights for around 400 nits; this stretches everything above 200 nits up to the XDR panel's 1000. Mid-tones and skin don't change. It is not the HDR on/off switch: SDR is the default and is shown as `SDR` in the title bar. |
-| **FPS counter** | Shows frames on screen, the game's real frame rate, how many frames were generated, the upscaler and GPU time in the top-right corner of the picture. |
+| **Performance HUD** | Apple's Metal HUD in the top-right: FPS, GPU time, frame interval, memory and Game Mode. The checkbox and opacity slider take effect at the next launch. |
 | **AI grade** | Off by default, with a strength slider (0–1.5×). A small neural network that shifts the picture's light and colour toward real camera footage: richer foliage and sky, warmer natural light, truer contrast. It adapts to each scene, but it only changes light and colour, so it can't smear or invent detail. About 1.5 ms per frame. Works with or without the enhanced look. |
 | **Enhanced look** | Off by default. A grade on the upscaled picture: more local contrast (depth in clouds, buildings and faces), richer muted colours, a gentle contrast curve and a faint cinematic tint. It's a colour grade of the video, not re-rendering, so it can't add detail or lighting the game didn't draw. Under 0.5 ms per frame. Try it with split screen (`C`) to see the difference. |
 | **Artifact clean-up** | Smooths the banding and blocky steps that compression leaves in sky, fog and dark areas, before upscaling. Edges and texture are left as decoded. About 0.2 ms per frame. |
@@ -138,7 +139,6 @@ All settings except the microphone are remembered between launches.
 | `L` | Toggle the enhanced look |
 | `G` | Toggle the AI grade |
 | `C` | Split screen: standard picture on the left, enhanced on the right |
-| `F` | On-screen fps counter |
 | `R` | Start or stop recording the picture to `~/Movies` |
 | `M` | Toggle microphone |
 | `⌃⌘F` | Full screen |
@@ -168,27 +168,30 @@ Pass options with `open -a PS5Stream --args <options>`, or run `/Applications/PS
 |---|---|
 | `--host <address>` | PS5 IP address (remembered) |
 | `--hdr` | Ask for HDR instead of SDR. SDR is the default: the PS5's HDR tone map often looks worse, and HDR clips cost 1–5 MB/s of the link. |
-| `--bitrate <kbps>` | Stream bitrate, default `30000` |
+| `--bitrate <kbps>` | Stream bitrate, default `100000` (100 Mbit/s) |
 | `--no-dualsense` | Ask for plain rumble instead of DualSense haptics and adaptive triggers. DualSense features are on by default, even if the controller connects after launch. |
 | `--windowed` | Start in a window instead of full screen. Live streams start full screen by default. |
 | `--interpolate off\|60\|120` | Start with frame generation off, 60 fps (default, 30 fps sources only) or 120 fps. 60 runs in Balanced/Max; 120 needs Max. |
 | `--chroma soft\|balanced\|sharp` | Chroma reconstruction filter, default `balanced`. |
 | `--buffered` | Keep up to six frames while interpolating (the old queue) for unstable Wi-Fi; fewer drops, more latency. |
 | `--resolution 1080\|1440\|2160` | Ask for a higher stream resolution. Standard PS5s refuse anything above 1080. |
+| `--output-height 0\|1440\|2160` | Render target: `0` is the stream's own 1080p (default), or a fixed 1440p/2160p target. |
+| `--upscaler hq\|fast\|metalfx\|bilinear` | Override the saved upscaler for this launch. |
+| `--screen builtin` | Put the initial window on the built-in XDR display instead of the focused display (useful for repeatable tests). |
 | `--on-quit ask\|rest\|keep` | What happens to the PS5 when you quit |
 | `--verbose` | Print chiaki's log and pipeline counters |
 | `--file clip.mov` | Play a local video through the renderer, without a console |
 | `--compare` | Start in split-screen compare mode |
 | `--look`, `--no-look` | Start with the enhanced look on or off |
 | `--grade`, `--no-grade`, `--grade-strength 1.2` | Start with the AI grade on or off, and its strength |
-| `--fps` | Start with the on-screen fps counter |
+| `--hud`, `--no-hud`, `--hud-opacity 0.35` | Apple's Metal performance HUD (default on at 35% opacity). The setting applies at launch. |
 | `--record` | Start recording as soon as the picture appears |
 
 ### Recording a demo clip
 
 Recording saves what the app actually renders: full resolution, at the frame rate on screen (up to 120 fps), with no Screen Recording permission needed. HDR is converted to SDR so the clip looks right everywhere. A `.stats.txt` file with the per-second fps and GPU numbers is saved next to the video.
 
-1. Press **F** for the on-screen fps counter. It's drawn into the picture, so it shows in full screen and in recordings. With frame generation on it reads like `120 fps on screen · game 30 fps · 90 generated · Neural HQ · 4.5 ms GPU + 26.2 ms frame gen`, so it's clear how many frames the game itself rendered.
+1. Apple's Metal performance HUD is on by default; toggle it under **Settings → Monitor** and set its opacity there. It is a window overlay, so it does not appear in recordings.
 2. Press **C** for the split screen (plain scaling on the left, the full pipeline on the right). It's most convincing with fine detail: foliage, fences, signs, distant buildings.
 3. Press **R** to start recording, play for 20–30 seconds, then press **R** again.
 4. Make a captioned 1080p clip from it:
@@ -254,7 +257,6 @@ open build/PS5Stream.app --args --file samples/test-1080p.mov
 | `NeuralGrade.swift`, `NeuralGradeWeights.swift` | AI grade network (G); the weights are generated by `Tools/relight/train.py` |
 | `SettingsPanel.swift` | On-screen settings panel |
 | `Recorder.swift` | Recording to `~/Movies` (R) |
-| `FPSOverlay.swift` | On-screen fps counter (F) |
 | `Input.swift`, `DualSenseFeedback.swift` | Controller input, PS button, haptics, triggers, lightbar |
 | `PowerSource.swift` | Battery and charger detection |
 

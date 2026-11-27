@@ -6,7 +6,7 @@ import QuartzCore
 import VideoToolbox
 
 final class HEVCDecoder {
-    var onFrame: ((CVPixelBuffer) -> Void)?
+    var onFrame: ((CVPixelBuffer, CFTimeInterval) -> Void)?
     /// 10-bit output for HDR streams, 8-bit otherwise. Set before the first frame.
     var tenBit = false
     private(set) var lastDecodeMs = 0.0
@@ -171,6 +171,7 @@ final class HEVCDecoder {
         let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sb, flags: [], infoFlagsOut: nil) {
             [weak self] status, _, image, _, _ in
             if status == noErr, let image {
+                let decodedAt = CACurrentMediaTime()
                 ok = true
                 guard let self else { return }
                 self.framesOut += 1
@@ -183,7 +184,7 @@ final class HEVCDecoder {
                     print("decoder: first frame \(CVPixelBufferGetWidth(image))x\(CVPixelBufferGetHeight(image)) format '\(code)' transfer \(tf) primaries \(prim)")
                 }
                 if self.framesOut % 120 == 0 { self.measure(image) }
-                self.onFrame?(image)
+                self.onFrame?(image, decodedAt)
             } else if status != noErr {
                 print("decoder: frame error \(status)")
             }
