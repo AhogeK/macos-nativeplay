@@ -8,6 +8,7 @@ final class Input {
     var onControllerConnected: ((GCController) -> Void)?
     private var keyButtons: UInt32 = 0
     private var hidPS = false
+    private var hidTouchpad = false
     private var observers: [NSObjectProtocol] = []
     private var motionTimer: Timer?
 
@@ -61,9 +62,16 @@ final class Input {
         publish(GCController.current?.extendedGamepad)
     }
 
+    /// Touchpad click as read from the DualSense's raw HID reports. macOS's
+    /// touchpadButton registers surface touches as clicks, so it cannot be used.
+    func touchpad(_ down: Bool) {
+        hidTouchpad = down
+        publish(GCController.current?.extendedGamepad)
+    }
+
     private func publish(_ pad: GCExtendedGamepad?) {
         var s = PSController()
-        s.buttons = keyButtons | (hidPS ? UInt32(PS_BTN_PS) : 0)
+        s.buttons = keyButtons | (hidPS ? UInt32(PS_BTN_PS) : 0) | (hidTouchpad ? UInt32(PS_BTN_TOUCHPAD) : 0)
         if let pad {
             func set(_ pressed: Bool, _ bit: Int) { if pressed { s.buttons |= UInt32(bit) } }
             set(pad.buttonA.isPressed, PS_BTN_CROSS)
@@ -90,7 +98,6 @@ final class Input {
             s.right_y = axis(-pad.rightThumbstick.yAxis.value)
 
             if let ds = pad as? GCDualSenseGamepad {
-                set(ds.touchpadButton.isPressed, PS_BTN_TOUCHPAD)
                 // GameController reports each finger as -1...1 with (0, 0) meaning no finger.
                 func touch(_ p: GCControllerDirectionPad) -> (Bool, UInt16, UInt16) {
                     let x = p.xAxis.value, y = p.yAxis.value
@@ -98,9 +105,13 @@ final class Input {
                     return (active, UInt16((x + 1) / 2 * 1919), UInt16((1 - y) / 2 * 1079))
                 }
                 let t0 = touch(ds.touchpadPrimary), t1 = touch(ds.touchpadSecondary)
-                s.touch_active = (t0.0, t1.0)
-                s.touch_x = (t0.1, t1.1)
-                s.touch_y = (t0.2, t1.2)
+                // Some PS5 titles open the touchpad UI for a bare surface contact over Remote
+                // Play, while a directly connected controller only reacts to the click. Forward
+                // touch points only while the physical touchpad button is down.
+                let clicked = hidTouchpad
+                s.touch_active = clicked ? (t0.0, t1.0) : (false, false)
+                s.touch_x = clicked ? (t0.1, t1.1) : (0, 0)
+                s.touch_y = clicked ? (t0.2, t1.2) : (0, 0)
             } else if let ds4 = pad as? GCDualShockGamepad {
                 set(ds4.touchpadButton.isPressed, PS_BTN_TOUCHPAD)
             }

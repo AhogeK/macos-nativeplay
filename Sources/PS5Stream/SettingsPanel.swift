@@ -13,18 +13,24 @@ final class SettingsPanel: NSVisualEffectView {
     private let power = NSSegmentedControl(labels: RenderView.Power.allCases.map(\.name), trackingMode: .selectOne, target: nil, action: nil)
     private let powerNote = NSTextField(labelWithString: "")
     private let upscaler = NSPopUpButton()
-    private let interpolation = NSButton(checkboxWithTitle: "120 fps frame generation", target: nil, action: nil)
-    private let interpolationNote = NSTextField(labelWithString: "Only runs in Max")
-    private let boost = NSButton(checkboxWithTitle: "HDR highlight boost", target: nil, action: nil)
+    private let statusNote = NSTextField(labelWithString: "")
+    private let motion = NSPopUpButton()
+    private let motionNote = NSTextField(labelWithString: "")
+    private let boost = NSButton(checkboxWithTitle: "HDR highlight boost (HDR stream only)", target: nil, action: nil)
     private let cleanup = NSButton(checkboxWithTitle: "Artifact clean-up", target: nil, action: nil)
     private let look = NSButton(checkboxWithTitle: "Enhanced look (depth + colour)", target: nil, action: nil)
     private let aiGrade = NSButton(checkboxWithTitle: "AI grade (real-camera colour)", target: nil, action: nil)
     private let aiStrength = NSSlider(value: 1, minValue: 0, maxValue: 1.5, target: nil, action: nil)
+    private let sharpness = NSSlider(value: 0.5, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private let sharpLabel = NSTextField(labelWithString: "Sharpness")
+    private let chroma = NSPopUpButton()
     private let mic = NSButton(checkboxWithTitle: "Microphone", target: nil, action: nil)
     private let fps = NSButton(checkboxWithTitle: "FPS counter on screen", target: nil, action: nil)
     private let compare = NSButton(checkboxWithTitle: "Split screen: standard | enhanced", target: nil, action: nil)
     private let record = NSButton(title: "Start recording", target: nil, action: nil)
     private let recordNote = NSTextField(labelWithString: "Saves to Movies (R)")
+    private let vibrationLevel = NSSlider(value: 0.2, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private let vibrationNote = NSTextField(labelWithString: "")
 
     init(renderView: RenderView) {
         self.renderView = renderView
@@ -48,19 +54,40 @@ final class SettingsPanel: NSVisualEffectView {
         let header = NSStackView(views: [title, hint, NSView(), close])
         header.alignment = .firstBaseline
 
-        for note in [powerNote, interpolationNote, recordNote] {
+        for note in [powerNote, motionNote, recordNote] {
             note.font = .systemFont(ofSize: 11)
             note.textColor = .secondaryLabelColor
         }
+        statusNote.font = .systemFont(ofSize: 11)
+        statusNote.textColor = .secondaryLabelColor
         power.target = self; power.action = #selector(powerChanged)
         upscaler.addItems(withTitles: RenderView.Upscale.allCases.map(\.rawValue))
         upscaler.target = self; upscaler.action = #selector(upscalerChanged)
+        motion.addItems(withTitles: InterpolationMode.allCases.map(\.displayName))
+        motion.target = self; motion.action = #selector(motionChanged)
+        chroma.addItems(withTitles: RenderView.ChromaFilter.allCases.map(\.displayName))
+        chroma.target = self; chroma.action = #selector(chromaChanged)
+        chroma.widthAnchor.constraint(equalToConstant: 130).isActive = true
         aiStrength.target = self; aiStrength.action = #selector(strengthChanged)
         aiStrength.isContinuous = true
         aiStrength.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        sharpLabel.font = .systemFont(ofSize: 11)
+        sharpLabel.textColor = .secondaryLabelColor
+        sharpness.target = self; sharpness.action = #selector(sharpnessChanged)
+        sharpness.isContinuous = true
+        sharpness.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        let sharpRow = NSStackView(views: [sharpLabel, sharpness])
+        sharpRow.orientation = .horizontal
+        sharpRow.alignment = .centerY
+        sharpRow.spacing = 6
         record.bezelStyle = .rounded
         record.controlSize = .small
-        for b in [interpolation, boost, cleanup, look, aiGrade, mic, compare, record, fps] { b.target = self; b.action = #selector(toggled(_:)) }
+        for b in [boost, cleanup, look, aiGrade, mic, compare, record, fps] { b.target = self; b.action = #selector(toggled(_:)) }
+        vibrationLevel.target = self; vibrationLevel.action = #selector(vibrationChanged)
+        vibrationLevel.isContinuous = true
+        vibrationLevel.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        vibrationNote.font = .systemFont(ofSize: 11)
+        vibrationNote.textColor = .secondaryLabelColor
 
         func row(_ label: String, _ views: NSView...) -> NSView {
             let l = NSTextField(labelWithString: label)
@@ -78,11 +105,12 @@ final class SettingsPanel: NSVisualEffectView {
         let stack = NSStackView(views: [
             header,
             row("Power", power, powerNote),
-            row("Upscaler", upscaler),
-            row("Motion", interpolation, interpolationNote),
-            row("Picture", aiGrade, aiStrength, look, boost, cleanup, compare, fps),
+            row("Upscaler", upscaler, statusNote),
+            row("Motion", motion, motionNote),
+            row("Picture", aiGrade, aiStrength, sharpRow, look, boost, cleanup, compare, fps),
+            row("Colour", chroma),
             row("Audio", mic),
-            row("Capture", record, recordNote),
+            row("Controller", vibrationLevel, vibrationNote),
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -99,6 +127,9 @@ final class SettingsPanel: NSVisualEffectView {
             widthAnchor.constraint(equalToConstant: 340),
         ])
         refresh()
+        let gain = (UserDefaults.standard.object(forKey: "vibration") as? NSNumber)?.floatValue ?? 0.2
+        vibrationLevel.floatValue = min(max(gain, 0), 1)
+        vibrationNote.stringValue = String(format: "Haptics %.0f%%", vibrationLevel.floatValue * 100)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -107,19 +138,54 @@ final class SettingsPanel: NSVisualEffectView {
     func refresh() {
         guard let v = renderView else { return }
         power.selectedSegment = v.chosenPower.rawValue
-        powerNote.stringValue = v.power != v.chosenPower
-            ? "Running \(v.power.name) because of \(v.powerLimitReason)"
-            : ["Neural fast, 60 fps", "Neural HQ, 60 fps", "Neural HQ + 120 fps frame generation"][v.chosenPower.rawValue]
+        if v.power != v.chosenPower {
+            powerNote.stringValue = "Running \(v.power.name) because of \(v.powerLimitReason)"
+        } else {
+            switch v.chosenPower {
+            case .cool: powerNote.stringValue = "60 fps, lowest GPU work"
+            case .balanced:
+                powerNote.stringValue = v.interpolating && v.cadence.halfRate
+                    ? "60 fps, 30→60 frame generation"
+                    : "60 fps"
+            case .max:
+                powerNote.stringValue = v.interpolating && v.cadence.halfRate
+                    ? "60 fps, \(v.interpolationMode == .fps120 ? "30→120" : "30→60") frame generation"
+                    : "60 fps"
+            }
+        }
+        motion.selectItem(withTitle: v.interpolationMode.displayName)
+        motion.isEnabled = FrameInterpolator.isSupported
+        if !FrameInterpolator.isSupported {
+            motionNote.stringValue = "Needs macOS 26"
+        } else if v.interpolationMode == .off {
+            motionNote.stringValue = "30 fps: lowest aiming latency"
+        } else if v.power == .cool {
+            motionNote.stringValue = "Not in Cool"
+        } else if v.interpolationMode == .fps120 && v.power != .max {
+            motionNote.stringValue = "120 fps needs Max"
+        } else if v.interpTooSlow {
+            motionNote.stringValue = "30 fps: frame generation too slow"
+        } else if v.cadence.halfRate {
+            motionNote.stringValue = "30 → \(v.interpolationMode == .fps60 ? 60 : 120) fps"
+        } else {
+            motionNote.stringValue = "60 fps: no extra frames"
+        }
+        motionNote.isHidden = false
         upscaler.selectItem(withTitle: v.upscale.rawValue)
-        interpolation.state = v.interpolationEnabled ? .on : .off
-        interpolation.isEnabled = FrameInterpolator.isSupported
-        interpolationNote.isHidden = v.power == .max
+        let running = v.activeScaler.isEmpty ? "starting" : "\(v.activeScaler) running"
+        statusNote.stringValue = "\(v.streamHDR ? "HDR" : "SDR") stream · \(running)"
+        statusNote.textColor = v.streamHDR ? .systemOrange : .secondaryLabelColor
         boost.state = v.highlightBoost ? .on : .off
+        boost.isHidden = !v.streamHDR
+        boost.isEnabled = v.streamHDR
+        chroma.selectItem(withTitle: v.chromaFilter.displayName)
         cleanup.state = v.cleanup ? .on : .off
         look.state = v.enhanceLook ? .on : .off
         aiGrade.state = v.aiGrade ? .on : .off
         aiStrength.floatValue = v.aiGradeStrength
         aiStrength.isEnabled = v.aiGrade
+        sharpness.floatValue = v.sharpnessValue
+        sharpness.toolTip = String(format: "Sharpness %.2f", v.sharpnessValue)
         aiStrength.toolTip = String(format: "Strength %.1fx", v.aiGradeStrength)
         compare.state = v.compare ? .on : .off
         fps.state = v.showFPS ? .on : .off
@@ -142,10 +208,21 @@ final class SettingsPanel: NSVisualEffectView {
         if let t = upscaler.titleOfSelectedItem, let u = RenderView.Upscale(rawValue: t) { renderView?.setUpscale(u) }
         done()
     }
+    @objc private func motionChanged() {
+        let all = InterpolationMode.allCases
+        let i = motion.indexOfSelectedItem
+        if i >= 0, i < all.count { renderView?.setInterpolation(all[i]) }
+        done()
+    }
+    @objc private func chromaChanged() {
+        let all = RenderView.ChromaFilter.allCases
+        let i = chroma.indexOfSelectedItem
+        if i >= 0, i < all.count { renderView?.setChromaFilter(all[i]) }
+        done()
+    }
     @objc private func toggled(_ b: NSButton) {
         guard let v = renderView else { return }
         switch b {
-        case interpolation: v.setInterpolation(b.state == .on)
         case boost: v.setHighlightBoost(b.state == .on)
         case cleanup: v.setCleanup(b.state == .on)
         case look: v.setEnhancedLook(b.state == .on)
@@ -159,6 +236,11 @@ final class SettingsPanel: NSVisualEffectView {
         done()
     }
     @objc private func strengthChanged() { renderView?.setAIGradeStrength(aiStrength.floatValue) }
+    @objc private func sharpnessChanged() { renderView?.setSharpness(sharpness.floatValue) }
+    @objc private func vibrationChanged() {
+        UserDefaults.standard.set(vibrationLevel.floatValue, forKey: "vibration")
+        vibrationNote.stringValue = String(format: "Haptics %.0f%%", vibrationLevel.floatValue * 100)
+    }
     @objc private func hide() { renderView?.onToggleSettings?() }
 
     /// After a click, keys go back to the game.

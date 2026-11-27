@@ -16,6 +16,7 @@ final class FrameCadence {
     private var motion = 2.0          // typical difference between new pictures (8-bit code values)
     private var history: [Bool] = []  // recent frames: true = repeat
     private(set) var halfRate = false
+    private var halfVotes = 0
     private var uniqueThisSecond = 0, framesThisSecond = 0
     private var secondStart = CFAbsoluteTimeGetCurrent()
     /// New pictures per second over the last full second (the game's frame rate).
@@ -43,9 +44,16 @@ final class FrameCadence {
             var alternations = 0
             for i in 1..<history.count where history[i] != history[i - 1] { alternations += 1 }
             let looksHalf = repeats >= 9 && repeats <= 15 && alternations >= 16
-            if looksHalf != halfRate {
-                halfRate = looksHalf
-                print("cadence: game looks like \(looksHalf ? "30" : "60") fps")
+            // Two consecutive windows (~0.8 s at 60) must agree before calling a game 30 fps. Once
+            // it is 30, keep it for the rest of the stream: a 30 fps game's menu or loading screen
+            // can run at 60, and switching back and forth there reset the interpolator and made
+            // the picture flash. A true 60 fps game never produces this alternating pattern, so it
+            // never enters this state.
+            if looksHalf { halfVotes += 1 } else { halfVotes = 0 }
+            if !halfRate && halfVotes >= 2 {
+                halfRate = true
+                halfVotes = 0
+                print("cadence: game looks like 30 fps")
             }
         }
 

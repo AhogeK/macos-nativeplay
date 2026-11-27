@@ -1,6 +1,6 @@
 # macos-nativeplay
 
-PS5 Remote Play as a native Mac app (**PS5Stream.app**). The PS5's 1080p60 HEVC stream is decoded in hardware, cleaned of compression artifacts, upscaled to the display's native resolution with a neural network, and shown in HDR on an XDR display. On a 120 Hz screen it can also generate frames up to 120 fps.
+PS5 Remote Play as a native Mac app (**PS5Stream.app**). The PS5's 1080p60 HEVC stream is decoded in hardware, cleaned of compression artifacts, upscaled to the display's native resolution with a neural network, and shown in SDR by default (HDR is opt-in) on an XDR display. On a 120 Hz screen it can also generate frames to 90 or 120 fps.
 
 The connection and pairing use the library from [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) (a git submodule in `vendor/chiaki-ng`). The video, audio, input, controller feedback and rendering code is in `Sources/PS5Stream`.
 
@@ -33,24 +33,25 @@ Only the M5 Pro has been measured. The M5 family has neural accelerators in the 
 
 | Mac | Suggested settings | Notes |
 |---|---|---|
-| M5 Pro / M5 Max | Anything, including **Max** (120 fps frame generation + Neural HQ) | Measured on a 14" M5 Pro: Balanced ~5.5 ms, Cool ~3 ms of GPU work per frame. |
-| M5, M4 Pro / Max, M3 Max, M2 Max, M1 Max | **Balanced** (Neural HQ, 60 fps). Max may work on Max-class chips. | Frame generation costs ~10 ms per PS5 frame for a 60 fps game and ~26 ms per game frame for a 30 fps game (3 in-betweens) on an M5 Pro, so it's tight below that. |
+| M5 Pro / M5 Max | Anything, including **Max** (60/120 fps frame generation + Neural HQ) | Measured on a 14" M5 Pro: Balanced ~5.5 ms, Cool ~3 ms of GPU work per frame. |
+| M5, M4 Pro / Max, M3 Max, M2 Max, M1 Max | **Balanced** (Neural HQ, 60 fps). Max may work on Max-class chips. | 60 fps frame generation from a 30 fps source costs ~15 ms per in-between at full 1080p and adds one frame of latency; 120 fps from 30 fps is more expensive and falls back to 60 when it cannot keep up. |
 | M4, M3 Pro, M2 Pro, M1 Pro | **Cool** (Neural fast) or upscaler **MetalFX**; try Neural HQ and watch the GPU ms | Neural HQ is roughly 10–15 ms here, which leaves little headroom. |
 | M1, M2, M3 (base) | **Cool** with upscaler **MetalFX** or **Neural fast** | Clean-up (~0.5 ms) and highlight boost are cheap and fine on every Mac. |
 
 **Display**
 
-- **HDR and highlight boost** need an HDR display: the XDR screen on a 14"/16" MacBook Pro (M1 Pro and later), a Pro Display XDR, or another HDR monitor. On other screens, macOS tone-maps the HDR stream to SDR. You can also ask for SDR with `--sdr`.
-- **120 fps frame generation** only helps on a 120 Hz display: a 14"/16" MacBook Pro with ProMotion, or a 120 Hz external monitor. It adds about one frame of input lag.
+- **HDR and highlight boost** need an HDR display: the XDR screen on a 14"/16" MacBook Pro (M1 Pro and later), a Pro Display XDR, or another HDR monitor. On other screens, macOS tone-maps the HDR stream to SDR. SDR is the default (pass `--hdr` to opt in): it looks sharper at the same bitrate, and the PS5's HDR tone map is often worse.
+- **Frame generation** works on a 60 Hz display at **60 fps**, the default: for a 30 fps game it drops the repeated PS5 pictures and generates one full-resolution frame at phase 0.5, so the picture updates every display frame with one frame of added latency. The generated and real frames use the same upscaler, so sharpness does not alternate. A native 60 fps game is shown untouched. **120 fps** additionally needs a 120 Hz display (a 14"/16" MacBook Pro with ProMotion, or a 120 Hz external monitor) and adds more latency; both modes wait for the interpolation before showing the real frame, and 60 waits less.
+- **SDR colour** is presented as sRGB, the same treatment chiaki's OpenGL renderer uses. Tagging BT.709 OETF pixels with CoreGraphics' ITU-R BT.709 space made it apply BT.1886 display gamma and crush near-black detail; an explicit BT.709→sRGB decode over-lifted shadows. sRGB keeps the original contrast and shadow detail.
 
 **Network**
 
 - Connect the PS5 with **Ethernet** if you can. Put the Mac on **5 GHz or 6 GHz Wi-Fi** (Wi-Fi 6/6E/7) close to the router, or use Ethernet.
-- The default bitrate is 30 Mbit/s. If the picture stutters or breaks up, lower it with `--bitrate 20000`.
+- The default bitrate is 30 Mbit/s, which is visually transparent for a 1080p H.265 stream and leaves headroom for scene-change bursts. `--bitrate 100000` is available for a wired link; if the picture still stutters, try `--bitrate 20000`.
 
 **Controller**
 
-- **DualSense, connected by USB**, gets rumble, adaptive triggers, lightbar and player LEDs, touchpad and motion. Bluetooth works for buttons; feedback is only tested over USB.
+- **DualSense, connected by USB**, gets rumble, adaptive triggers, lightbar and player LEDs, touchpad and motion. Bluetooth works for buttons; feedback is only tested over USB. PS5 haptics are converted to the two motors at chiaki-ng's gain, so the controller's own intensity setting keeps its levels distinct instead of saturating at the top.
 - Without a controller you can use the keyboard (see [Keys](#keys)).
 
 ## Install
@@ -109,10 +110,12 @@ Press **S** (or **⌘,**, or choose **Show/Hide Settings** from the menu bar) to
 
 | Setting | What it does |
 |---|---|
-| **Power** | **Cool**: Neural fast at 60 fps, the least GPU work. **Balanced** (default): Neural HQ at 60 fps. **Max**: Neural HQ plus 120 fps frame generation. The app steps down by itself when the Mac gets hot, and uses Cool on battery or in Low Power Mode; plugging the charger back in restores your choice. |
+| **Power** | **Cool**: Neural fast at 60 fps, the least GPU work. **Balanced** (default): Neural HQ at 60 fps. **Max**: Neural HQ, with 60 fps interpolation for 30 fps games (120 is optional in Motion). The app steps down by itself when the Mac gets hot, and uses Cool on battery or in Low Power Mode; plugging the charger back in restores your choice. |
 | **Upscaler** | How the 1080p stream is enlarged to the screen. **Neural HQ** and **Neural fast** run the FSRCNNX neural network on the GPU (the sharpest results). **MetalFX** is Apple's spatial upscaler. **Bilinear** is plain resizing, the cheapest. |
-| **120 fps frame generation** | Apple's machine-learning frame interpolation fills in frames up to 120 fps. The app works out the game's real frame rate: a 60 fps game gets 1 generated frame between each pair, and a 30 fps game (which the PS5 streams at 60 by sending each picture twice) gets its repeats dropped and 3 generated frames between each pair, so motion is smooth instead of judder-stepping. Only runs in Max. Adds about one game frame of input lag (more at 30 fps). This is interpolation of the video, not in-game frame generation like DLSS or XeSS, which need the game's own motion data. |
-| **HDR highlight boost** | The PS5 masters highlights for around 400 nits; this stretches everything above 200 nits up to the XDR panel's 1000. Mid-tones and skin don't change. |
+| **Sharpness** | Contrast-adaptive sharpening after scaling, 0–1 (default 0.5). Restores bite to edges and texture without halos; `K` toggles it. |
+| **Chroma** | How the quarter-resolution colour (4:2:0) is reconstructed. **Soft** is bilinear (most faithful), **Balanced** (default) is Catmull-Rom (crisp edges), **Sharp** is Lanczos2 (more bite, slight ringing). All use a 4×4 tap footprint; only the filter changes. |
+| **Frame generation** | Apple's VideoToolbox machine-learning interpolation, **Off / 60 / 120 fps** (default 60). **60** only generates for a 30 fps source: the PS5 sends each picture twice in its 60 fps stream, so repeats are dropped and one full-resolution phase-0.5 frame is generated, giving true 60 fps with one frame of added latency. A three-frame queue holds the generated/real pair plus the next arrival; when the display is late, a generated frame is dropped before a real one. Generation is rate-matched, so a game drifting between 30 and 40 fps does not produce 64–74 frames/s. Generated and real frames use the same upscaler. If the model is busy, that frame is shown without an in-between but still through the same serial queue, so it can never overtake an older frame (the earlier "rewind" bug). Once a game is identified as 30 fps, it stays 30→60 for the stream, so a 60 fps menu does not reset interpolation. A native 60 fps source is shown untouched. **120** additionally generates for 60 fps sources; 30 fps at 120 needs three full-resolution frames, is Max-only, and falls back to 60 when the model cannot keep up. 120 needs Max; 60 runs in Balanced and Max. |
+| **HDR boost (HDR stream only)** | Only affects `--hdr` streams. The PS5 masters highlights for around 400 nits; this stretches everything above 200 nits up to the XDR panel's 1000. Mid-tones and skin don't change. It is not the HDR on/off switch: SDR is the default and is shown as `SDR` in the title bar. |
 | **FPS counter** | Shows frames on screen, the game's real frame rate, how many frames were generated, the upscaler and GPU time in the top-right corner of the picture. |
 | **AI grade** | Off by default, with a strength slider (0–1.5×). A small neural network that shifts the picture's light and colour toward real camera footage: richer foliage and sky, warmer natural light, truer contrast. It adapts to each scene, but it only changes light and colour, so it can't smear or invent detail. About 1.5 ms per frame. Works with or without the enhanced look. |
 | **Enhanced look** | Off by default. A grade on the upscaled picture: more local contrast (depth in clouds, buildings and faces), richer muted colours, a gentle contrast curve and a faint cinematic tint. It's a colour grade of the video, not re-rendering, so it can't add detail or lighting the game didn't draw. Under 0.5 ms per frame. Try it with split screen (`C`) to see the difference. |
@@ -128,8 +131,9 @@ All settings except the microphone are remembered between launches.
 | `S` / `⌘,` | Show or hide the settings panel |
 | `E` | Cycle power mode (Cool → Balanced → Max) |
 | `U` | Cycle upscaler |
-| `I` | Toggle 120 fps frame generation |
-| `H` | Toggle HDR highlight boost |
+| `I` | Cycle frame generation (Off → 60 → 120) |
+| `K` | Toggle sharpening (0 ↔ 0.5) |
+| `H` | Toggle HDR highlight boost (HDR streams only) |
 | `D` | Toggle artifact clean-up |
 | `L` | Toggle the enhanced look |
 | `G` | Toggle the AI grade |
@@ -152,7 +156,9 @@ Without a controller: arrow keys are the d-pad, `Return` is Cross, `Esc` is Circ
 
 ### Window title
 
-The title bar shows live stats: power mode, upscaler, HDR/SDR, `clean` when clean-up is on, resolution, frames received and shown per second, **GPU ms per frame**, network bitrate, lost frames, decode time and the stream's peak brightness. If the GPU ms is often above ~12, pick a lighter power mode or upscaler.
+The title bar shows live stats: power mode, upscaler, HDR/SDR, `clean` when clean-up is on, resolution, frames received and shown per second, **GPU ms per frame**, **latency p50/p95**, queue peak, network bitrate, lost frames, decode time and the stream's peak brightness. Latency is measured from the decoder handing over a frame to its GPU work finishing: a lower bound that leaves out network, decode and the compositor. If p95 is high, try Off or a lighter upscaler; if the queue peak sits at its limit, the link is delivering bursts faster than the display can show them.
+
+On a local wired PS5 (ping RTT 2.1 ms), a 30 fps game upscaled to 4112x2312 measured 46–66 ms p50 / 55–72 ms p95 from decoded frame to finished GPU frame, with 59–60 shown, 0–1 skips and decode 1.3–3.4 ms. That is the app-side lower bound. The rest of the chain is the controller report (about 1–4 ms), the PS5's input sampling and game render (0–33 ms for a 30 fps game, plus encode), one network hop each way and the display's scanout. End-to-end is roughly 85–150 ms, most likely around 110 ms: fine for a 30 fps game like GTA6, not competitive-shooter latency. The input path itself is event-driven (no polling, no artificial delay): `Input.publish` runs on every GameController `valueChanged` and chiaki's feedback thread sends on change.
 
 ### Command-line options
 
@@ -161,8 +167,13 @@ Pass options with `open -a PS5Stream --args <options>`, or run `/Applications/PS
 | Option | Meaning |
 |---|---|
 | `--host <address>` | PS5 IP address (remembered) |
-| `--sdr` | Ask for SDR instead of HDR. HDR is the default; the PS5 sends it even when its own TV is SDR. |
+| `--hdr` | Ask for HDR instead of SDR. SDR is the default: the PS5's HDR tone map often looks worse, and HDR clips cost 1–5 MB/s of the link. |
 | `--bitrate <kbps>` | Stream bitrate, default `30000` |
+| `--no-dualsense` | Ask for plain rumble instead of DualSense haptics and adaptive triggers. DualSense features are on by default, even if the controller connects after launch. |
+| `--windowed` | Start in a window instead of full screen. Live streams start full screen by default. |
+| `--interpolate off\|60\|120` | Start with frame generation off, 60 fps (default, 30 fps sources only) or 120 fps. 60 runs in Balanced/Max; 120 needs Max. |
+| `--chroma soft\|balanced\|sharp` | Chroma reconstruction filter, default `balanced`. |
+| `--buffered` | Keep up to six frames while interpolating (the old queue) for unstable Wi-Fi; fewer drops, more latency. |
 | `--resolution 1080\|1440\|2160` | Ask for a higher stream resolution. Standard PS5s refuse anything above 1080. |
 | `--on-quit ask\|rest\|keep` | What happens to the PS5 when you quit |
 | `--verbose` | Print chiaki's log and pipeline counters |
@@ -237,7 +248,7 @@ open build/PS5Stream.app --args --file samples/test-1080p.mov
 | `Renderer.swift` | Metal rendering, colour conversion, highlight boost, power modes |
 | `ArtifactCleaner.swift` | Deband and deblock pass before upscaling |
 | `NeuralUpscaler.swift`, `FSRCNNX*.swift` | FSRCNNX 2x network; the HQ path uses Metal 4 tensor ops (generated by `Tools/gen-fsrcnnx.py`) |
-| `FrameInterpolator.swift` | 60 → 120 or 30 → 120 fps with VideoToolbox frame interpolation |
+| `FrameInterpolator.swift` | 30 → 60/120 or 60 → 120 fps with VideoToolbox frame interpolation |
 | `FrameCadence.swift` | Detects the game's real frame rate (30 fps games arrive as repeated frames in the 60 fps stream) |
 | `EnhancedLook.swift` | Enhanced look: local contrast, vibrance, grade (L) |
 | `NeuralGrade.swift`, `NeuralGradeWeights.swift` | AI grade network (G); the weights are generated by `Tools/relight/train.py` |

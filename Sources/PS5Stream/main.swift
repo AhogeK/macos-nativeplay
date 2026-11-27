@@ -1,9 +1,9 @@
 // PS5Stream: PS5 Remote Play with GPU upscaling to the Mac's native panel resolution.
 //
-//   PS5Stream --host 192.168.1.20 [--sdr] [--bitrate 30000] [--resolution 1080|1440|2160] [--on-quit ask|rest|keep] [--verbose]
+//   PS5Stream --host 192.168.1.20 [--hdr] [--bitrate 30000] [--resolution 1080|1440|2160] [--no-dualsense] [--windowed] [--interpolate off|60|120] [--chroma soft|balanced|sharp] [--buffered] [--on-quit ask|rest|keep] [--verbose]
 //   PS5Stream --file clip.mov          (offline test of the render pipeline)
 //
-// Keys: E cycles the power mode (Max, Balanced, Cool), U cycles the upscaler (Neural HQ, Neural fast, MetalFX, bilinear), I toggles 120 fps interpolation, H toggles the HDR highlight boost, D toggles artifact clean-up, C toggles split-screen compare, L toggles the enhanced look, G toggles the AI grade, F toggles the on-screen fps counter, R starts and stops recording, M toggles the microphone, S or Cmd-, shows the settings panel, Cmd-Q quits, Cmd-Ctrl-F full screen.
+// Keys: E cycles the power mode (Max, Balanced, Cool), U cycles the upscaler (Neural HQ, Neural fast, MetalFX, bilinear), I cycles frame generation (Off, 60, 120), H toggles the HDR highlight boost, D toggles artifact clean-up, C toggles split-screen compare, L toggles the enhanced look, G toggles the AI grade, F toggles the on-screen fps counter, R starts and stops recording, M toggles the microphone, S or Cmd-, shows the settings panel, Cmd-Q quits, Cmd-Ctrl-F full screen.
 // Without a controller: arrows = d-pad, Return = cross, Esc = circle, P = PS, O = options, T = touchpad.
 
 import AVFoundation
@@ -17,9 +17,9 @@ enum QuitAction: String {
 struct Options {
     var host: String?
     var file: String?
-    var hdr = true
+    var hdr = false  // SDR by default: sharper for the same bitrate, and the PS5's HDR tone map is often worse
     var verbose = false
-    var bitrate: UInt32 = 30000
+    var bitrate: UInt32 = 30000  // 30 Mbit/s: good 1080p quality with headroom for camera-turn and scene-change bursts
     var height: UInt32 = 1080  // requested stream height; width follows at 16:9
     var width: UInt32 { height * 16 / 9 }
     var seconds: Double?
@@ -31,6 +31,11 @@ struct Options {
     var gradeStrength: Float?
     var fps = false
     var record = false
+    var dualsense = true  // ask for haptics/adaptive triggers even if the controller connects after launch
+    var fullscreen = true
+    var interpolation: InterpolationMode?
+    var chroma: RenderView.ChromaFilter?
+    var buffered = false
 
     init(_ args: [String]) {
         let saved = UserDefaults.standard.integer(forKey: "resolution")
@@ -42,6 +47,8 @@ struct Options {
             case "--file": file = it.next()
             case "--hdr": hdr = true
             case "--sdr": hdr = false
+            case "--no-dualsense": dualsense = false
+            case "--windowed": fullscreen = false
             case "--verbose": verbose = true
             case "--bitrate": bitrate = it.next().flatMap { UInt32($0) } ?? bitrate
             case "--resolution":
@@ -57,6 +64,9 @@ struct Options {
             case "--grade-strength": gradeStrength = it.next().flatMap { Float($0) }
             case "--fps": fps = true
             case "--record": record = true
+            case "--interpolate": interpolation = it.next().flatMap { InterpolationMode(rawValue: $0) }
+            case "--chroma": chroma = it.next().flatMap { RenderView.ChromaFilter(rawValue: $0) }
+            case "--buffered": buffered = true
             case "--on-quit": onQuit = it.next().flatMap { QuitAction(rawValue: $0) }
             default: print("unknown option \(a)")
             }
@@ -144,6 +154,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let view = RenderView(frame: .zero)
+        if let mode = options.interpolation { view.setInterpolation(mode) }
+        if let filter = options.chroma { view.setChromaFilter(filter) }
+        if options.buffered { view.setBuffered(true) }
         let container = VideoContainer(video: view)
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1512, height: 850),
@@ -157,6 +170,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
         NSApp.activate(ignoringOtherApps: true)
+        if options.fullscreen && !options.testFeedback {
+            DispatchQueue.main.async { [weak self] in self?.window?.toggleFullScreen(nil) }
+        }
 
         if options.testFeedback {
             window.title = "PS5Stream — controller self-test (watch the lightbar, feel the motors, press L2/R2)"
@@ -213,7 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.client.stop()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                     _ = self.client.start(host: host, pairing: pairing, hdr: self.options.hdr,
-                                          dualsense: Input.dualSensePresent, bitrateKbps: self.options.bitrate,
+                                          dualsense: self.options.dualsense, bitrateKbps: self.options.bitrate,
                                           width: self.options.width, height: self.options.height)
                 }
                 return
@@ -239,6 +255,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if down { print("input: PS button") }
             self?.input.psButton(down)
         }
+        client.feedback.onTouchpadButton = { [weak self] down in
+            if down { print("input: touchpad click") }
+            self?.input.touchpad(down)
+        }
         input.onControllerConnected = { [weak self] c in self?.client.feedback.attach(c) }
         GCController.controllers().filter { $0.extendedGamepad != nil }.forEach { client.feedback.attach($0) }
         view.extraStats = { [weak self] in
@@ -263,6 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let hdr = options.hdr, bitrate = options.bitrate, width = options.width, height = options.height
+        let dualsense = options.dualsense
         window.title = "PS5Stream — connecting to \(host)…"
         DispatchQueue.global().async { [weak self] in
             let waiting = {
@@ -286,10 +307,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return
             }
-            // macOS announces controllers a moment after launch. Wait for the DualSense so the PS5
-            // is told it is one; otherwise it sends no haptics or trigger effects all session.
-            for _ in 0..<30 where !Input.dualSensePresent { Thread.sleep(forTimeInterval: 0.1) }
-            let dualsense = Input.dualSensePresent
             DispatchQueue.main.async {
                 guard let self else { return }
                 guard self.client.start(host: host, pairing: pairing, hdr: hdr, dualsense: dualsense, bitrateKbps: bitrate,
@@ -297,7 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.fail("Could not start the session.")
                 }
                 self.streaming = true
-                print("stream: DualSense features \(dualsense ? "requested" : "off (no DualSense seen by GameController)")")
+                print("stream: DualSense features \(dualsense ? "on" : "off (--no-dualsense)")\(dualsense && !Input.dualSensePresent ? " (controller not seen yet)" : "")")
                 print("stream: connecting to \(host) (\(width)x\(height)@60 requested, \(bitrate) kbps, \(hdr ? "HDR" : "SDR")\(dualsense ? ", DualSense features" : ""))")
             }
         }

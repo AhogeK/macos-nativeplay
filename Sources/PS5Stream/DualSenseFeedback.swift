@@ -28,7 +28,21 @@ final class DualSenseFeedback {
     private var hapticScale: Float = 1
     private var intensityByte: UInt8 = 0  // upper nibble: trigger reduction, lower: rumble reduction
     private var dirty = false
+    private var hapticsDriven = false
+
+    /// Fraction of the computed haptic envelope sent to the motors. Native DualSense haptics
+    /// drive voice coils; the HID motors are much harsher, so the full envelope is unusable.
+    private var vibration: Float {
+        guard let n = UserDefaults.standard.object(forKey: "vibration") as? NSNumber else { return 0.2 }
+        return min(max(n.floatValue, 0), 1)
+    }
+    private var lastHapticsAt: DispatchTime?
+    private var lastReportFailureLog: DispatchTime?
     private var seq: UInt8 = 0
+
+    /// The PS5 stops sending haptics when an effect ends; the motors hold their last values
+    /// until another output report arrives. Treat this much silence as "motors off".
+    private static let hapticsSilence = DispatchTimeInterval.milliseconds(200)
     private(set) var reportsSent = 0
     // Diagnostics: what the PS5 has sent us.
     private(set) var rumbleEvents = 0
@@ -40,7 +54,10 @@ final class DualSenseFeedback {
     /// PS button state read straight from the controller's HID input reports (called on main).
     /// GameController doesn't reliably pass the PS button to apps on macOS, so we read it ourselves.
     var onPSButton: ((Bool) -> Void)?
+    /// Touchpad click straight from the controller's HID input report.
+    var onTouchpadButton: ((Bool) -> Void)?
     private var psDown = false
+    private var touchpadDown = false
     private let inputBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 128)
 
     var summary: String {
@@ -81,8 +98,8 @@ final class DualSenseFeedback {
         }
     }
 
-    /// Watches input reports for the PS button: USB report 0x01 has it at byte 10 bit 0,
-    /// Bluetooth report 0x31 one byte later.
+    /// Watches input reports for the PS button and touchpad click: USB report 0x01 has both in
+    /// byte 10 (PS bit 0, touchpad bit 1); Bluetooth report 0x31 one byte later.
     private func listenForInput(_ dev: IOHIDDevice) {
         let ctx = Unmanaged.passUnretained(self).toOpaque()
         IOHIDDeviceRegisterInputReportCallback(dev, inputBuffer, 128, { ctx, _, _, _, _, report, length in
@@ -93,7 +110,13 @@ final class DualSenseFeedback {
             case 0x31 where length >= 12: index = 11
             default: return
             }
-            let down = report[index] & 0x01 != 0
+            let buttons = report[index]
+            let down = buttons & 0x01 != 0
+            let touch = buttons & 0x02 != 0
+            if touch != me.touchpadDown {
+                me.touchpadDown = touch
+                me.onTouchpadButton?(touch)
+            }
             guard down != me.psDown else { return }
             me.psDown = down
             me.onPSButton?(down)
@@ -105,31 +128,41 @@ final class DualSenseFeedback {
         bluetooth = transport.lowercased().contains("bluetooth")
         device = dev
         hasDevice = true
+        // A fresh connection starts from silence; don't replay the previous device's motors.
+        rumble = (0, 0)
+        hapticsDriven = false
+        lastHapticsAt = nil
         dirty = true
         triggersDirty = true
         print("dualsense: feedback over \(bluetooth ? "Bluetooth" : "USB")")
     }
 
+    /// Zeroes the motors and releases the adaptive triggers now. The HID manager and its timer
+    /// stay up so a later session (or the busy-console retry) can drive the same controller.
     func detach() {
         queue.sync {
             rumble = (0, 0)
             triggerLeft = [0x05] + [UInt8](repeating: 0, count: 10)
             triggerRight = triggerLeft
             triggersDirty = true
+            hapticsDriven = false
+            lastHapticsAt = nil
             dirty = true
             flush()
-            timer?.cancel()
-            timer = nil
         }
     }
 
     // MARK: Inputs from the PS5
 
     func rumble(left: UInt8, right: UInt8) {
-        queue.async { self.rumbleEvents += 1; self.setRumble(left, right) }
+        queue.async {
+            self.rumbleEvents += 1
+            self.hapticsDriven = false
+            self.setRumble(left, right)
+        }
     }
 
-    /// DualSense haptics arrive as a 3 kHz stereo waveform; without USB audio we follow its envelope.
+    /// DualSense haptics arrive as a 3 kHz stereo waveform. Without USB audio we follow its envelope.
     func haptics(_ pcm: UnsafePointer<Int16>, frames: Int) {
         guard frames > 0 else { return }
         var l: Float = 0, r: Float = 0
@@ -137,12 +170,19 @@ final class DualSenseFeedback {
             l += abs(Float(pcm[i * 2]))
             r += abs(Float(pcm[i * 2 + 1]))
         }
-        let scale = 2 * 255 / (Float(frames) * 32768)
-        func level(_ v: Float) -> UInt8 { v < 8 ? 0 : UInt8(min(255, v)) }
-        let left = level(l * scale), right = level(r * scale)
+        // chiaki-ng's fallback: average |sample| and divide by 128. The old 2*255/32768 scale
+        // was twice that, so every strong haptic saturated the 8-bit motor and felt far harder
+        // than the same effect on the controller natively.
+        let scale = 1 / (Float(frames) * 128)
+        func level(_ v: Float) -> UInt8 { v < 1 ? 0 : UInt8(min(255, v)) }
+        let gain = vibration
+        let left = level(l * scale * gain), right = level(r * scale * gain)
+        let now = DispatchTime.now()
         queue.async {
             self.hapticFrames += 1
             if left > 0 || right > 0 { self.hapticActiveFrames += 1 }
+            self.lastHapticsAt = now
+            self.hapticsDriven = left > 0 || right > 0
             self.setRumble(left, right)
         }
     }
@@ -244,18 +284,17 @@ final class DualSenseFeedback {
     // MARK: Output report
 
     private func flush() {
+        expireHaptics()
         guard dirty, let device else { return }
-        dirty = false
 
         var e = [UInt8](repeating: 0, count: 47)
-        e[0] = 0x01 | 0x02  // rumble emulation on, audio haptics off
+        e[0] = 0x02  // current rumble emulation; 0x01 is the old (<2.24) path and must not run too
         e[2] = rumble.right
         e[3] = rumble.left
         if triggersDirty {
             e[0] |= 0x04 | 0x08
             e.replaceSubrange(10..<21, with: triggerRight)
             e.replaceSubrange(21..<32, with: triggerLeft)
-            triggersDirty = false
         }
         e[1] |= 0x40  // apply the intensity byte
         e[36] = intensityByte
@@ -286,9 +325,27 @@ final class DualSenseFeedback {
             IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(report[0]), $0.baseAddress!, report.count)
         }
         if status == kIOReturnSuccess {
+            dirty = false
+            triggersDirty = false
             reportsSent += 1
         } else {
-            print("dualsense: output report failed (\(String(UInt32(bitPattern: status), radix: 16)))")
+            // Keep the state dirty and retry on the next tick: a dropped zeroing report is
+            // exactly what leaves the motors running after the haptics stop.
+            let now = DispatchTime.now()
+            if lastReportFailureLog.map({ now.uptimeNanoseconds &- $0.uptimeNanoseconds > 1_000_000_000 }) ?? true {
+                lastReportFailureLog = now
+                print("dualsense: output report failed (\(String(UInt32(bitPattern: status), radix: 16))), retrying")
+            }
         }
+    }
+
+    /// The PS5 just stops sending haptics when an effect ends; the controller keeps the last
+    /// motor values until another report arrives. Zero them once the stream has gone quiet.
+    private func expireHaptics() {
+        guard hapticsDriven, let t = lastHapticsAt else { return }
+        guard DispatchTime.now() > t + Self.hapticsSilence else { return }
+        hapticsDriven = false
+        lastHapticsAt = nil
+        setRumble(0, 0)
     }
 }

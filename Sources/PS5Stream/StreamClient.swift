@@ -147,6 +147,8 @@ final class StreamClient {
         case PS_EVENT_CONNECTED:
             print("stream: connected")
         case PS_EVENT_QUIT:
+            // The PS5 doesn't send a final "motors off" when a session ends.
+            feedback.detach()
             print("stream: ended (\(text))")
             DispatchQueue.main.async { self.onQuit?(text) }
         case PS_EVENT_RUMBLE:
@@ -238,10 +240,12 @@ final class StreamClient {
     }
 
     func stop() {
+        // Zero the motors even if the session already ended; the controller keeps its last
+        // output report otherwise.
+        feedback.detach()
         guard let s = session else { return }
         session = nil
         mic.stop()
-        feedback.detach()
         ps_session_stop(s)
     }
 }
