@@ -142,9 +142,16 @@ fragment float4 fmain(VOut in [[stage_in]],
     return float4(rgb, 1.0);
 }
 fragment float4 presentF(VOut in [[stage_in]],
-                         texture2d<float> src [[texture(0)]]) {
+                         texture2d<float> src [[texture(0)]],
+                         constant float &deband [[buffer(0)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
-    return src.sample(s, in.uv);
+    float4 c = src.sample(s, in.uv);
+    if (deband > 0.0) {
+        float2 p = floor(in.pos.xy);
+        float n = fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
+        c.rgb = saturate(c.rgb + n * deband);
+    }
+    return c;
 }
 """
 
@@ -166,6 +173,7 @@ private final class FrameTrace {
     let targetAt: CFTimeInterval
     let generated: Bool
     var drawableAt: CFTimeInterval = 0
+    var emittedAt: CFTimeInterval = 0
     var submitAt: CFTimeInterval = 0
     var gpuStartAt: CFTimeInterval = 0
     var gpuEndAt: CFTimeInterval = 0
@@ -174,6 +182,8 @@ private final class FrameTrace {
     var presentedAt: CFTimeInterval = 0
     var presentedRaw: CFTimeInterval = 0
     var presentedFallback = false
+    /// Main-thread only: prevents duplicate global-sample recording from presented/completion handlers.
+    var didRecordGlobalPresent = false
     var gpu: [GPUStage: CFTimeInterval] = [:]
 
     init(decodeAt: CFTimeInterval, cadenceAt: CFTimeInterval, tickAt: CFTimeInterval,
@@ -185,8 +195,12 @@ private final class FrameTrace {
         self.generated = generated
     }
 }
+
 final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     var onKey: ((UInt16, Bool) -> Void)?
+    enum PresentProbe: String {
+        case direct, link
+    }
     /// How the stream is enlarged (U cycles). Neural modes run FSRCNNX on luma for a sharp 2x frame;
     /// MetalFX/bilinear scale directly. Output resolution decides whether a 2x target exists.
     enum Upscale: String, CaseIterable { case neuralHQ = "Neural HQ", neuralFast = "Neural fast", metalFX = "MetalFX", bilinear }
@@ -228,6 +242,9 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     private let boostKnee: Float = 200, boostTarget: Float = 1000
     /// Smooth out banding and blocky gradients before upscaling (D toggles, remembered).
     private(set) var cleanup = UserDefaults.standard.object(forKey: "cleanup") as? Bool ?? true
+    /// Add one display-code-level of stable noise in the final pass so the 8-bit source steps
+    /// break up instead of forming hard gradients. This changes no transfer curve or colour tag.
+    private(set) var deband = UserDefaults.standard.object(forKey: "deband") as? Bool ?? true
     /// Contrast-adaptive sharpening after scaling, 0...1 (K or the settings panel).
     private(set) var sharpness = UserDefaults.standard.object(forKey: "sharpness") as? Float ?? 0.5
     var sharpnessValue: Float { sharpness }
@@ -266,10 +283,17 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     /// see each other's partially sharpened pixels (an in-place read_write texture has no such ordering).
     private var sharpenTexture: MTLTexture?
     private var link: CAMetalDisplayLink?
+    private(set) var presentProbe: PresentProbe = .link
+    private var displaySyncSetting: Bool?
+    private var terminationObserver: NSObjectProtocol?
+    private lazy var directRenderQueue = DispatchQueue(label: "ps5stream.direct-present", qos: .userInteractive)
+    private let directWake = DispatchSemaphore(value: 0)
+    private var directLoopStarted = false
+    private var directStop = false
+    private var directFrame: QueuedFrame?
     private var lastTargetTimestamp: CFTimeInterval = 0
     private var layerIsHDR: Bool?
     private var warnedFormat = false
-
     private let lock = NSLock()
 
     private struct QueuedFrame {
@@ -277,6 +301,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         let decodeAt: CFTimeInterval
         let cadenceAt: CFTimeInterval
         let generated: Bool
+        var emittedAt: CFTimeInterval = 0
         var submittedAt: CFTimeInterval { decodeAt }
     }
     /// Decoded frames waiting for a screen refresh. Wi-Fi delivers frames in bursts, so keeping only
@@ -292,6 +317,10 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     private var frameGapSince: CFTimeInterval = 0
     private var maxFrameGapMs = 0.0
     private var frameGapSamples = 0
+    private var emitGapSamples: [Double] = []
+    private var realAgeSamples: [Double] = []
+    private var droppedGenerated = 0
+    private var droppedReal = 0
     private var queueLimit: Int {
         guard interpolating else { return 1 }
         if buffered { return maxQueued + 4 }
@@ -370,6 +399,20 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     private var traceListener: MTLSharedEventListener?
     private var traceSignalValue: UInt64 = 1
 
+    // Temporary probe: bounded rings keep a long A/B run flat in memory. Capacity covers 90 s at 120 fps.
+    private static let percentileCapacity = 16384
+    private var globalDecPresent = [Double](repeating: 0, count: RenderView.percentileCapacity)
+    private var globalDecPresentCount = 0
+    private var globalDecPresentIndex = 0
+    private var globalPresentTotal = 0
+    private var globalPresentFallbacks = 0
+    private var directSourceGapSamples: [Double] = []
+    private var directDecodeEmitSamples: [Double] = []
+    private var directEmitDisplaySamples: [Double] = []
+    private var directDisplayGapSamples: [Double] = []
+    private var lastDirectDecodeAt: CFTimeInterval = 0
+    private var lastDirectPresentAt: CFTimeInterval = 0
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         CVMetalTextureCacheCreate(nil, nil, device, nil, &textureCache)
@@ -404,6 +447,13 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    deinit {
+        lock.lock()
+        directStop = true
+        lock.unlock()
+        directWake.signal()
+    }
+
 
     override var isOpaque: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -433,6 +483,55 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         if isFullScreen && !keepsCursor { NSCursor.setHiddenUntilMouseMoves(true) }  // takes effect without waiting for a move
     }
 
+    /// Temporary probe switch. Must be called before the view is installed in a window.
+    func configurePresentation(present: PresentProbe, displaySync: Bool?) {
+        presentProbe = present
+        print("render: present probe \(present == .direct ? "direct" : "link")")
+        if let displaySync {
+            displaySyncSetting = displaySync
+            metalLayer.displaySyncEnabled = displaySync
+            print("render: displaySync \(displaySync ? "on" : "off")")
+        }
+        if terminationObserver == nil {
+            terminationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.printProbeSummary() }
+        }
+        guard present == .direct else { return }
+        print("probe: settings and keyboard changes are ignored for the direct probe")
+        startDirectRenderLoop()
+    }
+
+    private func startDirectRenderLoop() {
+        guard !directLoopStarted else { return }
+        directLoopStarted = true
+        directRenderQueue.async { [weak self] in
+            guard let self else { return }
+            while true {
+                self.directWake.wait()
+                self.lock.lock()
+                let stop = self.directStop
+                self.lock.unlock()
+                if stop { break }
+                guard self.window != nil else { continue }
+                self.lock.lock()
+                let frame = self.directFrame
+                self.directFrame = nil
+                self.lock.unlock()
+                guard var frame else { continue }
+                frame.emittedAt = CACurrentMediaTime()
+                guard let drawable = self.metalLayer.nextDrawable() else {
+                    self.lock.lock()
+                    self.noDrawable += 1
+                    self.lock.unlock()
+                    continue
+                }
+                _ = self.renderFrame(frame: frame, drawable: drawable,
+                                     tickAt: frame.emittedAt, targetAt: 0)
+            }
+        }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         fullScreenObservers.forEach(NotificationCenter.default.removeObserver)
@@ -446,7 +545,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
             link = nil
             return
         }
-        guard link == nil, let window else { return }
+        guard presentProbe == .link, link == nil, let window else { return }
         let dl = CAMetalDisplayLink(metalLayer: metalLayer)
         dl.delegate = self
         dl.preferredFrameLatency = Float(frameLatency)
@@ -463,13 +562,21 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     /// S (or Cmd-,) shows and hides the settings panel.
     var onToggleSettings: (() -> Void)?
 
+    private func rejectProbeSetting(_ name: String) -> Bool {
+        guard presentProbe == .direct else { return false }
+        print("probe: \(name) ignored; settings are locked during the direct probe")
+        return true
+    }
+
     func setUpscale(_ u: Upscale) {
+        if rejectProbeSetting("upscale") { return }
         upscale = u
         UserDefaults.standard.set(u.rawValue, forKey: "upscale")
         print("render: upscaling with \(upscale.rawValue)")
         onSettingsChanged?()
     }
     func setFrameLatency(_ value: Int) {
+        if rejectProbeSetting("frame latency") { return }
         frameLatency = min(max(value, 1), 2)
         UserDefaults.standard.set(frameLatency, forKey: "frameLatency")
         link?.preferredFrameLatency = Float(frameLatency)
@@ -477,6 +584,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         onSettingsChanged?()
     }
     func setInterpolation(_ mode: InterpolationMode) {
+        if rejectProbeSetting("interpolation") { return }
         if mode != .off && !FrameInterpolator.isSupported {
             print("render: frame interpolation needs macOS 26")
             return
@@ -488,22 +596,26 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         onSettingsChanged?()
     }
     func setChromaFilter(_ f: ChromaFilter) {
+        if rejectProbeSetting("chroma filter") { return }
         chromaFilter = f
         UserDefaults.standard.set(f.rawValue, forKey: "chromaFilter")
         print("render: chroma filter \(f.displayName)")
         onSettingsChanged?()
     }
     func setBuffered(_ on: Bool) {
+        if rejectProbeSetting("queue mode") { return }
         buffered = on
         print("render: queue \(on ? "buffered (up to 6 frames)" : "low-latency")")
     }
     func setOutputHeight(_ height: Int) {
+        if rejectProbeSetting("output height") { return }
         outputHeight = [0, 1440, 2160].contains(height) ? height : 0
         UserDefaults.standard.set(outputHeight, forKey: "outputHeight")
         print("render: output \(outputHeight == 0 ? "native" : "\(outputHeight)p")")
         onSettingsChanged?()
     }
     func setPower(_ p: Power) {
+        if rejectProbeSetting("power mode") { return }
         powerChoice = p
         UserDefaults.standard.set(p.rawValue, forKey: "power")
         print("render: power mode \(p.name)" + (power != p ? " (limited to \(power.name) by \(powerLimitReason))" : ""))
@@ -516,24 +628,35 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         return PowerSource.onBattery ? "battery" : ProcessInfo.processInfo.isLowPowerModeEnabled ? "Low Power Mode" : "heat"
     }
     func setCleanup(_ on: Bool) {
+        if rejectProbeSetting("clean-up") { return }
         cleanup = on
         UserDefaults.standard.set(on, forKey: "cleanup")
         print("render: artifact clean-up \(on ? "on" : "off")")
         onSettingsChanged?()
     }
+    func setDeband(_ on: Bool) {
+        if rejectProbeSetting("deband") { return }
+        deband = on
+        UserDefaults.standard.set(on, forKey: "deband")
+        print("render: gradient deband \(on ? "on" : "off")")
+        onSettingsChanged?()
+    }
     func setSharpness(_ s: Float) {
+        if rejectProbeSetting("sharpness") { return }
         sharpness = min(max(s, 0), 1)
         print(String(format: "render: sharpness %.2f", sharpness))
         UserDefaults.standard.set(sharpness, forKey: "sharpness")
         onSettingsChanged?()
     }
     func setCompare(_ on: Bool) {
+        if rejectProbeSetting("compare") { return }
         compare = on
         print("render: split-screen compare \(on ? "on" : "off")")
         onSettingsChanged?()
     }
     var isRecording: Bool { recorder?.isRecording ?? false }
     func toggleRecording() {
+        if rejectProbeSetting("recording") { return }
         guard let recorder else { print("record: unavailable"); return }
         if recorder.isRecording { recorder.end() }
         else if let out = outputTexture { recorder.begin(width: out.width, height: out.height) }
@@ -541,12 +664,14 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         onSettingsChanged?()
     }
     func setEnhancedLook(_ on: Bool) {
+        if rejectProbeSetting("enhanced look") { return }
         enhanceLook = on
         UserDefaults.standard.set(on, forKey: "enhancedLook")
         print("render: enhanced look \(on ? "on" : "off")")
         onSettingsChanged?()
     }
     func setAIGrade(_ on: Bool) {
+        if rejectProbeSetting("AI grade") { return }
         aiGrade = on
         UserDefaults.standard.set(on, forKey: "aiGrade")
         grade?.reset()
@@ -554,11 +679,13 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         onSettingsChanged?()
     }
     func setAIGradeStrength(_ s: Float) {
+        if rejectProbeSetting("AI grade strength") { return }
         aiGradeStrength = min(max(s, 0), 1.5)
         UserDefaults.standard.set(aiGradeStrength, forKey: "aiGradeStrength")
         onSettingsChanged?()
     }
     func setHighlightBoost(_ on: Bool) {
+        if rejectProbeSetting("highlight boost") { return }
         highlightBoost = on
         print("render: highlight boost \(on ? "on" : "off")")
         onSettingsChanged?()
@@ -590,18 +717,25 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
 
     override func keyUp(with event: NSEvent) { onKey?(event.keyCode, false) }
 
-    /// Called from the decoder thread. 60 fps mode only touches the interpolator for a 30 fps source;
-    /// a native 60 fps stream goes straight to the render queue.
+    /// Called from the decoder thread. Every decoded frame goes through one serial interpolator queue
+    /// so real frames cannot overtake older generated frames. Native 60 fps streams are emitted as-is.
     func submit(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval = CACurrentMediaTime()) {
+        if presentProbe == .direct {
+            enqueueDirect(pixelBuffer, decodeAt: decodeAt)
+            return
+        }
         let on = interpolating
         if on != wasInterpolating {
             wasInterpolating = on
             interpolator?.reset()  // don't blend with a frame from before the pause
         }
         let repeatFrame = cadence.observe(pixelBuffer)
+        let stillScene = cadence.stillScene
+        let sourceFPS = cadence.gameFPS
         let cadenceAt = CACurrentMediaTime()
         let mode = interpolationMode
-        let needsGeneration = on && cadence.halfRate
+        let in30Band = sourceFPS == 0 || (sourceFPS >= 20 && sourceFPS <= 42)
+        let needsGeneration = on && cadence.halfRate && in30Band
         let generate: Bool
         if needsGeneration {
             lock.lock()
@@ -616,8 +750,8 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
             // shown without an in-between. A busy model then costs smoothness, never ordering:
             // enqueueing a real frame directly here let it overtake an older generated frame and
             // produced the visible "rewind and recover" jump.
-            ip.push(pixelBuffer, repeatFrame: repeatFrame, halfRate: cadence.halfRate, mode: mode,
-                    generate: generate,
+            ip.push(pixelBuffer, repeatFrame: repeatFrame, stillScene: stillScene,
+                    halfRate: cadence.halfRate, sourceFPS: sourceFPS, mode: mode, generate: generate,
                     completion: { [weak self] in
                         guard generate, let self else { return }
                         self.lock.lock()
@@ -637,19 +771,28 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         lock.lock()
         if frameGapSince > 0 {
             let gap = (now - frameGapSince) * 1000
+            if gap <= 200 {  // a network/FEC stall is not a display-scheduling gap
+                emitGapSamples.append(gap)
+                if emitGapSamples.count > 240 { emitGapSamples.removeFirst() }
+            }
             if gap > 25 {
                 maxFrameGapMs = max(maxFrameGapMs, gap)
                 frameGapSamples += 1
                 if frameGapSamples % 60 == 1 {
                     let age = (Date().timeIntervalSince1970 - Input.lastInputAt) * 1000
-                    print(String(format: "render: frame gap %.1f ms (max %.1f), input age %.0f ms, queue %d/%d, interp %d, halfRate %@, generated %@",
+                    print(String(format: "render: emit gap %.1f ms (max %.1f), input age %.0f ms, queue %d/%d, interp %d, halfRate %@, generated %@",
                                  gap, maxFrameGapMs, age, pending.count, queueLimit, interpBacklog,
                                  cadence.halfRate ? "yes" : "no", generated ? "yes" : "no"))
                 }
             }
         }
         frameGapSince = now
-        pending.append(QueuedFrame(buffer: pixelBuffer, decodeAt: decodeAt, cadenceAt: cadenceAt, generated: generated))
+        if !generated {
+            realAgeSamples.append((now - decodeAt) * 1000)
+            if realAgeSamples.count > 240 { realAgeSamples.removeFirst() }
+        }
+        pending.append(QueuedFrame(buffer: pixelBuffer, decodeAt: decodeAt, cadenceAt: cadenceAt,
+                                   generated: generated, emittedAt: now))
         // Frame generation delivers a pair (generated, real). When the display is late, drop the
         // optional in-between before a real picture: dropping the real frame is what made the
         // cadence stutter and the picture jump.
@@ -657,14 +800,35 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         while pending.count > limit {
             if let i = pending.firstIndex(where: { $0.generated }) {
                 pending.remove(at: i)
+                droppedGenerated += 1
             } else {
                 pending.removeFirst()
+                droppedReal += 1
             }
             dropped += 1
         }
         queuePeak = max(queuePeak, pending.count)
         received += 1
         lock.unlock()
+    }
+
+    /// Direct probe: the decoder thread never waits and never touches Metal. It keeps only the
+    /// newest decoded frame and wakes the dedicated serial render queue.
+    private func enqueueDirect(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval) {
+        lock.lock()
+        if lastDirectDecodeAt > 0 {
+            let gap = (decodeAt - lastDirectDecodeAt) * 1000
+            if directSourceGapSamples.count >= Self.percentileCapacity { directSourceGapSamples.removeFirst() }
+            directSourceGapSamples.append(gap)
+        }
+        lastDirectDecodeAt = decodeAt
+        if directFrame != nil { dropped += 1 }
+        directFrame = QueuedFrame(buffer: pixelBuffer, decodeAt: decodeAt,
+                                  cadenceAt: 0, generated: false)
+        queuePeak = max(queuePeak, 1)
+        received += 1
+        lock.unlock()
+        directWake.signal()
     }
 
     // MARK: - Frame description
@@ -775,6 +939,8 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
                                     width: w, height: h, znear: 0, zfar: 1))
         enc.setRenderPipelineState(presentPipeline)
         enc.setFragmentTexture(source, index: 0)
+        var debandStrength: Float = deband ? 1.0 / 255.0 : 0
+        enc.setFragmentBytes(&debandStrength, length: MemoryLayout<Float>.size, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
         signalTrace(cb, base: traceBase, offset: 4)
@@ -934,18 +1100,33 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         lock.unlock()
         guard let frame else { return }
         lastPresentAt = CACurrentMediaTime()
+        let rendered = renderFrame(frame: frame, drawable: update.drawable, tickAt: tickAt,
+                                   targetAt: update.targetPresentationTimestamp)
+        if !rendered {
+            lock.lock()
+            pending.insert(frame, at: 0)
+            lock.unlock()
+        }
+    }
+
+    /// The one render body used by both the display link and the temporary direct-present probe.
+    /// Returns false when the frame was not committed, so the caller can keep it for another try.
+    private func renderFrame(frame: QueuedFrame, drawable: CAMetalDrawable,
+                             tickAt: CFTimeInterval, targetAt: CFTimeInterval) -> Bool {
         let pb = frame.buffer
         let submittedAt = frame.submittedAt
-        let trace = traceLatency ? FrameTrace(
+        let collectTrace = traceLatency || presentProbe == .direct
+        let trace = collectTrace ? FrameTrace(
             decodeAt: frame.decodeAt, cadenceAt: frame.cadenceAt, tickAt: tickAt,
-            targetAt: update.targetPresentationTimestamp, generated: frame.generated) : nil
+            targetAt: targetAt, generated: frame.generated) : nil
+        trace?.emittedAt = frame.emittedAt
         taken += 1
         guard let info = describe(pb) else {
             if !warnedFormat {
                 warnedFormat = true
                 print("render: unsupported pixel format \(CVPixelBufferGetPixelFormatType(pb))")
             }
-            return
+            return false
         }
 
         let srcW = CVPixelBufferGetWidth(pb), srcH = CVPixelBufferGetHeight(pb)
@@ -957,23 +1138,21 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         guard let lumaRef, let chromaRef,
               let decodedLuma = CVMetalTextureGetTexture(lumaRef),
               let decodedChroma = CVMetalTextureGetTexture(chromaRef)
-        else { return }
+        else { return false }
+        var luma = decodedLuma, chroma = decodedChroma
 
         configureLayer(hdr: info.hdr)
         let (outW, outH) = targetSize(srcW: srcW, srcH: srcH)
         sourceSize = (srcW, srcH)
         contentSize = (outW, outH)
         prepare(srcW: srcW, srcH: srcH, outW: outW, outH: outH)
-        guard let rgb = rgbTexture, let outTexture = outputTexture else { return }
+        guard let rgb = rgbTexture, let outTexture = outputTexture else { return false }
         var out = outTexture
-        let drawable = update.drawable
         guard let cb = queue.makeCommandBuffer() else {
-            noDrawable += 1
-            // No usable command buffer this refresh: keep the frame for the next one instead of losing it.
             lock.lock()
-            pending.insert(frame, at: 0)
+            noDrawable += 1
             lock.unlock()
-            return
+            return false
         }
         trace?.drawableAt = CACurrentMediaTime()
         let traceBase = trace.flatMap { beginTrace(cb, $0) }
@@ -982,7 +1161,6 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         // colour conversion (and highlight boost) runs once, straight into the output at window size.
         // Only used when the window is bigger than the source.
         // Clean-up runs first, on the decoded planes, so neither the network nor MetalFX sharpens the steps.
-        var luma = decodedLuma, chroma = decodedChroma
         let cleaning = cleanup && cleaner != nil
         if cleaning, let (l, c) = cleaner?.encode(cb, luma: luma, chroma: chroma, bits: info.bits) { (luma, chroma) = (l, c) }
         let direct = outW == srcW && outH == srcH
@@ -1024,7 +1202,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
-        guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return false }
         var uniforms = info.uniforms
         // Only boost when there's real headroom between the source peak and the panel.
         let srcPeak = Float(min(max(sourcePeakNits, 300), 800))
@@ -1115,7 +1293,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         if let recorder, recorder.isRecording { recorder.capture(cb, frame: out, hdr: info.hdr) }
         encodePresent(cb, source: out, drawable: drawable, traceBase: traceBase)
         if let trace {
-            drawable.addPresentedHandler { d in
+            drawable.addPresentedHandler { [weak self, trace] d in
                 let raw = d.presentedTime
                 let fallback = raw <= 0
                 let at = fallback ? CACurrentMediaTime() : raw
@@ -1123,6 +1301,18 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
                     trace.presentedAt = at
                     trace.presentedRaw = raw
                     trace.presentedFallback = fallback
+                    guard let self, at > 0 else { return }
+                    self.noteGlobalPresent(trace: trace)
+                    guard self.presentProbe == .direct else { return }
+                    self.lock.lock()
+                    if self.lastDirectPresentAt > 0 {
+                        if self.directDisplayGapSamples.count >= Self.percentileCapacity {
+                            self.directDisplayGapSamples.removeFirst()
+                        }
+                        self.directDisplayGapSamples.append((at - self.lastDirectPresentAt) * 1000)
+                    }
+                    self.lastDirectPresentAt = at
+                    self.lock.unlock()
                 }
             }
         }
@@ -1145,6 +1335,14 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         mode += (boosting ? String(format: " boost %.0f->%.0f nits", srcPeak, boostTarget) : "")
         mode += compare ? " | compare" : ""
         mode += isRecording ? " | REC" : ""
+        switch presentProbe {
+        case .direct:
+            mode += " | direct probe"
+            if let sync = displaySyncSetting { mode += " sync \(sync ? "on" : "off")" }
+        case .link:
+            mode += " | link probe"
+            if let sync = displaySyncSetting { mode += " sync \(sync ? "on" : "off")" }
+        }
         cb.addCompletedHandler { [weak self] cb in
             _ = (lumaRef, chromaRef, pb)  // keep the source frame alive until the GPU is done with it
             let gpuStart = cb.gpuStartTime
@@ -1155,16 +1353,86 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
             let readyAt = gpuEnd > 0 ? gpuEnd : callbackAt
             let ms = gpuEnd > 0 && gpuStart > 0 ? (gpuEnd - gpuStart) * 1000 : 0
             let latency = (readyAt - submittedAt) * 1000
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 trace?.gpuStartAt = gpuStart
                 trace?.gpuEndAt = gpuEnd
                 trace?.gpuDoneAt = readyAt
                 trace?.callbackAt = callbackAt
+                if let trace { self?.noteGlobalPresent(trace: trace) }
                 self?.record(gpuMs: ms, latencyMs: latency, mode: mode, scaler: neural ? netName : scalerName, src: (srcW, srcH), out: (outW, outH), trace: trace)
             }
         }
         trace?.submitAt = CACurrentMediaTime()
         cb.commit()
+        return true
+    }
+
+    private func percentilePair(_ values: [Double]) -> String {
+        guard !values.isEmpty else { return "—" }
+        let sorted = values.sorted()
+        let p50 = sorted[sorted.count / 2]
+        let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+        return String(format: "%.1f/%.1f", p50, p95)
+    }
+
+    /// Called on the main thread from both the drawable-presented and command-completion paths.
+    /// A trace is counted once, and only when the drawable reported a real presented timestamp.
+    private func noteGlobalPresent(trace: FrameTrace) {
+        guard !trace.didRecordGlobalPresent, trace.presentedAt > 0 else { return }
+        trace.didRecordGlobalPresent = true
+        lock.lock()
+        globalPresentTotal += 1
+        if trace.presentedFallback {
+            globalPresentFallbacks += 1
+        } else {
+            addGlobalDecPresent((trace.presentedAt - trace.decodeAt) * 1000)
+        }
+        lock.unlock()
+    }
+
+    /// Called under `lock`; the ring is bounded so a long A/B run stays flat in memory.
+    private func addGlobalDecPresent(_ value: Double) {
+        guard value.isFinite, value > 0 else { return }
+        globalDecPresent[globalDecPresentIndex] = value
+        globalDecPresentIndex = (globalDecPresentIndex + 1) % Self.percentileCapacity
+        globalDecPresentCount = min(globalDecPresentCount + 1, Self.percentileCapacity)
+    }
+
+    /// Called under `lock`.
+    private func globalDecPresentPercentiles() -> (p50: Double, p95: Double, count: Int)? {
+        guard globalDecPresentCount > 0 else { return nil }
+        let start = (globalDecPresentIndex - globalDecPresentCount + Self.percentileCapacity) % Self.percentileCapacity
+        var values: [Double] = []
+        values.reserveCapacity(globalDecPresentCount)
+        for i in 0..<globalDecPresentCount {
+            values.append(globalDecPresent[(start + i) % Self.percentileCapacity])
+        }
+        values.sort()
+        return (values[values.count / 2],
+                values[min(values.count - 1, Int(Double(values.count) * 0.95))],
+                values.count)
+    }
+
+    private func printProbeSummary() {
+        let label: String
+        switch presentProbe {
+        case .direct:
+            label = displaySyncSetting.map { "direct sync \($0 ? "on" : "off")" } ?? "direct"
+        case .link:
+            label = displaySyncSetting.map { "link sync \($0 ? "on" : "off")" } ?? "link"
+        }
+        lock.lock()
+        let summary = globalDecPresentPercentiles()
+        let total = globalPresentTotal
+        let fallback = globalPresentFallbacks
+        lock.unlock()
+        if let summary {
+            print(String(format: "probe: exit %@ global raw dec-pres p50 %.2f ms p95 %.2f ms (n=%d, total=%d, fallback=%d)",
+                         label, summary.p50, summary.p95, summary.count, total, fallback))
+        } else {
+            print(String(format: "probe: exit %@ global raw dec-pres unavailable (total=%d, fallback=%d)",
+                         label, total, fallback))
+        }
     }
 
     private func record(gpuMs: Double, latencyMs: Double, mode: String, scaler: String, src: (Int, Int), out: (Int, Int), trace: FrameTrace? = nil) {
@@ -1172,7 +1440,20 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         gpuMsSum += gpuMs
         latencySamples.append(latencyMs)
         if let trace {
+            noteGlobalPresent(trace: trace)
             traceSamples.append(trace)
+            if presentProbe == .direct, trace.emittedAt > 0 {
+                lock.lock()
+                let decEmit = (trace.emittedAt - trace.decodeAt) * 1000
+                if directDecodeEmitSamples.count >= Self.percentileCapacity { directDecodeEmitSamples.removeFirst() }
+                directDecodeEmitSamples.append(decEmit)
+                if trace.presentedAt > 0 {
+                    let emitDisplay = (trace.presentedAt - trace.emittedAt) * 1000
+                    if directEmitDisplaySamples.count >= Self.percentileCapacity { directEmitDisplaySamples.removeFirst() }
+                    directEmitDisplaySamples.append(emitDisplay)
+                }
+                lock.unlock()
+            }
             let decPres = trace.presentedAt > 0 ? (trace.presentedAt - trace.decodeAt) * 1000 : Double.nan
             let suspicious = trace.presentedAt > 0 &&
                 (decPres < 12 || trace.presentedAt < trace.gpuDoneAt)
@@ -1192,22 +1473,52 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         let dt = now - lastStats
         guard dt >= 1 else { return }
         let clock = String(Date().formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().second()))
+        var globalStats = ""
+        var directStats = ""
         lock.lock()
         let got = received, skipped = dropped, peak = queuePeak, ipSkip = interpSkipped
+        let droppedGen = droppedGenerated, droppedRealFrame = droppedReal
+        let emitGap = percentilePair(emitGapSamples)
+        let realAge = percentilePair(realAgeSamples)
         received = 0
         dropped = 0
+        droppedGenerated = 0
+        droppedReal = 0
         interpSkipped = 0
-        queuePeak = pending.count
+        emitGapSamples.removeAll(keepingCapacity: true)
+        realAgeSamples.removeAll(keepingCapacity: true)
+        queuePeak = presentProbe == .direct ? (directFrame == nil ? 0 : 1) : pending.count
         let sorted = latencySamples.sorted()
         let p50 = sorted[sorted.count / 2]
         let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+        if let g = globalDecPresentPercentiles() {
+            globalStats = String(format:
+                " | global raw dec-pres p50/p95 %.1f/%.1f ms (n=%d, total=%d, fallback=%d)",
+                g.p50, g.p95, g.count, globalPresentTotal, globalPresentFallbacks)
+        }
+        if presentProbe == .direct {
+            directStats = String(format:
+                " | direct src-dec %@ dec-emit %@ emit-disp %@ disp-gap %@",
+                percentilePair(directSourceGapSamples), percentilePair(directDecodeEmitSamples),
+                percentilePair(directEmitDisplaySamples), percentilePair(directDisplayGapSamples))
+            directSourceGapSamples.removeAll(keepingCapacity: true)
+            directDecodeEmitSamples.removeAll(keepingCapacity: true)
+            directEmitDisplaySamples.removeAll(keepingCapacity: true)
+            directDisplayGapSamples.removeAll(keepingCapacity: true)
+        }
         lock.unlock()
         let gameRateNote = cadence.gameFPS > 0 ? " game \(cadence.gameFPS) fps," : ""
         var line = clock + " " + contentResolution + " | " + String(
             format: "%@ | %dx%d -> %dx%d |\(gameRateNote) in %.0f fps, shown %.0f fps, skipped %d | GPU %.2f ms | latency p50 %.0f ms p95 %.0f ms | queue peak %d",
             mode, src.0, src.1, out.0, out.1,
             Double(got) / dt, Double(presented) / dt, skipped, gpuMsSum / Double(presented), p50, p95, peak)
+        if interpolating {
+            line += String(format: " | emit gap %@ ms, real age %@ ms, drop g/r %d/%d",
+                           emitGap, realAge, droppedGen, droppedRealFrame)
+        }
         if ipSkip > 0 { line += " | interp skip \(ipSkip)" }
+        if !globalStats.isEmpty { line += globalStats }
+        if !directStats.isEmpty { line += directStats }
         if traceLatency, !traceSamples.isEmpty { line += " | " + traceLine(traceSamples) }
         if let extra = extraStats?(), !extra.isEmpty { line += " | " + extra }
         activeScaler = scaler

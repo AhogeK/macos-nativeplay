@@ -16,6 +16,7 @@ import CoreVideo
 import Metal
 import QuartzCore
 import VideoToolbox
+import FramePlanning
 
 private let ditherSource = """
 #include <metal_stdlib>
@@ -68,6 +69,7 @@ final class FrameInterpolator {
     private var session: AnyObject?  // VTFrameProcessor (macOS 26+)
     private var size = (0, 0)
     private var capacity = 0
+    private var planner = FrameGenerationPlan()
 
     private var inputPool: CVPixelBufferPool?
     private var outputPool: CVPixelBufferPool?
@@ -103,7 +105,8 @@ final class FrameInterpolator {
     /// true for generated in-betweens, false for decoded frames.
     /// `repeatFrame` and `halfRate` come from FrameCadence: in a 30 fps game the repeats carry nothing
     /// new, so they're dropped and the gap is filled with generated frames instead.
-    func push(_ frame: CVPixelBuffer, repeatFrame: Bool = false, halfRate: Bool = false,
+    func push(_ frame: CVPixelBuffer, repeatFrame: Bool = false, stillScene: Bool = false,
+              halfRate: Bool = false, sourceFPS: Int = 0,
               mode: InterpolationMode = .fps60, generate: Bool = true,
               completion: (() -> Void)? = nil,
               emit: @escaping (CVPixelBuffer, Bool) -> Void) {
@@ -111,56 +114,30 @@ final class FrameInterpolator {
         queue.async { [self] in
             defer { completion?() }
             if failed, CACurrentMediaTime() >= retryAfter { failed = false }
-            guard mode != .off else { emit(frame, false); return }
-            // Busy model: show the real frame without an in-between, but still on this serial queue
-            // so it cannot overtake an older interpolation result. Bypassing the queue here made a
-            // late generated frame arrive after a newer real one, which looked like a rewind.
-            guard generate else { emit(frame, false); return }
-            // A locked 30 fps game arrives as two nearly identical pictures at 60 fps. Take exactly
-            // one of each pair when cadence says 30, instead of trusting every repeat comparison:
-            // a camera cut can make one duplicate look new, which used to produce 61-63 output
-            // frames, overflow the queue and drop in-betweens (visible judder). Decimating here
-            // keeps the source at a true 30 and the output at exactly 60.
-            if halfRate {
-                halfPhase.toggle()
-                if !halfPhase { droppedRepeats += 1; return }
+            let decision = planner.decide(
+                arrived: arrived, repeatFrame: repeatFrame, stillScene: stillScene,
+                halfRate: halfRate, sourceFPS: sourceFPS,
+                mode: mode == .off ? .off : .fps60,
+                canGenerate: generate)
+            switch decision {
+            case .drop:
+                droppedRepeats += 1
+                return
+            case .real, .generated:
+                break
             }
-            var phases: [Float]
-            switch mode {
-            case .off:
+            let phases: [Float]
+            switch decision {
+            case .generated:
+                phases = [0.5]
+            case .real, .drop:
                 phases = []
-            case .fps60:
-                // One in-between per real pair turns a locked 30 fps source into 60. A game that
-                // actually delivers 32–37 new pictures/s would otherwise produce 64–74 frames/s,
-                // overflow the two-frame queue and judder. A credit accumulator generates only
-                // enough in-betweens to reach 60, so the output rate stays matched to the display.
-                if halfRate {
-                    if creditMode != .fps60 {
-                        creditMode = .fps60
-                        generateCredit = 1
-                        lastUniqueAt = 0
-                    }
-                    if lastUniqueAt > 0 {
-                        generateCredit = min(generateCredit + (arrived - lastUniqueAt) * 60 - 1, 1.5)
-                    }
-                    lastUniqueAt = arrived
-                    if generateCredit >= 0.5 {
-                        generateCredit -= 1
-                        phases = [0.5]
-                    } else {
-                        phases = []
-                    }
-                } else {
-                    creditMode = .fps60
-                    phases = []
-                }
             }
             if #available(macOS 26.0, *), !failed {
                 if phases.isEmpty {
-                    remember(frame)  // keep the previous frame for the next generated pair
+                    remember(frame)  // real-only frames still advance interpolation endpoints
                 } else {
-                    // Full 1080p interpolation measured ~15 ms per in-between, inside the 33 ms
-                    // 30 fps budget; a 720p model was softer and is no longer needed.
+                    // 1080p interpolation measured ~15 ms; a 720p model was softer and is retired.
                     interpolate(frame, phases: phases).forEach { emit($0, true) }
                 }
             }
@@ -168,19 +145,12 @@ final class FrameInterpolator {
         }
     }
     private(set) var droppedRepeats = 0
-    private var creditMode: InterpolationMode?
-    private var generateCredit = 1.0
-    private var lastUniqueAt = 0.0
-    private var halfPhase = false
 
     /// Forget the previous frame (after a pause, a seek or switching the feature off).
     func reset() {
         queue.async {
             self.previous = nil
-            self.creditMode = nil
-            self.generateCredit = 1
-            self.lastUniqueAt = 0
-            self.halfPhase = false
+            self.planner.reset()
             self.failed = false
             self.retryAfter = 0
         }

@@ -1,11 +1,14 @@
 # Plan: Mac Veyra-Class Remote Play Roadmap
-Date: 2026-11-28 · Status: approved for Slice 0; later slices proposed
+Date: 2026-11-28 · Status: Slice 0 complete; active priorities are 30→60 motion stability and SDR dark-gradient continuity, followed by fork/README alignment
 
 ## Objective
 
-Turn `PS5Stream` into a Mac-native, Veyra-class remote-play client: sharper image, lower latency, correct SDR/HDR display behaviour, stable motion, and honest telemetry. The target is the *contracts and engineering discipline* of Veyra, not a literal port of its GPL/AGPL code or its generic local-player assumptions.
+Turn `PS5Stream` into a Mac-native, Veyra-class remote-play client: sharper image, lower latency, correct SDR/HDR display behaviour, and stable 30→60 motion during active play. The target is the *contracts and engineering discipline* of Veyra, not a literal port of its GPL/AGPL code or its generic local-player assumptions.
 
 This plan covers PS5 Remote Play first. Local file/capture sources are test harnesses only.
+- The user confirmed that 30→60 is the project's main goal and that dark-gradient separation is the current colour priority. Both are now active work, not later experiments.
+- User confirmed that enabling Artifact Clean-up removes the dark-gradient separation; keep it as the preferred remedy and treat final-pass deband as a fallback.
+- User confirmed the freeze is gone after the still-scene fix, but 30→60 motion still drops frames intermittently during active play. This is now the blocking stability task.
 
 ## Scope
 
@@ -13,7 +16,8 @@ In scope:
 - Present-path diagnosis and minimum-risk latency reduction.
 - SDR and HDR10 (PQ) correctness on built-in XDR and external displays.
 - Lightweight internal boundaries: decode, scale/color, present, telemetry, reset.
-- Stable Native and 30→60 motion modes.
+- Stable Native and 30→60 motion, including active controller movement; no visible frame-pair stutter or dropped real frames.
+- Smooth SDR dark gradients: no visible band boundaries or split between 8-bit interpolated frames and 10-bit source frames.
 - Quality/latency experiments for spatial upscaling and temporal interpolation.
 - UI/UX around effective content resolution, scaler, and monitoring.
 - Continuous research cadence for Apple graphics and upstream Veyra ideas.
@@ -27,15 +31,13 @@ Explicitly out of scope unless the product direction changes:
 
 ## Baseline
 
-- Committed baseline: `95ff2ed` (`fix: align settings rows and wrap content notes`).
-- Working tree also contains uncommitted, already-built changes:
-  - Native/30→60-only generation; fake 90/120 removed.
-  - `FrameInterpolator` 100 ms bounded `done.wait()` plus session drop/retry.
-  - Present options reduced to 1 or 2 frames.
-  - `target-lead` / `pres-lag` trace.
-  - Display-aware first-launch defaults.
-  - Controller event coalescing on a serial queue and 250 Hz timer flush.
-  - Frame-gap logging with input age and queue state.
+- Committed baseline: `114b031` (`Establish low-latency baseline and slice 0 plan`).
+- The current working tree adds the Slice 0 present probe and is deliberately **not committed**: no explicit commit authorization was given, and S0.1 real-controller verification is still blocked by the user's live PS5 session.
+  - Guarded `--present-probe link|direct` and `--display-sync on|off`.
+  - Bounded global `dec-pres` rings plus direct-path source/decode/emit/display gap telemetry.
+  - `CAMetalDisplayLink` and direct modes share one render body; the decoder never calls `nextDrawable()`.
+  - Ordered button-edge queue; analog state remains coalesced at 250 Hz.
+  - `render: output gap` logging; `frame gap` wording was misleading because the measure starts at enqueue.
 - Slice 0 is authorized. Later slices require their gates to pass before implementation; this plan does not authorize them implicitly.
 
 ## Current State
@@ -61,9 +63,9 @@ Explicitly out of scope unless the product direction changes:
   - Native 1080p: GPU 1.5–2.0 ms, `dec-pres` p50 26–31 ms, p95 29–33 ms.
   - 2160p Neural HQ: GPU 11.5–13.1 ms, ~12 ms in a clean run.
   - 2160p Neural fast: GPU 6.2–6.6 ms, 55–60 shown.
-  - 2160p MetalFX: GPU initially 2.8–3.0 ms, later 4.1–4.6 ms; difference still needs attribution.
-  - 1440p: GPU 2.4–3.0 ms when using a lightweight path.
-- Long 171 s render gap and active-operation stutter were observed. Current bounded interpolation wait and input coalescing are candidates; real-controller verification remains open.
+  - 2160p MetalFX: 4.1–4.6 ms with `CAMetalDisplayLink`. Attribution is complete: this is the present-path GPU command-buffer window, not a MetalFX descriptor or kernel regression. Direct sync-off with the same graph is 2.86–3.29 ms.
+  - Long 171 s render gap: bounded interpolation wait and ordered input edges are in place. No recurrence appeared in the available live logs, but a 5-minute real-controller stress test remains blocked while the user's session occupies the console.
+  - Dark-gradient banding is separately reported: gray ramps split into obvious steps in dark scenes. Do not attribute it to transfer/gamma until a pixel-level A/B separates source quantization, limited/full range, VT interpolation output bit depth, MetalFX colour mode, and display mapping.
 
 ## Verified Facts
 
@@ -76,7 +78,11 @@ Explicitly out of scope unless the product direction changes:
 7. Apple MetalFX frame interpolation needs motion, depth, UI texture, camera matrices and jitter; it is designed for game renderers, not decoded video.
 8. A clean borderless Metal control app with `.bgra8Unorm`, `framebufferOnly=true`, three drawables and no subviews still showed `Composited`. Direct-to-display is not a PS5Stream-only configuration bug in this desktop environment.
 9. The ContentBadge is a native subview. Maintainer decision: hidden by default; no native subview is present in compositor-exempt tests unless explicitly enabled.
-10. `FrameInterpolator` now times out after 100 ms; this prevents an unbounded VT wait but is not yet proven to eliminate real-controller stutter.
+11. `interpBacklog < 2` gates generation on decoded-frame arrival, but the VT emit pair reaches `enqueue` after the model finishes; output gap and real-frame drops must be measured at emit, not inferred from decode timing.
+12. Generated output is 8-bit (`kCVPixelBufferPixelFormatType_420YpCbCr8BiPlanarVideoRange`) even for a 10-bit source: `FrameInterpolator.start` uses `cfg.destinationPixelBufferAttributes`. Any dark-ramp discontinuity between real and generated frames is therefore a concrete hypothesis, not yet the proven root cause.
+13. Real-stream present A/B on built-in XDR (90 s each): link `dec-pres` p50/p95 29.36/33.12 ms; direct sync-on 21.63/26.10 ms; direct sync-off 5.23/19.41 ms. Sync-off clears the numeric latency gate but has no HUD/tear evidence, so it is not adopted as a product default.
+14. 2160p MetalFX GPU rise entered with `710ca9f` (`CAMetalDisplayLink`), not with a scaler change. The descriptor and MetalFX encode are unchanged; direct sync-off shows that scheduling/compositor state dominates the measured command-buffer window.
+15. `AVSampleBufferDisplayLayer` has no `presentedTime` or `addPresentedHandler`; this was checked in the macOS 27.2 SDK and by compilation. It cannot provide a comparable software latency baseline.
 
 ## Assumptions
 
@@ -95,12 +101,18 @@ Explicitly out of scope unless the product direction changes:
 | D1 | First launch: 2160p MetalFX on Retina/high-DPI, 1440p on 1440p external, Native on 1080p | Accepted as baseline | Avoids Native 1080p softness on XDR while keeping external displays sensible. |
 | D2 | Color: Auto + reference-like source intent; soft roll-off to EDR headroom; optional brightness/highlight preference | Accepted as S1 design direction | Fidelity first, with user control for dark/non-XDR displays; validation decides final defaults. |
 | D3 | Do not block on Direct-to-display; close it after minimal control evidence | Accepted for this cycle | Clean Metal control also composited; app-side tweaks have low expected value. |
-| D4 | Motion 30→60 is opt-in and default off | Accepted | Structural latency floor plus active-operation judder risk. |
+| D4 | Motion 30→60 is opt-in; default can stay off, but active-motion stability is a blocking product task | Implemented; intermittent drops remain | Pure `FrameGenerationPlan`, motion decay, repeat-drop safety and 20–42 fps gating removed hard freezes. User reports overall recovery but still unstable frame generation during active play; optimization is still open. |
 | D5 | Keep 1440p visible in the manual menu | Accepted | Auto default is enough; manual option remains available for external displays. |
 | D6 | Present is 1 or 2 frames only; 3 removed | Accepted; code already updated | No evidence 3 helps; more queueing can add latency. |
 | D7 | ContentBadge hidden by default; show via settings/hotkey; Metal-render only if always-on monitoring is required | Accepted | Avoids遮挡 and subview interference. |
 | D8 | GPTK present-thread is not a Phase 0 implementation target | Accepted | First prove whether a simpler present path changes `target-lead`/`dec-pres`. |
-| D9 | Slice 0 is authorized: S0.1 → clean baseline commit → S0.2 probe; later slices need separate authorization | Approved | Keeps the approved work bounded while preserving review gates for architecture and display changes. |
+| D10 | Keep `CAMetalDisplayLink` as the product default; keep direct/sync-off as guarded diagnostics only | Accepted | Numeric latency gate passed without HUD/tear evidence. Adopting tearing-prone sync-off without visual verification would trade a measured win for an unchecked correctness risk. |
+| D11 | Treat 25–40 ms gap logs as output cadence, not source stalls | Accepted | Measurement starts in `enqueue`; 30→60 intentionally emits frame pairs. Input-age correlation was coincidental. |
+| D12 | Do not change SDR/HDR transfer or gamma from an unverified hypothesis; first A/B source range, 8-bit generated frames, scaler colour mode and display mapping | Accepted, tightened | Dark-gradient separation is now a concrete symptom; previous BT.709↔sRGB guesses failed user validation. |
+| D13 | `frameLatency` stays 1 or 2; Present 3 stays removed | Accepted | macOS accepts only 1/2; 3 never helped and adds queueing risk. |
+| D14 | Fix dark-gradient banding at the earliest quantizing stage; do not mask it with an AI grade or sharpening | Implemented provisional final-pass step, A/B pending | A stable one-code-level dither in `presentF` breaks up the final 8-bit steps without changing transfer curves or colour tags; source-range and scaler A/B still required. |
+| D15 | Generation is disabled while `gameFPS` is outside 20–42, even if the 30 fps latch is sticky | Accepted | Menus and loading screens can switch to 60 fps; dropping those frames produced freezes. Non-30 sources pass through natively. |
+| D16 | Artifact Clean-up is the confirmed remedy for dark-gradient separation; final-pass deband is a fallback | Accepted | User enabled Artifact Clean-up and the separation disappeared. Further colour work must preserve that result and avoid another unverified transfer rewrite. |
 
 ## Target Architecture
 
@@ -149,7 +161,8 @@ Steps:
 3. Add a guarded diagnostic path: decode callback only retains the newest `CVPixelBuffer`; an independent serial render queue calls `nextDrawable()`, renders, and presents. Never call `nextDrawable()` on the VT decode callback. A/B `displaySyncEnabled = true/false`; record tearing and compositor state.
 4. Optionally compare `cb.present(drawable, atTime: update.targetPresentationTimestamp)`; do not assume it helps.
 5. Do not build an `AVSampleBufferDisplayLayer` prototype: it has no `presentedTime`/`addPresentedHandler`, so its software timestamps are not comparable. A true visual baseline requires an external 240 fps camera, which is out of scope unless such hardware is deliberately added.
-Acceptance: one table with p50/p95 for all variants. Primary gate is an absolute `dec-pres` p50 reduction ≥7 ms plus confirmation that one full 120 Hz presentation period was removed, with p95 not worse, no tearing/correctness regression, and HUD evidence; `sub-pres` is corroborating only. If the gate fails, close present-thread and Direct work for this cycle.
+7. Decision recorded (D10): do **not** ship direct sync-off. Numeric p50/p95 improved, but HUD mode, tearing and external visual correctness were not verified. Keep the guarded diagnostic for future camera/HUD work.
+8. S0.3 completed in the same pass: README uses Native / 30→60 wording, documents the guarded flags, and no longer claims an optional 120 mode.
 
 ### S0.3 Fix documentation contradictions
 Files: `README.md` only. The plan itself is already synchronized.
@@ -217,10 +230,17 @@ Acceptance: chosen default has measured p95 GPU and visible A/B evidence; no uns
 
 ### S3.2 Motion 30→60
 Steps:
-1. Keep default off.
-2. Measure active-operation p95/max frame gap, interpolation timeout count, and reported `dec-pres` overhead.
-3. Use a realistic gate: generated frame p95 must fit the 60 fps presentation budget in practice and must not introduce active-play freezes. Do **not** use 8.33 ms as a universal hard gate when local VT is ~15 ms.
-Acceptance: if no implementation passes, leave motion opt-in and document why.
+1. Keep the product default user-configurable; do not force generation on.
+2. DONE: isolate the planning state machine in `Sources/FramePlanning/FrameGenerationPlan.swift` and test it with `Tests/FramePlanningTests`. A duplicate frame is dropped before checking model availability; a busy model emits a real frame but still advances interpolation endpoints; a static scene alternates instead of freezing.
+3. DONE: pass `stillScene` from the cadence detector, route every decoded frame through the planner, set real `emittedAt`, split generated/real drops, and expose emit gap and real-age percentiles.
+
+4. DONE: gate generation on `gameFPS` staying in 20–42. A sticky 30 fps latch no longer drops frames in 60 fps menus/loading screens; those frames pass through natively until the source returns to the 30 fps band.
+5. PARTIAL: field check shows the hard freeze is gone and the picture recovers, but 30→60 still drops frames intermittently during active motion. Treat this as unresolved, not a passed gate.
+6. Instrument the remaining drop source per boundary: `stillScene`, `halfPhase`, `sourceFPS`, `interpBacklog`, consecutive drops, VT timeout/skip count, emitted pair size, `emittedAt`, `presentedAt`, and real-frame age. Separate local generation drops from FEC/network recovery.
+7. Optimize the generation path without blocking real frames: if a VT interpolation job exceeds one frame budget, skip its generated frame and emit the real frame immediately; cap generated credit/backlog from real-age p95; avoid emitting paired frames in bursts that starve the display queue.
+8. Add focused regression tests for repeated-frame safety, stale interpolation jobs, credit/backlog cap, and native passthrough outside the 20–42 fps band.
+Acceptance: active-motion 30→60 runs with no user-visible freeze, no repeated `shown fps` collapse, no real-frame drops, no interpolation endpoint drift, and bounded emit gap (p95 ≤ 20 ms, no recurring >33 ms gaps) on the primary display. If these gates fail after the optimization pass, keep 30→60 opt-in and document the exact failure boundary.
+
 
 ## Alternatives Considered
 
@@ -241,13 +261,13 @@ Acceptance: if no implementation passes, leave motion opt-in and document why.
 - Display classification changes are deferred to S2.2; S0 keeps the existing backing-short-edge heuristic so the baseline and probe stay comparable.
 ## Evidence Gaps
 
-- Whether a guarded direct present path can improve `dec-pres` p50 by ≥7 ms absolute and remove one 120 Hz presentation period.
-- Cause of 2160p MetalFX GPU rising from 2.8–3.0 ms to 4.1–4.6 ms.
-- Real-controller p50/p95 after the ordered button-edge queue and bounded interpolation wait.
-- Whether 2160p content is visibly sharper than Native on the internal XDR panel after final resampling.
-- FSRCNNX shader precision/pass count on current M2 Max.
-- Full SDR/HDR10 matrix on built-in XDR and external displays.
-- True glass-to-glass latency requires external camera capture; no software timestamp in this app can replace it.
+- Resolved: whether direct present can improve `dec-pres` p50 by ≥7 ms — yes, sync-off by 24.13 ms with p95 also improved, but visual verification is missing.
+- Resolved: 2160p MetalFX GPU rise — `CAMetalDisplayLink`/compositor scheduling, not a scaler regression.
+- Resolved: 25–40 ms gap classification — output cadence/queue sampling, not source/network/decode.
+- Remaining: HUD/tear appearance of direct sync-off and true glass-to-glass latency; requires camera or equivalent visual baseline.
+- Remaining: real-controller 5-minute stress result; blocked by the live console session.
+- Remaining: SDR banding A/B on the new provisional deband step; compare `--deband`/`--no-deband` with sharpness 0 vs 0.5 and native/1440p/2160p on an 8-bit ramp.
+- Remaining: FSRCNNX shader precision/pass count and full SDR/HDR10 matrix; unchanged.
 
 ## Evidence Gates
 
@@ -273,4 +293,4 @@ Acceptance: if no implementation passes, leave motion opt-in and document why.
 
 ## Handoff
 
-Slice 0 is authorized: S0.1 → clean baseline commit → S0.2 probe. Later slices remain proposals until their gates and separate authorization are met. No Veyra-style architecture rewrite or permanent present-thread work before the S0.2 result.
+Slice 0 implementation, measurement and documentation are complete. Active work is 30→60 stability during motion; Artifact Clean-up is user-confirmed to remove dark-gradient separation. Fork/README alignment follows. Product defaults remain `CAMetalDisplayLink`, Present 1/2 and link mode. Direct sync-off stays behind a flag.

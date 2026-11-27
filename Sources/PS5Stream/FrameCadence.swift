@@ -16,6 +16,7 @@ final class FrameCadence {
     private var motion = 2.0          // typical difference between new pictures (8-bit code values)
     private var history: [Bool] = []  // recent frames: true = repeat
     private(set) var halfRate = false
+    private(set) var stillScene = false
     private var halfVotes = 0
     private var uniqueThisSecond = 0, framesThisSecond = 0
     private var secondStart = CFAbsoluteTimeGetCurrent()
@@ -26,6 +27,7 @@ final class FrameCadence {
     func observe(_ pb: CVPixelBuffer) -> Bool {
         let samples = sample(pb)
         defer { previous = samples }
+        stillScene = false
         guard samples.count == previous.count, !samples.isEmpty else { return false }
         var sum = 0
         for i in 0..<samples.count { sum += abs(Int(samples[i]) - Int(previous[i])) }
@@ -33,8 +35,9 @@ final class FrameCadence {
 
         // Below a fifth of recent motion (and under a code value) counts as a repeat.
         let isRepeat = diff < min(1.0, max(0.25, motion * 0.2))
-        if !isRepeat { motion = motion * 0.9 + diff * 0.1 }
+        motion = motion * 0.9 + diff * 0.1
         let still = diff < 0.25 && motion < 0.6  // nothing moving: can't tell repeats from new pictures
+        stillScene = still
 
         history.append(isRepeat)
         if history.count > 24 { history.removeFirst() }

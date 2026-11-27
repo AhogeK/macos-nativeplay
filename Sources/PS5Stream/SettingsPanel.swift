@@ -21,6 +21,7 @@ final class SettingsPanel: NSVisualEffectView {
     private let contentNote = NSTextField(labelWithString: "")
     private let boost = NSButton(checkboxWithTitle: "HDR highlight boost (HDR stream only)", target: nil, action: nil)
     private let cleanup = NSButton(checkboxWithTitle: "Artifact clean-up", target: nil, action: nil)
+    private let deband = NSButton(checkboxWithTitle: "Gradient deband (soft gradients)", target: nil, action: nil)
     private let look = NSButton(checkboxWithTitle: "Enhanced look (depth + colour)", target: nil, action: nil)
     private let aiGrade = NSButton(checkboxWithTitle: "AI grade (real-camera colour)", target: nil, action: nil)
     private let aiStrength = NSSlider(value: 1, minValue: 0, maxValue: 1.5, target: nil, action: nil)
@@ -87,7 +88,7 @@ final class SettingsPanel: NSVisualEffectView {
         sharpness.widthAnchor.constraint(equalToConstant: 220).isActive = true
         record.bezelStyle = .rounded
         record.controlSize = .small
-        for b in [boost, cleanup, look, aiGrade, mic, compare, record, hud] { b.target = self; b.action = #selector(toggled(_:)) }
+        for b in [boost, cleanup, deband, look, aiGrade, mic, compare, record, hud] { b.target = self; b.action = #selector(toggled(_:)) }
         vibrationLevel.target = self; vibrationLevel.action = #selector(vibrationChanged)
         vibrationLevel.isContinuous = true
         vibrationLevel.widthAnchor.constraint(equalToConstant: 200).isActive = true
@@ -131,7 +132,7 @@ final class SettingsPanel: NSVisualEffectView {
             row("Output", output, note(contentNote)),
             row("Present", present),
             row("Motion", motion, note(motionNote)),
-            row("Picture", aiGrade, look, boost, cleanup, compare),
+            row("Picture", aiGrade, look, boost, cleanup, deband, compare),
             row("AI strength", aiStrength),
             row("Sharpness", sharpness),
             row("Monitor", hud, hudOpacity, note(hudNote)),
@@ -208,6 +209,7 @@ final class SettingsPanel: NSVisualEffectView {
         boost.isEnabled = v.streamHDR
         chroma.selectItem(withTitle: v.chromaFilter.displayName)
         cleanup.state = v.cleanup ? .on : .off
+        deband.state = v.deband ? .on : .off
         look.state = v.enhanceLook ? .on : .off
         aiGrade.state = v.aiGrade ? .on : .off
         aiStrength.floatValue = v.aiGradeStrength
@@ -270,6 +272,7 @@ final class SettingsPanel: NSVisualEffectView {
         switch b {
         case boost: v.setHighlightBoost(b.state == .on)
         case cleanup: v.setCleanup(b.state == .on)
+        case deband: v.setDeband(b.state == .on)
         case look: v.setEnhancedLook(b.state == .on)
         case aiGrade: v.setAIGrade(b.state == .on)
         case mic: toggleMic?()

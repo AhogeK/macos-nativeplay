@@ -11,6 +11,10 @@ let package = Package(
     platforms: [.macOS("26.0")],
     targets: [
         .target(
+            name: "FramePlanning",
+            path: "Sources/FramePlanning"
+        ),
+        .target(
             name: "CPS5",
             path: "Sources/CPS5",
             cSettings: [
@@ -24,7 +28,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "PS5Stream",
-            dependencies: ["CPS5"],
+            dependencies: ["CPS5", "FramePlanning"],
             path: "Sources/PS5Stream",
             linkerSettings: [
                 .unsafeFlags([
@@ -45,6 +49,11 @@ let package = Package(
                 .linkedFramework("Security"),
                 .linkedFramework("IOKit"),
             ]
+        ),
+        .testTarget(
+            name: "FramePlanningTests",
+            dependencies: ["FramePlanning"],
+            path: "Tests/FramePlanningTests"
         ),
     ]
 )

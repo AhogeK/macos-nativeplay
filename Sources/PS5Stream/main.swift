@@ -1,8 +1,9 @@
 // PS5Stream: PS5 Remote Play with GPU upscaling to the Mac's native panel resolution.
 //
-//   PS5Stream --host 192.168.1.20 [--hdr] [--bitrate 100000] [--resolution 1080|1440|2160] [--no-dualsense] [--windowed] [--interpolate off|60] [--chroma soft|balanced|sharp] [--buffered] [--on-quit ask|rest|keep] [--verbose] [--hud|--no-hud] [--hud-opacity 0.35]
+//   PS5Stream --host 192.168.1.20 [--hdr] [--bitrate 100000] [--resolution 1080|1440|2160] [--no-dualsense] [--windowed] [--interpolate off|60] [--chroma soft|balanced|sharp] [--buffered] [--present-probe direct|link] [--display-sync on|off] [--on-quit ask|rest|keep] [--verbose] [--hud|--no-hud] [--hud-opacity 0.35]
 //   PS5Stream --file clip.mov          (offline test of the render pipeline)
 //
+// With --present-probe direct, runtime settings/keyboard changes are ignored so the A/B stays comparable.
 // Keys: E cycles the power mode (Max, Balanced, Cool), U cycles the upscaler (Neural HQ, Neural fast, MetalFX, bilinear), I cycles frame generation (Native ↔ 30→60 generated), H toggles the HDR highlight boost, D toggles artifact clean-up, C toggles split-screen compare, L toggles the enhanced look, G toggles the AI grade, R starts and stops recording, M toggles the microphone, S or Cmd-, shows the settings panel, Cmd-Q quits, Cmd-Ctrl-F full screen.
 // Without a controller: arrows = d-pad, Return = cross, Esc = circle, P = PS, O = options, T = touchpad.
 
@@ -47,6 +48,9 @@ struct Options {
     var outputHeight: Int?
     var upscale: RenderView.Upscale?
     var frameLatency: Int?
+    var presentProbe: RenderView.PresentProbe?
+    var displaySync: Bool?
+    var deband: Bool?
     var builtinScreen = false
     var traceLatency = false
     var metalHUD = (UserDefaults.standard.object(forKey: "metalHUD") as? NSNumber)?.boolValue ?? true
@@ -78,6 +82,14 @@ struct Options {
                 }
             case "--frame-latency":
                 frameLatency = it.next().flatMap { Int($0) }
+            case "--present-probe":
+                presentProbe = it.next().flatMap { RenderView.PresentProbe(rawValue: $0.lowercased()) }
+            case "--display-sync":
+                switch it.next()?.lowercased() {
+                case "on": displaySync = true
+                case "off": displaySync = false
+                default: print("--display-sync expects on or off")
+                }
             case "--screen":
                 if it.next() == "builtin" { builtinScreen = true }
             case "--bitrate": bitrate = it.next().flatMap { UInt32($0) } ?? bitrate
@@ -97,6 +109,8 @@ struct Options {
             case "--chroma": chroma = it.next().flatMap { RenderView.ChromaFilter(rawValue: $0) }
             case "--buffered": buffered = true
             case "--trace-latency": traceLatency = true
+            case "--deband": deband = true
+            case "--no-deband": deband = false
             case "--hud": metalHUD = true
             case "--no-hud": metalHUD = false
             case "--hud-opacity":
@@ -191,10 +205,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let mode = options.interpolation { view.setInterpolation(mode) }
         if let filter = options.chroma { view.setChromaFilter(filter) }
         if options.buffered { view.setBuffered(true) }
+        if let d = options.deband { view.setDeband(d) }
         view.traceLatency = options.traceLatency
         if let h = options.outputHeight { view.setOutputHeight(h) }
         if let u = options.upscale { view.setUpscale(u) }
         if let latency = options.frameLatency { view.setFrameLatency(latency) }
+        view.configurePresentation(present: options.presentProbe ?? .link, displaySync: options.displaySync)
         let container = VideoContainer(video: view)
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1512, height: 850),
