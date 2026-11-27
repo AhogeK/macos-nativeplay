@@ -25,7 +25,6 @@ final class SettingsPanel: NSVisualEffectView {
     private let aiGrade = NSButton(checkboxWithTitle: "AI grade (real-camera colour)", target: nil, action: nil)
     private let aiStrength = NSSlider(value: 1, minValue: 0, maxValue: 1.5, target: nil, action: nil)
     private let sharpness = NSSlider(value: 0.5, minValue: 0, maxValue: 1, target: nil, action: nil)
-    private let sharpLabel = NSTextField(labelWithString: "Sharpness")
     private let chroma = NSPopUpButton()
     private let mic = NSButton(checkboxWithTitle: "Microphone", target: nil, action: nil)
     private let hud = NSButton(checkboxWithTitle: "Performance HUD (Metal)", target: nil, action: nil)
@@ -59,12 +58,15 @@ final class SettingsPanel: NSVisualEffectView {
         let header = NSStackView(views: [title, hint, NSView(), close])
         header.alignment = .firstBaseline
 
-        for note in [powerNote, motionNote, recordNote, contentNote] {
+        let noteFields = [powerNote, motionNote, recordNote, contentNote, statusNote, hudNote, vibrationNote]
+        for note in noteFields {
             note.font = .systemFont(ofSize: 11)
             note.textColor = .secondaryLabelColor
+            note.maximumNumberOfLines = 2
+            note.lineBreakMode = .byWordWrapping
+            note.preferredMaxLayoutWidth = 222
+            note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
-        statusNote.font = .systemFont(ofSize: 11)
-        statusNote.textColor = .secondaryLabelColor
         power.target = self; power.action = #selector(powerChanged)
         upscaler.addItems(withTitles: RenderView.Upscale.allCases.map(\.rawValue))
         upscaler.target = self; upscaler.action = #selector(upscalerChanged)
@@ -79,16 +81,10 @@ final class SettingsPanel: NSVisualEffectView {
         chroma.widthAnchor.constraint(equalToConstant: 130).isActive = true
         aiStrength.target = self; aiStrength.action = #selector(strengthChanged)
         aiStrength.isContinuous = true
-        aiStrength.widthAnchor.constraint(equalToConstant: 200).isActive = true
-        sharpLabel.font = .systemFont(ofSize: 11)
-        sharpLabel.textColor = .secondaryLabelColor
+        aiStrength.widthAnchor.constraint(equalToConstant: 220).isActive = true
         sharpness.target = self; sharpness.action = #selector(sharpnessChanged)
         sharpness.isContinuous = true
-        sharpness.widthAnchor.constraint(equalToConstant: 130).isActive = true
-        let sharpRow = NSStackView(views: [sharpLabel, sharpness])
-        sharpRow.orientation = .horizontal
-        sharpRow.alignment = .centerY
-        sharpRow.spacing = 6
+        sharpness.widthAnchor.constraint(equalToConstant: 220).isActive = true
         record.bezelStyle = .rounded
         record.controlSize = .small
         for b in [boost, cleanup, look, aiGrade, mic, compare, record, hud] { b.target = self; b.action = #selector(toggled(_:)) }
@@ -102,31 +98,46 @@ final class SettingsPanel: NSVisualEffectView {
         hudNote.textColor = .secondaryLabelColor
         vibrationNote.textColor = .secondaryLabelColor
 
+        func note(_ view: NSView) -> NSView {
+            let pad = NSView()
+            pad.widthAnchor.constraint(equalToConstant: 12).isActive = true
+            let indented = NSStackView(views: [pad, view])
+            indented.orientation = .horizontal
+            indented.alignment = .top
+            indented.spacing = 0
+            return indented
+        }
         func row(_ label: String, _ views: NSView...) -> NSView {
             let l = NSTextField(labelWithString: label)
             l.textColor = .secondaryLabelColor
             l.alignment = .right
-            l.widthAnchor.constraint(equalToConstant: 78).isActive = true
+            l.widthAnchor.constraint(equalToConstant: 82).isActive = true
             let right = NSStackView(views: views)
             right.orientation = .vertical
             right.alignment = .leading
             right.spacing = 3
+            right.widthAnchor.constraint(equalToConstant: 234).isActive = true
             let r = NSStackView(views: [l, right])
-            r.alignment = .firstBaseline
+            r.orientation = .horizontal
+            r.alignment = .top
+            r.spacing = 12
+            r.widthAnchor.constraint(equalToConstant: 328).isActive = true
             return r
         }
         let stack = NSStackView(views: [
             header,
-            row("Power", power, powerNote),
-            row("Upscaler", upscaler, statusNote),
-            row("Output", output, contentNote),
+            row("Power", power, note(powerNote)),
+            row("Upscaler", upscaler, note(statusNote)),
+            row("Output", output, note(contentNote)),
             row("Present", present),
-            row("Motion", motion, motionNote),
-            row("Picture", aiGrade, aiStrength, sharpRow, look, boost, cleanup, compare),
-            row("Monitor", hud, hudOpacity, hudNote),
+            row("Motion", motion, note(motionNote)),
+            row("Picture", aiGrade, look, boost, cleanup, compare),
+            row("AI strength", aiStrength),
+            row("Sharpness", sharpness),
+            row("Monitor", hud, hudOpacity, note(hudNote)),
             row("Colour", chroma),
             row("Audio", mic),
-            row("Controller", vibrationLevel, vibrationNote),
+            row("Controller", vibrationLevel, note(vibrationNote)),
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -140,7 +151,7 @@ final class SettingsPanel: NSVisualEffectView {
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             header.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
-            widthAnchor.constraint(equalToConstant: 340),
+            widthAnchor.constraint(equalToConstant: 360),
         ])
         refresh()
         let gain = (UserDefaults.standard.object(forKey: "vibration") as? NSNumber)?.floatValue ?? 0.2
@@ -172,7 +183,7 @@ final class SettingsPanel: NSVisualEffectView {
         output.selectItem(at: v.outputHeight == 2160 ? 2 : v.outputHeight == 1440 ? 1 : 0)
         present.selectItem(at: v.frameLatency - 1)
         let heavy4K = v.outputHeight == 2160 && v.upscale == .neuralHQ
-        contentNote.stringValue = "Content \(v.contentResolution)" + (heavy4K ? " · HQ 4K is heavy; use MetalFX/fast" : "")
+        contentNote.stringValue = v.contentResolution + (heavy4K ? "\nHQ 4K is heavy; use MetalFX/fast" : "")
         contentNote.toolTip = "Actual game-content resolution, not the size of the letterboxed drawable"
         motion.selectItem(withTitle: v.interpolationMode.displayName)
         motion.isEnabled = FrameInterpolator.isSupported
