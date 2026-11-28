@@ -241,12 +241,12 @@ final class RenderView: NSView {
     var sourcePeakNits: Double = 400
     private let boostKnee: Float = 200, boostTarget: Float = 1000
     /// Smooth out banding and blocky gradients before upscaling (D toggles, remembered).
-    private(set) var cleanup = UserDefaults.standard.object(forKey: "cleanup") as? Bool ?? true
+    private(set) var cleanup = UserDefaults.standard.object(forKey: "cleanup") as? Bool ?? false
     /// Add one display-code-level of stable noise in the final pass so the 8-bit source steps
     /// break up instead of forming hard gradients. This changes no transfer curve or colour tag.
-    private(set) var deband = UserDefaults.standard.object(forKey: "deband") as? Bool ?? true
+    private(set) var deband = UserDefaults.standard.object(forKey: "deband") as? Bool ?? false
     /// Contrast-adaptive sharpening after scaling, 0...1 (K or the settings panel).
-    private(set) var sharpness = UserDefaults.standard.object(forKey: "sharpness") as? Float ?? 0.5
+    private(set) var sharpness = UserDefaults.standard.object(forKey: "sharpness") as? Float ?? 0
     var sharpnessValue: Float { sharpness }
     private lazy var cleaner = ArtifactCleaner(device: device)
     /// Split screen (C toggles): left half is plain bilinear scaling of the raw stream, with no clean-up or
@@ -279,6 +279,8 @@ final class RenderView: NSView {
     private lazy var lanczos = MPSImageLanczosScale(device: device)
     private var rgbTexture: MTLTexture?
     private var outputTexture: MTLTexture?
+    /// Native only: the 1080p picture scaled once to the drawable's picture area by Lanczos.
+    private var presentTexture: MTLTexture?
     /// CAS destination. Sharpening reads `outputTexture` and writes here, so neighbouring threads never
     /// see each other's partially sharpened pixels (an in-place read_write texture has no such ordering).
     private var sharpenTexture: MTLTexture?
@@ -303,6 +305,11 @@ final class RenderView: NSView {
     private var directFrame: QueuedFrame?
     private let presentLock = NSLock()
     private var layerIsHDR: Bool?
+    /// Main-thread-only view geometry, cached so the render queue never touches AppKit.
+    private var cachedHasWindow = false
+    private var cachedScale: CGFloat = 2
+    private var cachedLayerSize = (2, 2)
+    private var cachedMaxFPS: Double = 60
     private var warnedFormat = false
     private let lock = NSLock()
     private let statsLock = NSLock()
@@ -313,7 +320,6 @@ final class RenderView: NSView {
         let interpolating: Bool
         let vtStats: String
         let interpSkipped: Int
-        let extra: String
         let isRecording: Bool
     }
 
@@ -346,7 +352,10 @@ final class RenderView: NSView {
     private var droppedGenerated = 0
     private var droppedReal = 0
     private var queueLimit: Int {
-        guard interpolating else { return 1 }
+        // The transport delivers the 60 fps stream in pairs over Wi-Fi. With a limit of one, the
+        // second picture of every pair was dropped before it reached the screen, so native
+        // playback showed 30 fps. Three slots keep a pair plus one in reserve.
+        guard interpolating else { return 3 }
         if buffered { return maxQueued + 4 }
         switch interpolationMode {
         case .fps120: return 4
@@ -363,7 +372,24 @@ final class RenderView: NSView {
         if let old = UserDefaults.standard.object(forKey: "interpolate") as? Bool { return old ? .fps120 : .off }
         return .off  // frame generation is opt-in; it can smear detail at 30 fps
     }()
-    private lazy var interpolator = FrameInterpolator(device: device)
+    /// Created only when frame generation is enabled: native playback must never build a VT
+    /// session, and the frame path must not trigger a lazy initializer. The reference is read from
+    /// the render, heartbeat and telemetry queues, so it has its own lock (the state lock is held
+    /// while some of those reads happen).
+    private let interpolatorLock = NSLock()
+    private var _interpolator: FrameInterpolator?
+    private var interpolator: FrameInterpolator? {
+        get { interpolatorLock.lock(); defer { interpolatorLock.unlock() }; return _interpolator }
+        set { interpolatorLock.lock(); _interpolator = newValue; interpolatorLock.unlock() }
+    }
+    private func ensureInterpolator() -> FrameInterpolator? {
+        interpolatorLock.lock()
+        defer { interpolatorLock.unlock() }
+        if let _interpolator { return _interpolator }
+        let created = FrameInterpolator(device: device)
+        _interpolator = created
+        return created
+    }
     private var interpolationAllowed: Bool {
         switch interpolationMode {
         case .off: return false
@@ -570,7 +596,7 @@ final class RenderView: NSView {
                 while self.renderWake.wait(timeout: .now()) == .success {}
                 self.lock.lock()
                 if self.renderStop { self.lock.unlock(); return }
-                guard self.presentProbe == .link, self.window != nil else {
+                guard self.presentProbe == .link, self.cachedHasWindow else {
                     self.lock.unlock()
                     continue
                 }
@@ -595,7 +621,10 @@ final class RenderView: NSView {
                 let stop = self.directStop
                 self.lock.unlock()
                 if stop { break }
-                guard self.window != nil else { continue }
+                self.lock.lock()
+                let hasWindow = self.cachedHasWindow
+                self.lock.unlock()
+                guard hasWindow else { continue }
                 self.lock.lock()
                 let frame = self.directFrame
                 self.directFrame = nil
@@ -636,9 +665,21 @@ final class RenderView: NSView {
     private func renderFromDisplayLink(tickAt: CFTimeInterval, targetAt: CFTimeInterval,
                                        duration: CFTimeInterval) {
         lock.lock()
-        guard !renderStop, presentProbe == .link, window != nil else { lock.unlock(); return }
-        if interpolating && interpolationMode == .fps120,
-           !presentationGate.canPresent(targetAt: targetAt, minFrameInterval: duration) {
+        guard !renderStop, presentProbe == .link, cachedHasWindow else { lock.unlock(); return }
+        let beatsPerPicture = max(1, Int((1.0 / 60.0 / duration).rounded()))
+        if !interpolating {
+            // Native playback shows one picture per 60 Hz source interval. After a present, skip
+            // only the immediate next beat: a picture that arrives late then shows up on the
+            // following beat instead of waiting a whole extra interval. Counting beats rather
+            // than comparing timestamps keeps the cadence exact against a 59.94 fps source.
+            if nativeCooldownBeats > 0 {
+                nativeCooldownBeats -= 1
+                skipThrottle += 1
+                lock.unlock()
+                return
+            }
+        } else if interpolationMode == .fps120,
+                  !presentationGate.canPresent(targetAt: targetAt, minFrameInterval: duration) {
             // Fixed 60→120 presents every display beat. On a 120 Hz panel this exposes the
             // generated frame; on 60 Hz it naturally stays at 60.
             // Pacing reads only the display link's target clock: `nextDrawable`/encode jitter
@@ -653,6 +694,7 @@ final class RenderView: NSView {
             return
         }
         var frame = pending.removeFirst()
+        let backlogAfterPop = pending.count
         lock.unlock()
         frame.emittedAt = tickAt
         presentLock.lock()
@@ -670,11 +712,56 @@ final class RenderView: NSView {
         if rendered {
             presentationGate.notePresented(targetAt: targetAt)
             lastPresentAt = CACurrentMediaTime()
+            if !interpolating {
+                // A drain resets the streak, so at least three normal presents happen before
+                // another drain even if the Wi-Fi burst continues. That is the difference between
+                // "one extra beat to shed a stuck frame" and "present on every beat".
+                let drain = NativeDrainPolicy.update(streak: nativeBacklogStreak,
+                                                     backlogAfterPop: backlogAfterPop)
+                nativeBacklogStreak = drain.streak
+                nativeCooldownBeats = drain.drain ? 0 : max(0, beatsPerPicture - 1)
+            }
         } else { dropped += 1 }
         lock.unlock()
     }
+    override func layout() {
+        super.layout()
+        cacheGeometry()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cacheGeometry()
+    }
+
+    /// Reads the main-thread-only geometry once and publishes it to the render queue. AppKit and
+    /// CAMetalLayer properties are never touched from a background queue.
+    private func cacheGeometry() {
+        let scale = window?.backingScaleFactor ?? 2
+        let w = max(2, Int(bounds.width * scale) & ~1)
+        let h = max(2, Int(bounds.height * scale) & ~1)
+        let fps = Double(window?.screen?.maximumFramesPerSecond ?? 60)
+        lock.lock()
+        cachedHasWindow = window != nil
+        let oldScale = cachedScale
+        cachedScale = scale
+        cachedLayerSize = (w, h)
+        cachedMaxFPS = max(1, fps)
+        lock.unlock()
+        if metalLayer.contentsScale != scale {
+            if oldScale != scale {
+                print(String(format: "render: layer contentsScale %.1f -> %.1f (bounds %.0f×%.0f)",
+                             oldScale, scale, bounds.width, bounds.height))
+            }
+            metalLayer.contentsScale = scale
+        }
+        let next = CGSize(width: w, height: h)
+        if metalLayer.drawableSize != next { metalLayer.drawableSize = next }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        cacheGeometry()
         fullScreenObservers.forEach(NotificationCenter.default.removeObserver)
         if let occlusionObserver {
             NotificationCenter.default.removeObserver(occlusionObserver)
@@ -885,32 +972,32 @@ final class RenderView: NSView {
             enqueueDirect(pixelBuffer, decodeAt: decodeAt)
             return
         }
-        let on = interpolationMode != .off
-        let generationAllowed = on
-        if generationAllowed != wasInterpolating {
-            wasInterpolating = generationAllowed
+        let generating = interpolating
+        if generating != wasInterpolating {
+            wasInterpolating = generating
             interpolator?.reset()
             cadence.reset()  // don't blend with a frame from before the pause
+            lock.lock()
+            nativeCooldownBeats = 0
+            nativeBacklogStreak = 0
+            lock.unlock()
+        }
+        // Native playback is a straight passthrough: no picture comparator, no interpolation
+        // mailbox and no CPU pixel work on the decode path.
+        guard generating, let ip = ensureInterpolator() else {
+            enqueue(pixelBuffer, decodeAt: decodeAt, cadenceAt: decodeAt)
+            return
         }
         let repeatFrame = cadence.observe(pixelBuffer)
         let stillScene = cadence.stillScene
-
         let cadenceAt = CACurrentMediaTime()
-        let mode = interpolationMode
-        // Explicit mode is authoritative. The frame comparator only decides whether a picture is
-        // a duplicate or static; it never turns generation on or off. A 60 Hz display receives
-        // real frames only, so there is no second beat to fill with VT.
-        if let ip = interpolator {
-            // The interpolator owns one bounded pair at a time; a deadline or a newer frame
-            // releases the real picture instead of queueing behind a strict global token.
-            ip.push(pixelBuffer, repeatFrame: repeatFrame, stillScene: stillScene,
-                    mode: mode, generate: generationAllowed,
-                    emit: { [weak self] pb, generated in
-                        self?.enqueue(pb, decodeAt: decodeAt, cadenceAt: cadenceAt, generated: generated)
-                    })
-        } else {
-            enqueue(pixelBuffer, decodeAt: decodeAt, cadenceAt: cadenceAt)
-        }
+        // Explicit mode is authoritative. The comparator only classifies duplicates and static
+        // pictures; it never turns generation on or off.
+        ip.push(pixelBuffer, repeatFrame: repeatFrame, stillScene: stillScene,
+                mode: interpolationMode, generate: true,
+                emit: { [weak self] pb, generated in
+                    self?.enqueue(pb, decodeAt: decodeAt, cadenceAt: cadenceAt, generated: generated)
+                })
     }
 
     private func enqueue(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval, cadenceAt: CFTimeInterval, generated: Bool = false) {
@@ -1072,16 +1159,18 @@ final class RenderView: NSView {
         streamHDR = hdr
         guard layerIsHDR != hdr else { return }
         layerIsHDR = hdr
-        metalLayer.wantsExtendedDynamicRangeContent = hdr
-        if hdr {
-            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.itur_2100_PQ)
-            metalLayer.edrMetadata = CAEDRMetadata.hdr10(minLuminance: 0.005, maxLuminance: 1000, opticalOutputScale: 203)
-        } else {
-            // Present SDR as sRGB. CoreGraphics' ITU-R BT.709 space decodes with
-            // BT.1886 display gamma and crushed near-black; chiaki's OpenGL path
-            // also treats the video as plain sRGB, which is the reference users see.
-            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-            metalLayer.edrMetadata = nil
+        let colorSpace = hdr ? CGColorSpace(name: CGColorSpace.itur_2100_PQ)
+                             : CGColorSpace(name: CGColorSpace.sRGB)
+        let edr: CAEDRMetadata? = hdr
+            ? CAEDRMetadata.hdr10(minLuminance: 0.005, maxLuminance: 1000, opticalOutputScale: 203)
+            : nil
+        // CAMetalLayer is an AppKit layer: set its properties on the main thread, never on the
+        // render queue.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.metalLayer.wantsExtendedDynamicRangeContent = hdr
+            self.metalLayer.colorspace = colorSpace
+            self.metalLayer.edrMetadata = edr
         }
     }
 
@@ -1098,8 +1187,10 @@ final class RenderView: NSView {
 
     /// Physical pixels of the layer, including the bars around a 16:9 stream.
     private func layerPixelSize() -> (Int, Int) {
-        let scale = window?.backingScaleFactor ?? 2
-        return (max(2, Int(bounds.width * scale) & ~1), max(2, Int(bounds.height * scale) & ~1))
+        lock.lock()
+        let size = cachedLayerSize
+        lock.unlock()
+        return size
     }
 
     private func makeTexture(_ w: Int, _ h: Int) -> MTLTexture? {
@@ -1110,10 +1201,23 @@ final class RenderView: NSView {
         return device.makeTexture(descriptor: td)
     }
 
+    /// The 16:9 picture area inside the drawable, in physical pixels.
+    private func fittedContentSize(_ w: Int, _ h: Int, in drawable: CAMetalDrawable) -> (Int, Int) {
+        let dw = Double(drawable.texture.width), dh = Double(drawable.texture.height)
+        let s = min(dw / Double(w), dh / Double(h))
+        // Round, do not truncate: 1920 × 2.14 can land at 4111.999…, which truncates to 4111 and
+        // then to 4110 after & ~1 — two pixels short of the drawable, forcing the present pass into
+        // a second resample.
+        let cw = min(drawable.texture.width, Int((Double(w) * s).rounded()) & ~1)
+        let ch = min(drawable.texture.height, Int((Double(h) * s).rounded()) & ~1)
+        return (max(2, cw), max(2, ch))
+    }
+
     /// Final pass into the drawable. A render pass, not a blit, is legal with framebufferOnly
     /// and is the direct-to-display path: clear the bars, then draw the 16:9 texture centred.
     private func encodePresent(_ cb: MTLCommandBuffer, source: MTLTexture,
-                               drawable: CAMetalDrawable, traceBase: UInt64?) {
+                               drawable: CAMetalDrawable, traceBase: UInt64?,
+                               exact1to1: Bool = false) {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
@@ -1122,10 +1226,23 @@ final class RenderView: NSView {
         guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
         let dw = Double(drawable.texture.width), dh = Double(drawable.texture.height)
         let sw = Double(source.width), sh = Double(source.height)
-        let s = min(dw / sw, dh / sh)
-        let w = sw * s, h = sh * s
-        enc.setViewport(MTLViewport(originX: (dw - w) * 0.5, originY: (dh - h) * 0.5,
-                                    width: w, height: h, znear: 0, zfar: 1))
+        // Whole-pixel viewport. exact1to1 is used for the native Lanczos texture: its size is
+        // already the fitted picture area, so re-deriving a scale factor would add a second
+        // resample (and a 4110 → 4112 stretch at that).
+        let vw: Double
+        let vh: Double
+        if exact1to1 {
+            vw = sw
+            vh = sh
+        } else {
+            let s = min(dw / sw, dh / sh)
+            vw = (sw * s).rounded(.down)
+            vh = (sh * s).rounded(.down)
+        }
+        let ox = ((dw - vw) * 0.5).rounded(.down)
+        let oy = ((dh - vh) * 0.5).rounded(.down)
+        enc.setViewport(MTLViewport(originX: ox, originY: oy,
+                                    width: vw, height: vh, znear: 0, zfar: 1))
         enc.setRenderPipelineState(presentPipeline)
         enc.setFragmentTexture(source, index: 0)
         var debandStrength: Float = deband ? 1.0 / 255.0 : 0
@@ -1136,17 +1253,8 @@ final class RenderView: NSView {
     }
 
     private func prepare(srcW: Int, srcH: Int, outW: Int, outH: Int) {
-        let scale = window?.backingScaleFactor ?? 2
-        if metalLayer.contentsScale != scale {
-            print(String(format: "render: layer contentsScale %.1f -> %.1f (bounds %.0f×%.0f, drawable %.0f×%.0f)",
-                         metalLayer.contentsScale, scale, bounds.width, bounds.height,
-                         metalLayer.drawableSize.width, metalLayer.drawableSize.height))
-            metalLayer.contentsScale = scale
-        }
-        let (layerW, layerH) = layerPixelSize()
-        if metalLayer.drawableSize != CGSize(width: layerW, height: layerH) {
-            metalLayer.drawableSize = CGSize(width: layerW, height: layerH)
-        }
+        // Layer geometry is published by cacheGeometry() on the main thread; this queue only
+        // reads cached values and never touches AppKit or CAMetalLayer properties.
         if rgbTexture?.width != srcW || rgbTexture?.height != srcH {
             rgbTexture = makeTexture(srcW, srcH)
             outputTexture = nil
@@ -1160,7 +1268,7 @@ final class RenderView: NSView {
 
         scaler = nil
         scalerHDR = nil
-        if useMetalFX, outW >= srcW, outH >= srcH {
+        if useMetalFX, outW > srcW || outH > srcH {
             let d = MTLFXSpatialScalerDescriptor()
             d.inputWidth = srcW
             d.inputHeight = srcH
@@ -1180,6 +1288,10 @@ final class RenderView: NSView {
 
     private var loggedDisplay = false
     private var lastPresentAt: CFTimeInterval = 0
+    /// Beats still to skip in native playback after a present; reset whenever the mode changes.
+    private var nativeCooldownBeats = 0
+    /// Consecutive presents that still left a two-frame backlog; drives the drain rule.
+    private var nativeBacklogStreak = 0
     /// Diagnostics for --verbose: display-link ticks, frames taken, drawables refused.
     private(set) var ticks = 0, taken = 0, noDrawable = 0
     /// Register the four GPU boundaries for one frame. Host notification times are relative
@@ -1445,9 +1557,32 @@ final class RenderView: NSView {
             }
         }
 
+        // Native playback keeps the stream's 1080p content but the drawable is ~2x wider. Scaling
+        // once with Lanczos and presenting 1:1 removes the bilinear stretch that made the native
+        // picture look softer than the console's own output. HDR keeps the PQ-domain path:
+        // resampling PQ-encoded values with a sharp kernel rings.
+        var presentSource = out
+        var exact1to1 = false
+        if outputHeight == 0, !info.hdr {
+            let (cw, ch) = fittedContentSize(out.width, out.height, in: drawable)
+            if cw > out.width, ch > out.height {
+                if presentTexture?.width != cw || presentTexture?.height != ch {
+                    presentTexture = makeTexture(cw, ch)
+                }
+                if let ps = presentTexture {
+                    lanczos.encode(commandBuffer: cb, sourceTexture: out, destinationTexture: ps)
+                    presentSource = ps
+                    exact1to1 = true
+                }
+            }
+        }
         if let recorder, recorder.isRecording { recorder.capture(cb, frame: out, hdr: info.hdr) }
-        encodePresent(cb, source: out, drawable: drawable, traceBase: traceBase)
-        let targetFrameMs = 1000.0 / Double(max(1, window?.screen?.maximumFramesPerSecond ?? 60))
+        encodePresent(cb, source: presentSource, drawable: drawable, traceBase: traceBase,
+                      exact1to1: exact1to1)
+        lock.lock()
+        let targetHz = cachedMaxFPS
+        lock.unlock()
+        let targetFrameMs = 1000.0 / max(1, targetHz)
         let squeezeThresholdMs = targetFrameMs * 0.5
         drawable.addPresentedHandler { [weak self, trace] d in
             let raw = d.presentedTime
@@ -1497,7 +1632,7 @@ final class RenderView: NSView {
         let generating = interpolating
         let netName = upscale == .neuralHQ && p >= .balanced ? "Neural HQ" : "Neural fast"
         let scalerName = neural ? (upscale == .neuralHQ && p >= .balanced ? "Neural HQ" : "Neural fast")
-            : fx != nil ? "MetalFX" : direct ? "native" : useMetalFX ? "bilinear" : "Lanczos"
+            : direct ? "native" : fx != nil ? "MetalFX" : useMetalFX ? "bilinear" : "Lanczos"
         let interp = generating ? String(format: "frame generation 60→120 (%.1f ms) ", interpolator?.lastMs ?? 0) : ""
         var mode = p.name + " | " + interp + (neural ? netName : scalerName) + (info.hdr ? " HDR" : " SDR")
         mode += cleaning ? " clean" : ""
@@ -1515,16 +1650,12 @@ final class RenderView: NSView {
             if let sync = displaySyncSetting { mode += " sync \(sync ? "on" : "off")" }
         }
 
-        lock.lock()
-        let extraElapsed = max(CACurrentMediaTime() - lastStats, 0.001)
-        lock.unlock()
         let stats = StatsSnapshot(
             contentResolution: contentResolution,
             gameFPS: cadence.gameFPS,
             interpolating: interpolating,
             vtStats: interpolator?.latencyStats ?? "off",
             interpSkipped: interpolator?.skipped ?? 0,
-            extra: extraStats?(extraElapsed) ?? "",
             isRecording: recorder?.isRecording ?? false)
         cb.addCompletedHandler { [weak self] cb in
             _ = (lumaRef, chromaRef, pb)  // keep the source frame alive until the GPU is done with it
@@ -1666,6 +1797,9 @@ final class RenderView: NSView {
         let now = CACurrentMediaTime()
         let dt = now - lastStats
         guard dt >= 1 else { return }
+        // Once per second, never from renderFrame(): takeInterval() sorts its window and clears
+        // every counter, so calling it per frame erased the network and decode telemetry.
+        let extra = extraStats?(dt) ?? ""
         let clock = String(Date().formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().second()))
         var globalStats = ""
         var directStats = ""
@@ -1712,19 +1846,27 @@ final class RenderView: NSView {
         if stats.interpolating {
             line += String(format: " | pair arrival gap %@ ms, real age %@ ms, drop g/r %d/%d",
                            emitGap, realAge, droppedGenerated, droppedReal)
-            line += String(format: " | present gap %@ ms, squeeze %d | vt %@",
-                           presentGap, squeezed, stats.vtStats)
+        }
+        // Present-to-present spacing is the picture's own cadence and matters in native mode too.
+        line += String(format: " | present gap %@ ms, squeeze %d",
+                       presentGap, squeezed)
+        if stats.interpolating {
+            line += String(format: " | vt %@", stats.vtStats)
         }
         if stats.interpSkipped > 0 { line += " | interp skip \(stats.interpSkipped)" }
         if !globalStats.isEmpty { line += globalStats }
         if !directStats.isEmpty { line += directStats }
         if traceLatency, !traceSamples.isEmpty { line += " | " + traceLine(traceSamples) }
-        if !stats.extra.isEmpty { line += " | " + stats.extra }
+        if !extra.isEmpty { line += " | " + extra }
         if let gen = interpolator?.takeGenerationTelemetry() { line += " | \(gen.line)" }
+        lock.lock()
+        let noPendingNow = skipNoPending
+        let throttleNow = skipThrottle
+        lock.unlock()
         line += String(format: " | no_pend %d, throttle %d",
-                       skipNoPending - lastNoPendingSample, skipThrottle - lastThrottleSample)
-        lastNoPendingSample = skipNoPending
-        lastThrottleSample = skipThrottle
+                       noPendingNow - lastNoPendingSample, throttleNow - lastThrottleSample)
+        lastNoPendingSample = noPendingNow
+        lastThrottleSample = throttleNow
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.activeScaler = scaler

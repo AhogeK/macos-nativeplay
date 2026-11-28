@@ -4,6 +4,7 @@ import CPS5
 import FramePlanning
 import Foundation
 import Dispatch
+import QuartzCore
 
 
 struct Pairing {
@@ -86,10 +87,11 @@ private struct DecodeJob {
 private final class DecodeInbox {
     private let condition = NSCondition()
     private var jobs: [DecodeJob] = []
-    private var needsIDR = false
     private var stopped = false
     private let capacity: Int
     private(set) var dropped = 0
+    /// Set when a unit was discarded, so the caller can ask the console for a fresh IDR.
+    var onNeedsKeyframe: (() -> Void)?
     var onJob: ((DecodeJob) -> Void)?
 
     func takeDropped() -> Int {
@@ -108,28 +110,29 @@ private final class DecodeInbox {
 
     func enqueue(_ job: DecodeJob) {
         condition.lock()
-        defer { condition.unlock() }
-        guard !stopped else { return }
-        if jobs.count >= capacity {
-            jobs.removeFirst()
-            dropped += 1
+        guard !stopped else { condition.unlock(); return }
+        // A compressed H.265 access unit cannot be dropped in the middle of a GOP: the reference
+        // chain breaks and every later frame fails until a new IDR arrives. So the unit that just
+        // arrived is the one that goes, and the console is asked for a keyframe.
+        let overflow = DecodeInboxPolicy.overflow(queued: jobs.count, capacity: capacity)
+        if overflow.dropped > 0 {
+            // Never discard an arriving keyframe: it is the only unit that can repair the
+            // reference chain, so the stale backlog goes instead.
+            if DecodeInboxPolicy.isKeyframe(job.data) {
+                dropped += jobs.count
+                jobs.removeAll(keepingCapacity: true)
+                jobs.append(job)
+                condition.broadcast()
+                condition.unlock()
+                return
+            }
+            dropped += overflow.dropped
+            condition.unlock()
+            onNeedsKeyframe?()
+            return
         }
         jobs.append(job)
         condition.broadcast()
-    }
-
-    /// Consumes the pending IDR request so one decode failure produces one false callback.
-    func consumeIDRRequest() -> Bool {
-        condition.lock()
-        defer { condition.unlock() }
-        guard needsIDR else { return false }
-        needsIDR = false
-        return true
-    }
-
-    func markNeedsIDR() {
-        condition.lock()
-        needsIDR = true
         condition.unlock()
     }
 
@@ -270,6 +273,12 @@ final class StreamClient {
     var verbose = false
 
     private var session: OpaquePointer?
+    /// Guards the session pointer and counts calls that are still inside libchiaki. The session is
+    /// only freed after every in-flight call has returned, so a keyframe/mic/controller path can
+    /// never touch a released pointer.
+    private let sessionLock = NSCondition()
+    private var sessionStopping = false
+    private var activeCalls = 0
     private let metricsLock = NSLock()
     private var _framesLost = 0
     private var _decodeFailures = 0
@@ -280,19 +289,58 @@ final class StreamClient {
     private var callbackDurations = [Double](repeating: 0, count: callbackTimingCapacity)
     private var callbackDurationCount = 0
     private var callbackDurationIndex = 0
-    private let decodeInbox = DecodeInbox(capacity: 8)
+    private let decodeInbox = DecodeInbox(capacity: 24)
     private let logWriter = BackgroundLogWriter(capacity: 256)
     private let decodeQueue = DispatchQueue(label: "PS5Stream.decode", qos: .userInitiated)
     private let logQueue = DispatchQueue(label: "PS5Stream.log", qos: .utility)
+    /// Keyframe requests leave the decode path: the console call takes the Takion send mutex.
+    private let keyframeQueue = DispatchQueue(label: "PS5Stream.keyframe", qos: .userInitiated)
+
     private(set) var micMuted = true
     private var keyboardShown = false
 
 
     init() {
         decodeInbox.onJob = { [weak self] job in self?.process(job) }
+        decodeInbox.onNeedsKeyframe = { [weak self] in self?.requestKeyframe() }
         decodeInbox.start(on: decodeQueue)
         logWriter.start(on: logQueue)
     }
+
+    /// Runs `body` with a live session and keeps the pointer alive until `body` returns. The lock
+    /// is released before the C call, so a blocking chiaki call can never stall teardown or a
+    /// second caller.
+    @discardableResult
+    private func withSession<T>(_ body: (OpaquePointer) -> T) -> T? {
+        sessionLock.lock()
+        guard !sessionStopping, let session else { sessionLock.unlock(); return nil }
+        activeCalls += 1
+        sessionLock.unlock()
+        defer {
+            sessionLock.lock()
+            activeCalls -= 1
+            if activeCalls == 0 { sessionLock.broadcast() }
+            sessionLock.unlock()
+        }
+        return body(session)
+    }
+
+    /// Asks the console for a fresh IDR. A dropped compressed unit or a failed decode breaks the
+    /// H.265 reference chain, so the stream repairs itself instead of losing the rest of the GOP.
+    /// Requests are throttled: a burst of corrupt frames must not make the console re-encode
+    /// keyframes back to back and spike the bitrate.
+    private func requestKeyframe() {
+        keyframeQueue.async { [weak self] in
+            guard let self else { return }
+            let now = CACurrentMediaTime()
+            if now - self.lastKeyframeRequestAt < 0.3 { return }
+            self.lastKeyframeRequestAt = now
+            self.withSession { ps_session_request_keyframe($0) }
+        }
+    }
+
+    /// Last keyframe request, kept on the keyframe queue only.
+    private var lastKeyframeRequestAt: CFTimeInterval = 0
 
     deinit {
         decodeInbox.stop()
@@ -349,11 +397,10 @@ final class StreamClient {
         decoder.tenBit = hdr
         savedPin = pairing.loginPin
         mic.onFrame = { [weak self] pcm in
-            guard let s = self?.session else { return }
-            ps_session_mic_frame(s, pcm)
+            self?.withSession { ps_session_mic_frame($0, pcm) }
         }
         let user = Unmanaged.passUnretained(self).toOpaque()
-        session = host.withCString { hostPtr in
+        let startedSession = host.withCString { hostPtr in
             pairing.registKey.withUnsafeBytes { regist in
                 pairing.morning.withUnsafeBytes { morning in
                     var cfg = PSConfig()
@@ -380,7 +427,11 @@ final class StreamClient {
                         me._framesLost += Int(lost)
                         me.recordCallbackDurationLocked(DispatchTime.now().uptimeNanoseconds - started)
                         me.metricsLock.unlock()
-                        return !me.decodeInbox.consumeIDRRequest()
+                        // Always report success: the decode happens later on the decode queue, so a
+                        // failure here would be blamed on the wrong access unit and would drop a
+                        // perfectly good frame (or the IDR that repairs the chain). A failure asks
+                        // the console for a keyframe instead.
+                        return true
                     }
 
                     cfg.audio_cb = { pcm, frames, channels, rate, user in
@@ -399,7 +450,11 @@ final class StreamClient {
                 }
             }
         }
-        return session != nil
+        sessionLock.lock()
+        sessionStopping = false
+        session = startedSession
+        sessionLock.unlock()
+        return startedSession != nil
     }
 
     private func handle(_ e: PSEvent) {
@@ -458,6 +513,10 @@ final class StreamClient {
                            inboxDropped: Int, decodedOut: Int, recoveredOnly: Int, logDropped: Int) {
         metricsLock.lock()
         let timing = callbackTimingSnapshotLocked()
+        // This line is a one-second window: clear the ring so p95/max describe this second instead
+        // of carrying up to 8.5 s of history (which made p95 drift upward after occlusion).
+        callbackDurationCount = 0
+        callbackDurationIndex = 0
         let decodedNow = decoder.framesOut
         let inboxDropped = decodeInbox.takeDropped()
         let logDropped = logWriter.takeDropped()
@@ -515,39 +574,38 @@ final class StreamClient {
             metricsLock.lock()
             _decodeFailures += 1
             metricsLock.unlock()
-            decodeInbox.markNeedsIDR()
+            requestKeyframe()
             onDiscontinuity?("decode failed")
         }
     }
 
 
     func send(_ controller: PSController) {
-        guard let session else { return }
         var c = controller
-        ps_session_set_controller(session, &c)
+        withSession { ps_session_set_controller($0, &c) }
     }
 
     func sendLoginPin(_ pin: String) {
-        guard let session else { return }
-        ps_session_set_login_pin(session, pin)
+        withSession { ps_session_set_login_pin($0, pin) }
     }
 
     func submitKeyboard(_ text: String?) {
         keyboardShown = false
-        guard let session else { return }
-        ps_session_keyboard_text(session, text ?? "", text != nil)
+        withSession { ps_session_keyboard_text($0, text ?? "", text != nil) }
     }
 
     /// Returns the new muted state.
     @discardableResult
     func toggleMic() -> Bool {
-        guard let session else { return true }
         if micMuted {
             guard mic.start() else { return true }
-            ps_session_set_mic_muted(session, false)
+            guard withSession({ ps_session_set_mic_muted($0, false) }) != nil else {
+                mic.stop()
+                return true
+            }
             micMuted = false
         } else {
-            ps_session_set_mic_muted(session, true)
+            withSession { ps_session_set_mic_muted($0, true) }
             mic.stop()
             micMuted = true
         }
@@ -556,18 +614,24 @@ final class StreamClient {
     }
 
     func goToRest() {
-        guard let session else { return }
         print("console: putting PS5 into rest mode")
-        ps_session_goto_bed(session)
+        withSession { ps_session_goto_bed($0) }
     }
 
     func stop() {
         // Zero the motors even if the session already ended; the controller keeps its last
         // output report otherwise.
         feedback.detach()
-        guard let s = session else { return }
-        session = nil
         mic.stop()
-        ps_session_stop(s)
+        // Mark the session as closing, take it out of reach, then wait until every call that is
+        // already inside libchiaki has returned. ps_session_stop joins the chiaki threads and
+        // frees the session, so it must run with the lock released and with no callers left.
+        sessionLock.lock()
+        sessionStopping = true
+        let s = session
+        session = nil
+        while activeCalls > 0 { sessionLock.wait() }
+        sessionLock.unlock()
+        if let s { ps_session_stop(s) }
     }
 }

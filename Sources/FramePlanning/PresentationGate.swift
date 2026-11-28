@@ -12,10 +12,14 @@ public struct PresentationGate: Equatable, Sendable {
     public init() {}
 
     /// Pure predicate: may a frame at `targetAt` take this beat?
-    public func canPresent(targetAt: Double, minFrameInterval: Double) -> Bool {
+    ///
+    /// - Parameter slack: tolerance for a beat that arrives marginally early. The 60→120 path
+    ///   keeps 4 ms so a perfectly on-time 120 Hz tick is not rejected by rounding; native
+    ///   playback passes a much smaller slack because its interval is the source's 16.7 ms, and
+    ///   a loose tolerance there would accept a 22 ms beat on a 90 Hz panel.
+    public func canPresent(targetAt: Double, minFrameInterval: Double, slack: Double = 0.004) -> Bool {
         guard lastPresentedTargetAt > 0 else { return true }
-        // 4 ms slack keeps a perfectly on-time 120 Hz tick from being rejected by rounding.
-        return targetAt - lastPresentedTargetAt >= minFrameInterval - 0.004
+        return targetAt - lastPresentedTargetAt >= minFrameInterval - slack
     }
 
     /// Commits a beat after the frame actually rendered.
