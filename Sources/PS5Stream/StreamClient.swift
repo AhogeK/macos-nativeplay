@@ -260,11 +260,17 @@ private final class BackgroundLogWriter {
 final class StreamClient {
     let decoder = HEVCDecoder()
     let audio = AudioPlayer()
+
+    var audioVolume: Float {
+        get { audio.volume }
+        set {
+            audio.volume = newValue
+            UserDefaults.standard.set(Double(audio.volume), forKey: "audioVolume")
+        }
+    }
     let feedback = DualSenseFeedback()
     let mic = Microphone()
     var onQuit: ((String) -> Void)?
-    /// FEC loss or a failed decode invalidates frame-generation history.
-    var onDiscontinuity: ((String) -> Void)?
     /// The PS5 opened its on-screen keyboard; argument is the current text.
     var onKeyboard: ((String) -> Void)?
     /// The PS5 wants the profile passcode; argument is true if the last one was wrong.
@@ -392,9 +398,8 @@ final class StreamClient {
     }
     var logQueueDropped: Int { logWriter.takeDropped() }
 
-    func start(host: String, pairing: Pairing, hdr: Bool, dualsense: Bool, bitrateKbps: UInt32,
+    func start(host: String, pairing: Pairing, dualsense: Bool, bitrateKbps: UInt32,
                width: UInt32 = 1920, height: UInt32 = 1080) -> Bool {
-        decoder.tenBit = hdr
         savedPin = pairing.loginPin
         mic.onFrame = { [weak self] pcm in
             self?.withSession { ps_session_mic_frame($0, pcm) }
@@ -411,7 +416,6 @@ final class StreamClient {
                     cfg.height = height
                     cfg.fps = 60
                     cfg.bitrate_kbps = bitrateKbps
-                    cfg.hdr = hdr
                     cfg.dualsense = dualsense
                     cfg.verbose = verbose
                     cfg.user = user
@@ -558,15 +562,9 @@ final class StreamClient {
 
     private func process(_ job: DecodeJob) {
         // `recovered` with zero lost frames is ordinary FEC reference recovery: chiaki found a
-        // usable reference without a hole in the stream, so interpolation endpoints are still
-        // valid and resetting them would discard good history many times a minute.
-        if shouldSignalDiscontinuity(framesLost: job.framesLost, recovered: job.recovered) {
-            var detail: [String] = []
-            if job.framesLost > 0 { detail.append("FEC lost \(job.framesLost) frame(s)") }
-            if job.recovered { detail.append("FEC recovered reference") }
-            onDiscontinuity?(detail.joined(separator: ", "))
-        } else if job.recovered {
-            // Recovered reference with no lost frame: stats only, endpoints stay valid.
+        // usable reference without a hole in the stream. Frame loss is already tracked in `lost`
+        // and the decoder asks for an IDR by itself, so only the counter moves here.
+        if job.recovered, job.framesLost == 0 {
             metricsLock.lock(); _recoveredOnly += 1; metricsLock.unlock()
         }
         let ok = job.data.withUnsafeBytes { decoder.decode($0.bindMemory(to: UInt8.self)) }
@@ -575,7 +573,6 @@ final class StreamClient {
             _decodeFailures += 1
             metricsLock.unlock()
             requestKeyframe()
-            onDiscontinuity?("decode failed")
         }
     }
 

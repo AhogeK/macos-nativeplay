@@ -1,10 +1,11 @@
-// PS5Stream: PS5 Remote Play with GPU upscaling to the Mac's native panel resolution.
+// PS5Stream: native PS5 Remote Play for Apple silicon. The stream is a fixed 1080p60 SDR
+// transport, rendered natively into a 1920×1080 drawable and aspect-fit to the window.
 //
-//   PS5Stream --host 192.168.1.20 [--hdr] [--bitrate 100000] [--resolution 1080|1440|2160] [--no-dualsense] [--windowed] [--interpolate off|60] [--chroma soft|balanced|sharp] [--buffered] [--present-probe direct|link] [--display-sync on|off] [--on-quit ask|rest|keep] [--verbose] [--hud|--no-hud] [--hud-opacity 0.35]
+//   PS5Stream --host 192.168.1.20 [--bitrate 100000] [--no-dualsense] [--windowed] [--screen builtin] [--on-quit ask|rest|keep] [--hud|--no-hud] [--hud-opacity 0.35] [--verbose]
 //   PS5Stream --file clip.mov          (offline test of the render pipeline)
 //
-// With --present-probe direct, runtime settings/keyboard changes are ignored so the A/B stays comparable.
-// Keys: E cycles the power mode (Max, Balanced, Cool), U cycles the upscaler (Neural HQ, Neural fast, MetalFX, bilinear), I cycles frame generation (Native ↔ 60→120 generated), H toggles the HDR highlight boost, D toggles artifact clean-up, C toggles split-screen compare, L toggles the enhanced look, G toggles the AI grade, R starts and stops recording, M toggles the microphone, S or Cmd-, shows the settings panel, Cmd-Q quits, Cmd-Ctrl-F full screen.
+// Keys: D toggles artifact clean-up, V dumps the next decoded frame, M toggles the microphone,
+// S or Cmd-, shows the settings panel, Cmd-Q quits, Cmd-Ctrl-F full screen.
 // Without a controller: arrows = d-pad, Return = cross, Esc = circle, P = PS, O = options, T = touchpad.
 
 import AVFoundation
@@ -27,94 +28,37 @@ enum QuitAction: String {
 struct Options {
     var host: String?
     var file: String?
-    var hdr = false  // SDR by default: sharper for the same bitrate, and the PS5's HDR tone map is often worse
     var verbose = false
     var bitrate: UInt32 = 100000  // 100 Mbit/s: chiaki-ng's maximum, for a wired link; lower it if lost packets climb
-    var height: UInt32 = 1080  // requested stream height; width follows at 16:9
-    var width: UInt32 { height * 16 / 9 }
     var seconds: Double?
     var onQuit: QuitAction?
     var testFeedback = false
-    var compare = false
-    var look: Bool?
-    var grade: Bool?
-    var gradeStrength: Float?
-    var record = false
+
     var dualsense = true  // ask for haptics/adaptive triggers even if the controller connects after launch
     var fullscreen = true
-    var interpolation: InterpolationMode?
-    var chroma: RenderView.ChromaFilter?
-    var buffered = false
-    var outputHeight: Int?
-    var upscale: RenderView.Upscale?
-    var presentProbe: RenderView.PresentProbe?
-    var displaySync: Bool?
-    var deband: Bool?
+
     var builtinScreen = false
-    var traceLatency = false
     var dumpFrame = false
-    var metalHUD = (UserDefaults.standard.object(forKey: "metalHUD") as? NSNumber)?.boolValue ?? true
+    var hudEnabled = (UserDefaults.standard.object(forKey: "hudEnabled") as? NSNumber)?.boolValue ?? true
     var hudOpacity = (UserDefaults.standard.object(forKey: "hudOpacity") as? NSNumber)?.doubleValue ?? 0.35
 
     init(_ args: [String]) {
-        let saved = UserDefaults.standard.integer(forKey: "resolution")
-        if [720, 1080, 1440, 2160].contains(saved) { height = UInt32(saved) }
         var it = args.dropFirst().makeIterator()
         while let a = it.next() {
             switch a {
             case "--host": host = it.next()
             case "--file": file = it.next()
-            case "--hdr": hdr = true
-            case "--sdr": hdr = false
             case "--no-dualsense": dualsense = false
             case "--windowed": fullscreen = false
             case "--verbose": verbose = true
-            case "--output-height":
-                outputHeight = it.next().flatMap { Int($0.replacingOccurrences(of: "p", with: "")) }
-            case "--upscaler":
-                let value = it.next()?.lowercased() ?? ""
-                switch value {
-                case "hq", "neuralhq": upscale = .neuralHQ
-                case "fast", "neuralfast": upscale = .neuralFast
-                case "metalfx": upscale = .metalFX
-                case "bilinear": upscale = .bilinear
-                default: print("unknown upscaler \(value)")
-                }
-            case "--frame-latency":
-                _ = it.next()
-                print("--frame-latency is deprecated and ignored")
-            case "--present-probe":
-                presentProbe = it.next().flatMap { RenderView.PresentProbe(rawValue: $0.lowercased()) }
-            case "--display-sync":
-                switch it.next()?.lowercased() {
-                case "on": displaySync = true
-                case "off": displaySync = false
-                default: print("--display-sync expects on or off")
-                }
             case "--screen":
                 if it.next() == "builtin" { builtinScreen = true }
             case "--bitrate": bitrate = it.next().flatMap { UInt32($0) } ?? bitrate
-            case "--resolution":
-                height = it.next().flatMap { UInt32($0.replacingOccurrences(of: "p", with: "")) } ?? height
-                UserDefaults.standard.set(Int(height), forKey: "resolution")  // remembered for Finder launches
             case "--seconds": seconds = it.next().flatMap { Double($0) }
             case "--test-feedback": testFeedback = true
-            case "--compare": compare = true
-            case "--look": look = true
-            case "--no-look": look = false
-            case "--grade": grade = true
-            case "--no-grade": grade = false
-            case "--grade-strength": gradeStrength = it.next().flatMap { Float($0) }
-            case "--record": record = true
-            case "--interpolate": interpolation = it.next().flatMap { InterpolationMode(rawValue: $0) }
-            case "--chroma": chroma = it.next().flatMap { RenderView.ChromaFilter(rawValue: $0) }
-            case "--buffered": buffered = true
-            case "--trace-latency": traceLatency = true
-            case "--deband": deband = true
-            case "--no-deband": deband = false
             case "--dump-frame": dumpFrame = true
-            case "--hud": metalHUD = true
-            case "--no-hud": metalHUD = false
+            case "--hud": hudEnabled = true
+            case "--no-hud": hudEnabled = false
             case "--hud-opacity":
                 if let v = it.next().flatMap(Double.init), (0...1).contains(v) { hudOpacity = v }
             case "--on-quit": onQuit = it.next().flatMap { QuitAction(rawValue: $0) }
@@ -204,15 +148,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let view = RenderView(frame: .zero)
-        if let mode = options.interpolation { view.setInterpolation(mode) }
-        if let filter = options.chroma { view.setChromaFilter(filter) }
-        if options.buffered { view.setBuffered(true) }
-        if let d = options.deband { view.setDeband(d) }
-        view.traceLatency = options.traceLatency
+        view.setHUDEnabled(options.hudEnabled)
+        view.setHUDOpacity(options.hudOpacity)
         if options.dumpFrame { view.armFrameDump() }
-        if let h = options.outputHeight { view.setOutputHeight(h) }
-        if let u = options.upscale { view.setUpscale(u) }
-        view.configurePresentation(present: options.presentProbe ?? .link, displaySync: options.displaySync)
         let container = VideoContainer(video: view)
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1512, height: 850),
@@ -231,23 +169,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("window: testing on built-in display \(screen.localizedName)")
         } else {
             window.center()
-        }
-        // First launch: match the panel instead of making the user discover the two settings.
-        // A 4K/Retina screen gets a 2160p MetalFX target; a 1440p external gets 1440p.
-        if options.outputHeight == nil,
-           UserDefaults.standard.object(forKey: "outputHeight") == nil,
-           let screen = builtInScreen() ?? NSScreen.main {
-            let pixelHeight = Int((screen.frame.height * screen.backingScaleFactor).rounded())
-            if pixelHeight >= 2000 {
-                view.setOutputHeight(2160)
-            } else if pixelHeight >= 1300 {
-                view.setOutputHeight(1440)
-            }
-            if options.upscale == nil,
-               UserDefaults.standard.object(forKey: "upscale") == nil,
-               view.outputHeight > 0 {
-                view.setUpscale(.metalFX)
-            }
         }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
@@ -276,19 +197,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
         }
 
-        if options.compare { view.setCompare(true) }
-        if let l = options.look { view.setEnhancedLook(l) }
-        if let s = options.gradeStrength { view.setAIGradeStrength(s) }
-        if let g = options.grade { view.setAIGrade(g) }
-        if options.record {
-            // Start once frames are on screen (the recording takes the window's size).
-            func tryStart() {
-                if view.isRecording { return }
-                view.toggleRecording()
-                if !view.isRecording { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: tryStart) }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: tryStart)
-        }
         if let s = options.seconds {
             DispatchQueue.main.asyncAfter(deadline: .now() + s) { NSApp.terminate(nil) }
         }
@@ -300,13 +208,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         client.verbose = options.verbose
         client.decoder.onFrame = { [weak view] pb, decodedAt in view?.submit(pb, decodeAt: decodedAt) }
-        client.decoder.onDiscontinuity = { [weak view] reason in view?.noteDecoderDiscontinuity(reason) }
-        client.onDiscontinuity = { [weak view] reason in view?.noteDecoderDiscontinuity(reason) }
-        // Track the source's recent peak for the highlight boost: follow rises at once, let it fall
-        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self, weak view] _ in
-            guard let self, let view, self.client.decoder.tenBit else { return }
-            view.sourcePeakNits = max(self.client.decoder.peakNits, view.sourcePeakNits * 0.99)
-        }
         client.onQuit = { [weak self] reason in
             guard let self else { return }
             // The PS5 keeps the previous session busy for a few seconds after it ends.
@@ -316,9 +217,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 print("stream: console busy, retrying in 3 s (\(self.retries)/5)")
                 self.client.stop()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                    _ = self.client.start(host: host, pairing: pairing, hdr: self.options.hdr,
-                                          dualsense: self.options.dualsense, bitrateKbps: self.options.bitrate,
-                                          width: self.options.width, height: self.options.height)
+                    _ = self.client.start(host: host, pairing: pairing,
+                                          dualsense: self.options.dualsense, bitrateKbps: self.options.bitrate)
                 }
                 return
             }
@@ -339,6 +239,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         input.onChange = { [weak self] state in self?.client.send(state) }
         settingsPanel?.micLive = { [weak self] in self.map { !$0.client.micMuted } }
         settingsPanel?.toggleMic = { [weak self] in self?.client.toggleMic() }
+        settingsPanel?.audioVolume = { [weak self] in self?.client.audioVolume }
+        settingsPanel?.setAudioVolume = { [weak self] value in self?.client.audioVolume = value }
         client.feedback.onPSButton = { [weak self] down in
             if down { print("input: PS button") }
             self?.input.psButton(down)
@@ -358,14 +260,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             s += String(format: " | cb in %d, cb p95/max %.3f/%.3f ms, inbox drop %d, dec out %d, fec lost/rec %d/%d, log drop %d",
                         i.callbacks, i.callbackP95Ms, i.callbackMaxMs, i.inboxDropped,
                         i.decodedOut, i.lost, i.recoveredOnly, i.logDropped)
-            if c.decoder.tenBit { s += String(format: " | peak %.0f nits", c.decoder.peakNits) }
             if !c.micMuted { s += " | mic live" }
             return s
         }
         if options.verbose {
-            Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self, weak view] _ in
+            Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
                 guard let c = self?.client else { return }
-                print("dualsense: \(c.feedback.reportsSent) reports sent"); if let v = view { print("render: ticks \(v.ticks), taken \(v.taken), no drawable \(v.noDrawable)") }; print("pipeline: chiaki callbacks \(c.videoCallbacks), decoded in \(c.decoder.samplesIn), out \(c.decoder.framesOut), lost \(c.framesLost), errors \(c.decodeFailures), peak \(Int(c.decoder.peakNits)) nits, 99% \(Int(c.decoder.brightNits)) nits")
+                print("pipeline: chiaki callbacks \(c.videoCallbacks), decoded in \(c.decoder.samplesIn), out \(c.decoder.framesOut), lost \(c.framesLost), errors \(c.decodeFailures)")
             }
         }
 
@@ -374,7 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print(self.client.feedback.summary)
         }
 
-        let hdr = options.hdr, bitrate = options.bitrate, width = options.width, height = options.height
+        let bitrate = options.bitrate
         let dualsense = options.dualsense
         window.title = "PS5Stream — connecting to \(host)…"
         DispatchQueue.global().async { [weak self] in
@@ -401,13 +302,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.async {
                 guard let self else { return }
-                guard self.client.start(host: host, pairing: pairing, hdr: hdr, dualsense: dualsense, bitrateKbps: bitrate,
-                                                          width: width, height: height) else {
+                guard self.client.start(host: host, pairing: pairing, dualsense: dualsense,
+                                        bitrateKbps: bitrate) else {
                     self.fail("Could not start the session.")
                 }
                 self.streaming = true
                 print("stream: DualSense features \(dualsense ? "on" : "off (--no-dualsense)")\(dualsense && !Input.dualSensePresent ? " (controller not seen yet)" : "")")
-                print("stream: connecting to \(host) (\(width)x\(height)@60 requested, \(bitrate) kbps, \(hdr ? "HDR" : "SDR")\(dualsense ? ", DualSense features" : ""))")
+                print("stream: connecting to \(host) (1920x1080@60 requested, \(bitrate) kbps, SDR)\(dualsense ? ", DualSense features" : ""))")
             }
         }
     }
@@ -533,7 +434,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        videoView?.recorder?.endAndWait()  // a half-written mp4 can't be played
         // Shutting down waits for libchiaki's network threads; never let a sleeping or
         // unreachable console hold the app open for more than a couple of seconds.
         let done = DispatchSemaphore(value: 0)
@@ -559,8 +459,7 @@ func redirectOutputIfDetached() {
 redirectOutputIfDetached()
 setvbuf(stdout, nil, _IOLBF, 0)
 let options = Options(CommandLine.arguments)
-setenv("MTL_HUD_ENABLED", options.metalHUD ? "1" : "0", 1)
-setenv("MTL_HUD_OPACITY", String(format: "%.2f", options.hudOpacity), 1)
+
 let app = NSApplication.shared
 let delegate = AppDelegate(options: options)
 app.delegate = delegate

@@ -1,4 +1,4 @@
-/// Target-timestamp presentation gate for fixed 60→120 output pacing.
+/// Target-timestamp presentation gate for the native 1080p60 picture rate.
 ///
 /// The previous gate compared the display link's `tickAt` against `lastPresentAt`, which was
 /// stamped *after* `nextDrawable()` and Metal encoding returned: `nextDrawable`/encode jitter
@@ -13,10 +13,9 @@ public struct PresentationGate: Equatable, Sendable {
 
     /// Pure predicate: may a frame at `targetAt` take this beat?
     ///
-    /// - Parameter slack: tolerance for a beat that arrives marginally early. The 60→120 path
-    ///   keeps 4 ms so a perfectly on-time 120 Hz tick is not rejected by rounding; native
-    ///   playback passes a much smaller slack because its interval is the source's 16.7 ms, and
-    ///   a loose tolerance there would accept a 22 ms beat on a 90 Hz panel.
+    /// - Parameter slack: tolerance for a beat that arrives marginally early. 4 ms keeps a
+    ///   perfectly on-time 120 Hz tick from being rejected by rounding; a looser tolerance would
+    ///   accept a 22 ms beat on a 90 Hz panel, which is two source intervals and a visible stutter.
     public func canPresent(targetAt: Double, minFrameInterval: Double, slack: Double = 0.004) -> Bool {
         guard lastPresentedTargetAt > 0 else { return true }
         return targetAt - lastPresentedTargetAt >= minFrameInterval - slack

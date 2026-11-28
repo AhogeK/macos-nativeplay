@@ -1,8 +1,8 @@
-// Removes compression artifacts from the decoded frame before it's upscaled (D toggles).
+// Removes compression artifacts from the decoded frame before colour conversion (D toggles).
 //
 // At 30 Mbit/s the PS5's encoder flattens smooth areas (sky, fog, dark walls, skin) into visible steps:
-// banding, plus faint 8x8 / 16x16 block edges where a gradient was coded as flat blocks. The neural
-// upscaler sharpens whatever it's given, so those steps get sharper too. This pass undoes them first.
+// banding, plus faint 8x8 / 16x16 block edges where a gradient was coded as flat blocks. Colour
+// conversion keeps those steps, so this pass undoes them first, on the decoded planes.
 //
 // Method (deband, as in mpv / libplacebo, with stricter edge guards): four samples are taken at a
 // random direction and distance around each pixel. The average deviation and the symmetric midpoint

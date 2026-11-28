@@ -10,6 +10,23 @@ final class AudioPlayer {
     private var queued = 0
     private let maxQueued = 8  // ~80 ms; beyond this we drop audio rather than drift behind the picture
 
+    /// App-level stream volume, independent of the macOS output volume.
+    private var _volume: Float = {
+        let saved = UserDefaults.standard.object(forKey: "audioVolume") as? NSNumber
+        return min(max(saved?.floatValue ?? 1, 0), 1)
+    }()
+    var volume: Float {
+        get {
+            lock.lock(); defer { lock.unlock() }
+            return _volume
+        }
+        set {
+            let v = min(max(newValue, 0), 1)
+            lock.lock(); _volume = v; lock.unlock()
+            engine.mainMixerNode.outputVolume = v
+        }
+    }
+
     private func configure(channels: Int, rate: Double) -> AVAudioFormat? {
         if let format, Int(format.channelCount) == channels, format.sampleRate == rate { return format }
         guard let f = AVAudioFormat(standardFormatWithSampleRate: rate, channels: AVAudioChannelCount(channels))
@@ -17,6 +34,7 @@ final class AudioPlayer {
         engine.stop()
         if node.engine == nil { engine.attach(node) }
         engine.connect(node, to: engine.mainMixerNode, format: f)
+        engine.mainMixerNode.outputVolume = volume
         do { try engine.start() } catch {
             print("audio: \(error.localizedDescription)")
             return nil
