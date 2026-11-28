@@ -21,12 +21,12 @@
 
 Remote Play hides three expensive boundaries: a 30 fps game, an 8-bit stream, and a compositor that can obscure frame-timing problems. PS5Stream makes those boundaries visible and tunable.
 
-- **Motion you can choose.** Native stays native. Selecting 30→60 keeps generation active for the whole stream; repeated pictures become one in-between plus one real frame, while genuinely unique 60 fps pictures pass through. One in-flight pair, pair identity, and a 28 ms deadline keep real frames from waiting behind a stale result. Static scenes pass every real frame without VT work, and the generation planner is a tested pure state machine. There is no fake 90 or 120 fps mode.
+- **Motion you can choose.** Native stays native. The generated mode treats the PS5 stream as the fixed 1080p60 transport it is: the first copy of a picture requests a 0.5-phase in-between, the duplicate copy is dropped, and a still scene duplicates its real frame without VT. This improves a 30 fps game on both 60 Hz and 120 Hz displays. A 60 fps source naturally becomes 120 fps on a 120 Hz display. The app never guesses the game's internal frame rate or disables generation because the display is 60 Hz. A one-slot VT pair, pair identity, and a 20 ms deadline keep real frames moving; VT misses drop only the generated frame.
 - **Picture target, not a marketing multiplier.** Render at Native, 1440p or 2160p with MetalFX, Lanczos, Neural or bilinear scaling. The on-screen badge reports the *content target*, not the letterboxed drawable.
 - **Colour work with evidence gates.** SDR uses sRGB presentation without an unverified transfer rewrite. Artifact Clean-up smooths decoded gradients; final-pass deband is a default-on optional dither for remaining 8-bit steps. HDR10 is opt-in.
 - **Telemetry that names the stage.** GPU, decoder-to-GPU lower bound, emit gaps, real-frame age, generated/real drops, queue depth, VT latency percentiles, watchdog stalls, network loss and Apple's Metal HUD are exposed in the window title, logs and settings.
 
-The staged engineering plan is in [`plans/2026-11-28-mac-veyra-roadmap.md`](plans/2026-11-28-mac-veyra-roadmap.md). Active work is eliminating intermittent 30→60 drops during controller movement; later slices cover display calibration, smaller internal boundaries, spatial quality, and optional native-game control.
+The staged engineering plan is in [`plans/2026-11-28-mac-veyra-roadmap.md`](plans/2026-11-28-mac-veyra-roadmap.md). Current work is fixed 60→120 generation and detail-restoring neural upscaling; later slices cover display calibration, smaller internal boundaries, and optional native-game control.
 
 ## Architecture
 
@@ -37,8 +37,8 @@ flowchart LR
     A[PS5 or test clip] --> B[chiaki-ng transport<br/>FEC / input]
     B --> C[VideoToolbox HEVC decode]
     C --> D[FrameCadence<br/>repeat and still detection]
-    D --> E[FrameGenerationPlan<br/>stream-index phase, no wall clock]
-    E --> F[FrameInterpolator<br/>1-slot mailbox + pair, 28 ms deadline]
+    D --> E[FrameGenerationPlan<br/>repeat-aware generation]
+    E --> F[FrameInterpolator<br/>1-slot mailbox + pair, 20 ms deadline]
     F --> G[Render queue<br/>generated then real]
     G --> H[Metal<br/>MetalFX or Lanczos]
     H --> I[CADisplayLink gate<br/>target-timestamp pacing]
@@ -49,9 +49,9 @@ flowchart LR
 
 The runtime contract is deliberately small:
 
-- **One VT pair plus a one-slot mailbox.** A pair is identified by epoch and ID. A unique picture arriving while VT is running parks in the mailbox instead of expiring the pair; pair completion, a 28 ms deadline, or a third source frame releases everything in order. A late generated result is discarded, never reordered.
-- **Generation phase comes from the stream, not the clock.** A unique picture generates only when at least one repeated frame separates it from the previous unique picture, so Wi-Fi arrival jitter cannot starve generation, and a true 60 fps source passes through instead of becoming 120 fps.
-- **Duplicates do not cancel work.** A 30 fps game repeats each picture in the 60 fps HEVC feed. A duplicate arriving 16.7 ms later must not expire an in-time VT result.
+- **One VT pair plus a one-slot mailbox.** A pair is identified by epoch and ID. A unique picture arriving while VT is running parks in the mailbox instead of expiring the pair; pair completion, a 20 ms deadline, or a third source frame releases everything in order. A late generated result is discarded, never reordered.
+- **Generation follows transport picture identity, not refresh rate.** A duplicate picture is dropped; the first copy of each picture generates. A 30 fps game encoded into 60 fps transport therefore receives an in-between plus a real frame every 33.3 ms. On a 120 Hz display a 60 fps source receives a generated frame every 8.3 ms.
+- **A duplicate arriving during an in-time VT result does not cancel it.** The one-slot mailbox preserves the duplicate's generation intent when a pair is active.
 - **Recovery is local.** Real FEC loss, decoder errors, parameter-set changes, and source gaps >100 ms clear interpolation endpoints and epoch-tagged work; a recovered FEC reference with zero lost frames does not. Cadence and a healthy VT session are never reset.
 
 ## Requirements
@@ -65,7 +65,7 @@ The PS5 sends 1080p60. GPU cost depends on the content target and scaler:
 
 | Mac | Suggested starting point | Notes |
 |---|---|---|
-| M5 Pro / M5 Max | Any preset, including Max with 30→60 and Neural HQ | Measured on a 14-inch M5 Pro: Balanced ~5.5 ms GPU/frame, Cool ~3 ms. |
+| M5 Pro / M5 Max | Any preset, including Max with 60→120 and Neural HQ | Measured on a 14-inch M5 Pro: Balanced ~5.5 ms GPU/frame, Cool ~3 ms. |
 | M5, M4 Pro/Max, M3 Max, M2 Max, M1 Max | Balanced with Neural HQ, or MetalFX at 2160p | Generation adds one frame of latency and ~15 ms per in-between at full 1080p. |
 | M4, M3 Pro, M2 Pro, M1 Pro | Cool with Neural fast or MetalFX | Neural HQ is roughly 10–15 ms on this class. |
 | M1, M2, M3 base | Cool with MetalFX or Neural fast | Deband and chroma filtering are cheap. |
@@ -113,7 +113,7 @@ Press **S** or **⌘,** to show settings. The panel reports the effective power 
 | **Power** | Cool, Balanced or Max. The app steps down on battery, in Low Power Mode or when hot. |
 | **Upscaler** | Neural HQ, Neural fast, MetalFX or bilinear. 1440p uses Lanczos; 2160p uses the selected upscaler. |
 | **Output** | Native, 1440p (2K) or 2160p (4K). The final pass letterboxes the content target into the drawable. |
-| **Frame generation** | Native or 30→60. Cadence detection latches 30 fps games; one VT pair is in flight at a time; a missed deadline drops the generated frame but keeps presenting real frames. Decoder/FEC recovery clears interpolation history. |
+| **Frame generation** | Native or generated interpolation from the 1080p60 transport. The first copy of a picture requests one VT in-between and the duplicate is dropped; still scenes duplicate the real frame without VT. This improves a 30 fps game on any display and produces 120 fps from a 60 fps source on a 120 Hz display. VT misses keep the real frame. |
 | **Sharpness** | CAS after scaling, 0–1. Default 0.5. |
 | **Chroma** | Soft, Balanced (Catmull-Rom) or Sharp (Lanczos2) reconstruction of 4:2:0 colour. |
 | **Artifact clean-up** | Deband/deblock before upscaling. User-confirmed remedy for dark-gradient separation. |
@@ -133,7 +133,7 @@ An end-to-end estimate on a wired 30 fps game is roughly 85–150 ms. This is no
 | `S` / `⌘,` | Show or hide settings |
 | `E` | Cycle power mode |
 | `U` | Cycle upscaler |
-| `I` | Cycle Native ↔ 30→60 |
+| `I` | Cycle Native ↔ 60→120 |
 | `K` | Toggle sharpening |
 | `H` | Toggle HDR highlight boost (HDR streams only) |
 | `D` | Toggle artifact clean-up |
@@ -158,7 +158,7 @@ Pass options with `open -a PS5Stream --args <options>`, or run `/Applications/PS
 | `--resolution 1080\|1440\|2160` | Requested stream height; standard PS5 refuses above 1080 |
 | `--output-height 0\|1440\|2160` | Content render target; `0` is native stream |
 | `--upscaler hq\|fast\|metalfx\|bilinear` | Override the saved upscaler |
-| `--interpolate off\|60` | Native or 30→60 frame generation |
+| `--interpolate off\|60` | Native or fixed 60→120 frame generation (`60` names the 60 fps transport, not the output rate) |
 | `--chroma soft\|balanced\|sharp` | Chroma reconstruction filter |
 | `--deband` / `--no-deband` | Final-pass gradient deband |
 | `--frame-latency 1\|2` | `CAMetalDisplayLink.preferredFrameLatency` |
@@ -235,7 +235,7 @@ PS5Stream is a standalone project forked from [`rajatonit/macos-nativeplay`](htt
 Development uses a staged roadmap:
 
 1. **Slice 0 — complete:** low-latency baseline, present-path probes, and measured attribution of GPU/present gaps.
-2. **Active — Slice 0 follow-up:** eliminate intermittent 30→60 drops during controller movement.
+2. **Active — Slice 0 follow-up:** validate fixed 60→120 generation with active controller movement and add detail-restoring neural SR.
 3. **Slice 1:** SDR/HDR10 calibration with pixel-level A/B.
 4. **Slice 2:** lightweight internal boundaries and UI consolidation.
 5. **Slice 3:** spatial scaling quality, motion optimization, and optional native-game control.
