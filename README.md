@@ -13,7 +13,7 @@
 
 **PS5Stream is a native macOS PS5 Remote Play client for Apple silicon.** It decodes the PS5's 1080p60 HEVC stream in hardware, can generate one in-between frame for a 30 fps game, scales to a native / 1440p / 2160p content target, and presents through Metal. SDR is the default; HDR10 is opt-in.
 
-> **Project status:** the hard 30→60 freeze is fixed. Intermittent drops during active controller motion remain the blocking optimization under field validation. Dark-gradient separation is resolved by **Artifact Clean-up**; final-pass deband is a default-on optional filter.
+> **Project status:** a bounded one-pair scheduler removes the local token deadlock. Deterministic still/motion playback now holds 60 fps without cooldown; real-console validation under Wi-Fi/FEC loss remains open. Dark-gradient separation is resolved by **Artifact Clean-up**; final-pass deband is a default-on optional filter.
 
 > Not affiliated with or endorsed by Sony Interactive Entertainment. “PlayStation” and “PS5” are trademarks of Sony Interactive Entertainment Inc.
 
@@ -21,12 +21,38 @@
 
 Remote Play hides three expensive boundaries: a 30 fps game, an 8-bit stream, and a compositor that can obscure frame-timing problems. PS5Stream makes those boundaries visible and tunable.
 
-- **Motion you can choose.** Native stays native. 30→60 generates one phase-0.5 frame only after cadence detection latches a 30 fps game. Static scenes emit real frames only, menus pass through, and the generation planner is a tested pure state machine. There is no fake 90 or 120 fps mode.
+- **Motion you can choose.** Native stays native. Selecting 30→60 keeps generation active for the whole stream; repeated pictures become one in-between plus one real frame, while genuinely unique 60 fps pictures pass through. One in-flight pair, pair identity, and a 28 ms deadline keep real frames from waiting behind a stale result. Static scenes pass every real frame without VT work, and the generation planner is a tested pure state machine. There is no fake 90 or 120 fps mode.
 - **Picture target, not a marketing multiplier.** Render at Native, 1440p or 2160p with MetalFX, Lanczos, Neural or bilinear scaling. The on-screen badge reports the *content target*, not the letterboxed drawable.
 - **Colour work with evidence gates.** SDR uses sRGB presentation without an unverified transfer rewrite. Artifact Clean-up smooths decoded gradients; final-pass deband is a default-on optional dither for remaining 8-bit steps. HDR10 is opt-in.
-- **Telemetry that names the stage.** GPU, decoder-to-GPU lower bound, emit gaps, real-frame age, generated/real drops, queue depth, network loss and Apple's Metal HUD are exposed in the window title and settings.
+- **Telemetry that names the stage.** GPU, decoder-to-GPU lower bound, emit gaps, real-frame age, generated/real drops, queue depth, VT latency percentiles, watchdog stalls, network loss and Apple's Metal HUD are exposed in the window title, logs and settings.
 
 The staged engineering plan is in [`plans/2026-11-28-mac-veyra-roadmap.md`](plans/2026-11-28-mac-veyra-roadmap.md). Active work is eliminating intermittent 30→60 drops during controller movement; later slices cover display calibration, smaller internal boundaries, spatial quality, and optional native-game control.
+
+## Architecture
+
+PS5Stream keeps transport, decode, frame planning, rendering, and presentation as separate boundaries. Frame generation is optional; the real frame is always the anchor.
+
+```mermaid
+flowchart LR
+    A[PS5 or test clip] --> B[chiaki-ng transport<br/>FEC / input]
+    B --> C[VideoToolbox HEVC decode]
+    C --> D[FrameCadence<br/>repeat and still detection]
+    D --> E[FrameGenerationPlan<br/>stream-index phase, no wall clock]
+    E --> F[FrameInterpolator<br/>1-slot mailbox + pair, 28 ms deadline]
+    F --> G[Render queue<br/>generated then real]
+    G --> H[Metal<br/>MetalFX or Lanczos]
+    H --> I[CADisplayLink gate<br/>target-timestamp pacing]
+    I --> J[WindowServer presentation]
+    B --> K[FEC / source discontinuity]
+    C --> K
+    K --> F
+
+The runtime contract is deliberately small:
+
+- **One VT pair plus a one-slot mailbox.** A pair is identified by epoch and ID. A unique picture arriving while VT is running parks in the mailbox instead of expiring the pair; pair completion, a 28 ms deadline, or a third source frame releases everything in order. A late generated result is discarded, never reordered.
+- **Generation phase comes from the stream, not the clock.** A unique picture generates only when at least one repeated frame separates it from the previous unique picture, so Wi-Fi arrival jitter cannot starve generation, and a true 60 fps source passes through instead of becoming 120 fps.
+- **Duplicates do not cancel work.** A 30 fps game repeats each picture in the 60 fps HEVC feed. A duplicate arriving 16.7 ms later must not expire an in-time VT result.
+- **Recovery is local.** Real FEC loss, decoder errors, parameter-set changes, and source gaps >100 ms clear interpolation endpoints and epoch-tagged work; a recovered FEC reference with zero lost frames does not. Cadence and a healthy VT session are never reset.
 
 ## Requirements
 
@@ -87,7 +113,7 @@ Press **S** or **⌘,** to show settings. The panel reports the effective power 
 | **Power** | Cool, Balanced or Max. The app steps down on battery, in Low Power Mode or when hot. |
 | **Upscaler** | Neural HQ, Neural fast, MetalFX or bilinear. 1440p uses Lanczos; 2160p uses the selected upscaler. |
 | **Output** | Native, 1440p (2K) or 2160p (4K). The final pass letterboxes the content target into the drawable. |
-| **Frame generation** | Native or 30→60. Cadence detection latches 30 fps games; static scenes output real frames only; changing menus pass through natively. Active-motion drops are still under optimization. |
+| **Frame generation** | Native or 30→60. Cadence detection latches 30 fps games; one VT pair is in flight at a time; a missed deadline drops the generated frame but keeps presenting real frames. Decoder/FEC recovery clears interpolation history. |
 | **Sharpness** | CAS after scaling, 0–1. Default 0.5. |
 | **Chroma** | Soft, Balanced (Catmull-Rom) or Sharp (Lanczos2) reconstruction of 4:2:0 colour. |
 | **Artifact clean-up** | Deband/deblock before upscaling. User-confirmed remedy for dark-gradient separation. |
@@ -155,7 +181,7 @@ The Finder log is at `~/Library/Logs/PS5Stream.log`. It prints a stats line ever
 | Remote Play already in use | Close the other session; the app retries while the console releases it. |
 | Stutter or blocky picture | Use Ethernet, lower `--bitrate`, or reduce the upscaler/output target. Check `lost` and emit gap p95. |
 | Dark gradients show hard steps | Enable **Artifact Clean-up** first. Gradient deband is default-on; reducing Sharpness and comparing Native vs 2160p isolates the source. |
-| Frame generation looks uneven | Known active issue. Check `drop g/r`, `emit gap`, queue depth and `lost`; network FEC recovery is reported separately from local scheduling. |
+| Frame generation looks uneven | Check `drop g/r`, `emit gap`, VT p50/p95/p99, queue depth and `lost`. FEC recovery and source gaps clear generation history without resetting the display cadence. |
 | Mac hot or loud | Pick Cool or MetalFX. |
 | macOS says the app is damaged | Run the `xattr` command from Install. |
 | PS button opens Launchpad | Disable the Home button shortcut in **System Settings → Game Controllers**. |
@@ -194,7 +220,7 @@ swift test --filter FramePlanningTests
 | `StreamClient.swift` | Session, wake/rest, audio and video callbacks |
 | `HEVCDecoder.swift` | VideoToolbox decode and HDR peak measurement |
 | `Renderer.swift` | Metal pipeline, colour handling, present path and telemetry |
-| `FramePlanning` / `FrameInterpolator.swift` | Pure 30→60 decisions and VideoToolbox interpolation |
+| `FramePlanning` / `FrameInterpolator.swift` | Pure generation and single-pair scheduling decisions; VideoToolbox interpolation |
 | `FrameCadence.swift` | Detects repeated pictures from 30 fps games |
 | `ArtifactCleaner.swift` | Deband/deblock before upscaling |
 | `NeuralUpscaler.swift`, `FSRCNNX*.swift` | FSRCNNX 2× network and Metal 4 tensor path |
@@ -204,14 +230,14 @@ swift test --filter FramePlanningTests
 
 ## Project direction
 
-PS5Stream is being aligned as a standalone project. The recommended GitHub self-service path, its irreversible metadata boundary, and the local-only alternative are documented in [`plans/2026-11-28-standalone-fork-plan.md`](plans/2026-11-28-standalone-fork-plan.md). No repository ownership change is performed by the build scripts.
+PS5Stream is a standalone project forked from [`rajatonit/macos-nativeplay`](https://github.com/rajatonit/macos-nativeplay). It has left the GitHub fork network; the upstream license and attribution are preserved in [LICENSE](LICENSE) and below.
 
 Development uses a staged roadmap:
 
 1. **Slice 0 — complete:** low-latency baseline, present-path probes, and measured attribution of GPU/present gaps.
 2. **Active — Slice 0 follow-up:** eliminate intermittent 30→60 drops during controller movement.
 3. **Slice 1:** SDR/HDR10 calibration with pixel-level A/B.
-4. **Slice 2:** lightweight internal boundaries and UI收口.
+4. **Slice 2:** lightweight internal boundaries and UI consolidation.
 5. **Slice 3:** spatial scaling quality, motion optimization, and optional native-game control.
 
 See [`plans/2026-11-28-mac-veyra-roadmap.md`](plans/2026-11-28-mac-veyra-roadmap.md) for decisions, gates, evidence gaps and sources.

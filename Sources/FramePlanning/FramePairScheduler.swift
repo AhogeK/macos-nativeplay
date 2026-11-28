@@ -57,4 +57,10 @@ public struct FramePairScheduler: Equatable, Sendable {
         guard let id = active else { return .none }
         return expire(id)
     }
+
+    /// True while this pair is still registered but its real frame has already been released.
+    /// The mailbox uses it to know that a later frame may be emitted without reordering.
+    public func isExpired(_ id: UInt64) -> Bool {
+        active == id && expired.contains(id)
+    }
 }

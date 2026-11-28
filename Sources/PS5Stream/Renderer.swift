@@ -9,6 +9,7 @@
 
 import AppKit
 import CoreVideo
+import FramePlanning
 import Metal
 import MetalFX
 import MetalPerformanceShaders
@@ -196,7 +197,7 @@ private final class FrameTrace {
     }
 }
 
-final class RenderView: NSView, CAMetalDisplayLinkDelegate {
+final class RenderView: NSView {
     var onKey: ((UInt16, Bool) -> Void)?
     enum PresentProbe: String {
         case direct, link
@@ -213,7 +214,6 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     private(set) var chromaFilter = ChromaFilter(rawValue: UserDefaults.standard.string(forKey: "chromaFilter") ?? "") ?? .balanced
 
     private(set) var upscale = Upscale(rawValue: UserDefaults.standard.string(forKey: "upscale") ?? "") ?? .neuralHQ
-    private(set) var frameLatency = min(max((UserDefaults.standard.object(forKey: "frameLatency") as? NSNumber)?.intValue ?? 2, 1), 2)
     private var useMetalFX: Bool { upscale == .metalFX }
     private lazy var neuralHQ = NeuralUpscaler(device: device, network: fsrcnnxHQ)
     private lazy var neuralFast = NeuralUpscaler(device: device, network: fsrcnnxFast)
@@ -282,7 +282,11 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     /// CAS destination. Sharpening reads `outputTexture` and writes here, so neighbouring threads never
     /// see each other's partially sharpened pixels (an in-place read_write texture has no such ordering).
     private var sharpenTexture: MTLTexture?
-    private var link: CAMetalDisplayLink?
+    private var displayLink: CADisplayLink?
+    private var activity: NSObjectProtocol?
+    private var occlusionObserver: NSObjectProtocol?
+    private var viewVisible = true
+    private var skippedInvisible = 0
     private(set) var presentProbe: PresentProbe = .link
     private var displaySyncSetting: Bool?
     private var terminationObserver: NSObjectProtocol?
@@ -290,8 +294,14 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     private let directWake = DispatchSemaphore(value: 0)
     private var directLoopStarted = false
     private var directStop = false
+    private lazy var renderQueue = DispatchQueue(label: "ps5stream.render", qos: .userInteractive)
+    private let renderWake = DispatchSemaphore(value: 0)
+    private var renderStop = false
+    private var renderRequestedAt: CFTimeInterval = 0
+    private var renderTargetAt: CFTimeInterval = 0
+    private var renderLinkDuration: CFTimeInterval = 1.0 / 60.0
     private var directFrame: QueuedFrame?
-    private var lastTargetTimestamp: CFTimeInterval = 0
+    private let presentLock = NSLock()
     private var layerIsHDR: Bool?
     private var warnedFormat = false
     private let lock = NSLock()
@@ -339,7 +349,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         guard interpolating else { return 1 }
         if buffered { return maxQueued + 4 }
         switch interpolationMode {
-        case .fps60: return cadence.halfRate ? 3 : 1
+        case .fps60: return 3
         case .off: return maxQueued
         }
     }
@@ -405,13 +415,16 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     private var lastWatchdogDecodeAt: CFTimeInterval = 0
     private var lastWatchdogEmitAt: CFTimeInterval = 0
     private var lastSourceDecodeAt: CFTimeInterval = 0
-    private var skipNoPending = 0
-    private var skipThrottle = 0
     private var failDescribe = 0
     private var failTexture = 0
     private var failPrepare = 0
     private var failCommandBuffer = 0
     private var failEncoder = 0
+    private var skipNoPending = 0
+    private var skipThrottle = 0
+    private var presentationGate = PresentationGate()
+    private var lastNoPendingSample = 0
+    private var lastThrottleSample = 0
     private var cbCommitted = 0
     private var cbCompleted = 0
     private var cbStatusErrors = 0
@@ -470,24 +483,34 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         metalLayer.isOpaque = true
         metalLayer.contentsGravity = .resize
         metalLayer.maximumDrawableCount = 3
+        metalLayer.allowsNextDrawableTimeout = true
         metalLayer.backgroundColor = NSColor.black.cgColor
         wantsLayer = true
         layer = metalLayer
         PowerSource.startWatching()
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+            reason: "PS5Stream remote video presentation")
         let heartbeat = DispatchSource.makeTimerSource(queue: heartbeatQueue)
         heartbeat.schedule(deadline: .now() + 1, repeating: 1)
         heartbeat.setEventHandler { [weak self] in self?.heartbeatTick() }
         heartbeat.resume()
         heartbeatTimer = heartbeat
+        startRenderLoop()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     deinit {
         heartbeatTimer?.cancel()
+        displayLink?.invalidate()
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
         lock.lock()
+        renderStop = true
         directStop = true
         lock.unlock()
+        renderWake.signal()
         directWake.signal()
     }
 
@@ -539,6 +562,29 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         startDirectRenderLoop()
     }
 
+    private func startRenderLoop() {
+        renderQueue.async { [weak self] in
+            while true {
+                guard let self else { return }
+                self.renderWake.wait()
+                // Coalesce display-link ticks that arrived while a frame was being encoded.
+                while self.renderWake.wait(timeout: .now()) == .success {}
+                self.lock.lock()
+                if self.renderStop { self.lock.unlock(); return }
+                guard self.presentProbe == .link, self.window != nil else {
+                    self.lock.unlock()
+                    continue
+                }
+                let tickAt = self.renderRequestedAt
+                let targetAt = self.renderTargetAt
+                let duration = self.renderLinkDuration
+                self.lock.unlock()
+                guard tickAt > 0 else { continue }
+                self.renderFromDisplayLink(tickAt: tickAt, targetAt: targetAt, duration: duration)
+            }
+        }
+    }
+
     private func startDirectRenderLoop() {
         guard !directLoopStarted else { return }
         directLoopStarted = true
@@ -569,27 +615,103 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         }
     }
 
+    /// `CADisplayLink` only records the request and wakes the dedicated render queue. Drawable
+    /// acquisition and Metal encoding happen on `renderQueue`, never on the main run loop.
+    @objc private func displayLinkTick(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        let targetAt = link.targetTimestamp
+        let duration = link.duration > 0 ? link.duration : 1.0 / 60.0
+        lock.lock()
+        ticks += 1
+        renderRequestedAt = now
+        renderTargetAt = targetAt
+        renderLinkDuration = duration
+        // Occlusion must not stop presentation: macOS can report `visible=no` while the window is
+        // still on screen and the user is actively playing. `allowsNextDrawableTimeout` already
+        // bounds a hidden drawable request, so keep draining the live stream.
+        let shouldWake = presentProbe == .link && window != nil
+        lock.unlock()
+        if shouldWake { renderWake.signal() }
+    }
+
+    private func renderFromDisplayLink(tickAt: CFTimeInterval, targetAt: CFTimeInterval,
+                                       duration: CFTimeInterval) {
+        lock.lock()
+        guard !renderStop, presentProbe == .link, window != nil else { lock.unlock(); return }
+        if interpolating && interpolationMode == .fps60,
+           !presentationGate.canPresent(targetAt: targetAt,
+                                        minFrameInterval: min(max(duration, 1.0 / 60.0), 1.0 / 30.0)) {
+            // Pacing reads only the display link's target clock: `nextDrawable`/encode jitter
+            // after the fact can no longer steal the next beat (B secondary fix).
+            skipThrottle += 1
+            lock.unlock()
+            return
+        }
+        guard !pending.isEmpty else {
+            skipNoPending += 1
+            lock.unlock()
+            return
+        }
+        var frame = pending.removeFirst()
+        lock.unlock()
+        frame.emittedAt = tickAt
+        presentLock.lock()
+        guard let drawable = metalLayer.nextDrawable() else {
+            presentLock.unlock()
+            lock.lock()
+            noDrawable += 1
+            lock.unlock()
+            return
+        }
+        let rendered = renderFrame(frame: frame, drawable: drawable,
+                                   tickAt: tickAt, targetAt: targetAt)
+        presentLock.unlock()
+        lock.lock()
+        if rendered {
+            presentationGate.notePresented(targetAt: targetAt)
+            lastPresentAt = CACurrentMediaTime()
+        } else { dropped += 1 }
+        lock.unlock()
+    }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         fullScreenObservers.forEach(NotificationCenter.default.removeObserver)
+        if let occlusionObserver {
+            NotificationCenter.default.removeObserver(occlusionObserver)
+            self.occlusionObserver = nil
+        }
         fullScreenObservers = [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification].map {
             NotificationCenter.default.addObserver(forName: $0, object: window, queue: .main) { [weak self] _ in
                 self?.fullScreenChanged()
             }
         }
-        if window == nil {
-            link?.invalidate()
-            link = nil
+        guard let window else {
+            displayLink?.invalidate()
+            displayLink = nil
             return
         }
-        guard presentProbe == .link, link == nil, let window else { return }
-        let dl = CAMetalDisplayLink(metalLayer: metalLayer)
-        dl.delegate = self
-        dl.preferredFrameLatency = Float(frameLatency)
-        let hz = Float(window.screen?.maximumFramesPerSecond ?? 120)
-        dl.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, hz), maximum: hz, preferred: hz)
+        let visible = window.occlusionState.contains(.visible)
+        lock.lock()
+        viewVisible = visible
+        lock.unlock()
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+        ) { [weak self] note in
+            guard let window = note.object as? NSWindow else { return }
+            self?.lock.lock()
+            self?.viewVisible = window.occlusionState.contains(.visible)
+            self?.lock.unlock()
+        }
+        guard presentProbe == .link, displayLink == nil else { return }
+        let dl = self.displayLink(target: self, selector: #selector(displayLinkTick(_:)))
+        dl.preferredFrameRateRange = preferredFrameRateRange()
         dl.add(to: .main, forMode: .common)
-        link = dl
+        displayLink = dl
+    }
+
+    private func preferredFrameRateRange() -> CAFrameRateRange {
+        let hz = Float(window?.screen?.maximumFramesPerSecond ?? 60)
+        return CAFrameRateRange(minimum: min(60, hz), maximum: hz, preferred: hz)
     }
 
     // MARK: - Settings (keys and the settings panel both go through these)
@@ -610,14 +732,6 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         upscale = u
         UserDefaults.standard.set(u.rawValue, forKey: "upscale")
         print("render: upscaling with \(upscale.rawValue)")
-        onSettingsChanged?()
-    }
-    func setFrameLatency(_ value: Int) {
-        if rejectProbeSetting("frame latency") { return }
-        frameLatency = min(max(value, 1), 2)
-        UserDefaults.standard.set(frameLatency, forKey: "frameLatency")
-        link?.preferredFrameLatency = Float(frameLatency)
-        print("render: present latency \(frameLatency)")
         onSettingsChanged?()
     }
     func setInterpolation(_ mode: InterpolationMode) {
@@ -754,10 +868,12 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     }
 
     override func keyUp(with event: NSEvent) { onKey?(event.keyCode, false) }
-    /// Decoder/FEC discontinuity: clear interpolation endpoints without touching cadence state or
-    /// rebuilding the VT model. The next real frame seeds a fresh pair.
+    /// Decoder/FEC discontinuity: clear interpolation and cadence comparison history without
+    /// rebuilding the VT model or resetting generation mode. The next real frame seeds fresh
+    /// endpoints and a clean IDR comparison baseline.
     func noteDecoderDiscontinuity(_ reason: String) {
         guard interpolationMode != .off else { return }
+        cadence.resetReference()
         interpolator?.noteDiscontinuity(reason)
     }
     func submit(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval = CACurrentMediaTime()) {
@@ -780,15 +896,13 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
 
         let cadenceAt = CACurrentMediaTime()
         let mode = interpolationMode
-        // The interpolator owns its in-flight cap, deadline and real-only cooldown. The renderer
-        // only decides whether the stream is a 30 fps picture repeated inside the 60 fps feed.
-        let needsGeneration = on && cadence.halfRate
+        // Explicit mode is authoritative. The frame comparator only decides whether a picture is
+        // a duplicate or static; it never turns generation on or off.
         if let ip = interpolator {
-            // The interpolator now owns one bounded pair at a time; a deadline or a newer frame
+            // The interpolator owns one bounded pair at a time; a deadline or a newer frame
             // releases the real picture instead of queueing behind a strict global token.
             ip.push(pixelBuffer, repeatFrame: repeatFrame, stillScene: stillScene,
-                    halfRate: cadence.halfRate, sourceFPS: 0, mode: mode,
-                    generate: needsGeneration,
+                    mode: mode, generate: on,
                     emit: { [weak self] pb, generated in
                         self?.enqueue(pb, decodeAt: decodeAt, cadenceAt: cadenceAt, generated: generated)
                     })
@@ -813,9 +927,9 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
                 frameGapSamples += 1
                 if frameGapSamples % 60 == 1 {
                     let age = (Date().timeIntervalSince1970 - Input.lastInputAt) * 1000
-                    print(String(format: "render: emit gap %.1f ms (max %.1f), input age %.0f ms, queue %d/%d, interp %d, halfRate %@, generated %@",
+                    print(String(format: "render: emit gap %.1f ms (max %.1f), input age %.0f ms, queue %d/%d, interp %d, generated %@",
                                  gap, maxFrameGapMs, age, pending.count, queueLimit, interpolator?.inFlightCount ?? 0,
-                                 cadence.halfRate ? "yes" : "no", generated ? "yes" : "no"))
+                                 generated ? "yes" : "no"))
                 }
             }
         }
@@ -863,6 +977,10 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         let throttled = skipThrottle
         let failureCounts = [failDescribe, failTexture, failPrepare, failCommandBuffer, failEncoder]
         let lastRecord = lastStats
+        let visible = viewVisible
+        let skippedHidden = skippedInvisible
+        let generator = interpolator?.telemetry ?? "off"
+        let genOverwritten = droppedGenerated
         lock.unlock()
 
         let decodeAge = decode > 0 ? now - decode : 0
@@ -870,8 +988,9 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         let recordAge = now - lastRecord
         let inFlight = interpolator?.inFlightCount ?? 0
         let line = String(format:
-            "heartbeat: record age %.1f s, decode age %.1f s, emit age %.1f s, link ticks %d, taken %d, pending %d, vt %d, cb c/e/x %d/%d/%d, present cb/fb %d/%d, throttle/pending %d/%d, fail d/t/p/c/e %d/%d/%d/%d/%d",
-            recordAge, decodeAge, emitAge, ticksNow, takenNow, pendingCount, inFlight,
+            "heartbeat: record age %.1f s, decode age %.1f s, emit age %.1f s, link ticks %d, taken %d, pending %d, visible %@, hidden-skip %d, vt %d, gen %@, gen-overwrite %d, cb c/e/x %d/%d/%d, present cb/fb %d/%d, throttle/pending %d/%d, fail d/t/p/c/e %d/%d/%d/%d/%d",
+            recordAge, decodeAge, emitAge, ticksNow, takenNow, pendingCount,
+            visible ? "yes" : "no", skippedHidden, inFlight, generator, genOverwritten,
             committed, completed, statusErrors, presents, fallbacks, throttled, noPending,
             failureCounts[0], failureCounts[1], failureCounts[2], failureCounts[3], failureCounts[4])
         try? line.write(toFile: "/tmp/ps5stream.heartbeat", atomically: true, encoding: .utf8)
@@ -1139,65 +1258,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         return parts.joined(separator: " ")
     }
 
-    func metalDisplayLink(_ metalLink: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-        let tickAt = traceLatency ? CACurrentMediaTime() : 0
-        let maxHz = Double(max(window?.screen?.maximumFramesPerSecond ?? 120, 1))
-        var rawRefresh = 1.0 / maxHz
-        if lastTargetTimestamp > 0 {
-            rawRefresh = update.targetTimestamp - lastTargetTimestamp
-            if rawRefresh > 0.1 {
-                print(String(format: "display: link resumed after %.1f ms", rawRefresh * 1000))
-            }
-        }
-        // A paused/occluded display link can resume with a target delta of minutes. Never use that
-        // as a 60 fps gate; clamp it to the plausible display range so presentation resumes at once.
-        let refresh = min(max(rawRefresh, 1.0 / maxHz), 1.0 / 30.0)
-        lastTargetTimestamp = update.targetTimestamp
-        if !loggedDisplay, let screen = window?.screen {
-            loggedDisplay = true
-            let hz = 1 / max(rawRefresh, 0.001)
-            print(String(format: "display: %@ | link %.0f Hz (screen max %ld Hz) | EDR headroom now %.1fx, potential %.1fx, reference %.1fx | backing scale %.0f",
-                         screen.localizedName, hz, screen.maximumFramesPerSecond,
-                         screen.maximumExtendedDynamicRangeColorComponentValue,
-                         screen.maximumPotentialExtendedDynamicRangeColorComponentValue,
-                         screen.maximumReferenceExtendedDynamicRangeColorComponentValue,
-                         window?.backingScaleFactor ?? 0))
-        }
-        lock.lock()
-        ticks += 1
-        lock.unlock()
-        // A 30->60 frame pair arrives together. Present at most once per 60 Hz interval, but start
-        // from the last successful presentation instead of a fixed every-other-tick phase: a frame
-        // that lands just after a consume tick otherwise waits a whole extra display refresh.
-        if interpolating && interpolationMode == .fps60 && cadence.halfRate {
-            let interval = min(max(refresh, 1.0 / 60.0), 1.0 / 30.0)
-            let now = CACurrentMediaTime()
-            if now - lastPresentAt < interval - 0.004 {
-                lock.lock()
-                skipThrottle += 1
-                lock.unlock()
-                return
-            }
-        }
-        lock.lock()
-        let frame = pending.isEmpty ? nil : pending.removeFirst()
-        if frame == nil { skipNoPending += 1 }
-        lock.unlock()
-        guard let frame else { return }
-        // `update.drawable` is lazy: never touch it before the gate and pending checks, because a
-        // throttled tick must not request and discard a drawable.
-        let rendered = renderFrame(frame: frame, drawable: update.drawable, tickAt: tickAt,
-                                   targetAt: update.targetPresentationTimestamp)
-        if rendered {
-            lastPresentAt = CACurrentMediaTime()
-        } else {
-            // A real-time stream must not retry a failed frame: that is a poison-pill loop and
-            // leaves `update.drawable` waiting on a frame that already failed.
-            lock.lock()
-            dropped += 1
-            lock.unlock()
-        }
-    }
+
 
     /// The one render body used by both the display link and the temporary direct-present probe.
     /// Returns false when the frame was not committed, so the caller can keep it for another try.
@@ -1426,9 +1487,9 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         if p != loggedPower {
             loggedPower = p
             print("render: power \(p.name)" + (p != powerChoice ? " (stepped down from \(powerChoice.name): \(powerLimitReason))" : ""))
-            onSettingsChanged?()
+            DispatchQueue.main.async { [weak self] in self?.onSettingsChanged?() }
         }
-        let generating = interpolating && cadence.halfRate
+        let generating = interpolating
         let netName = upscale == .neuralHQ && p >= .balanced ? "Neural HQ" : "Neural fast"
         let scalerName = neural ? (upscale == .neuralHQ && p >= .balanced ? "Neural HQ" : "Neural fast")
             : fx != nil ? "MetalFX" : direct ? "native" : useMetalFX ? "bilinear" : "Lanczos"
@@ -1654,6 +1715,11 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         if !directStats.isEmpty { line += directStats }
         if traceLatency, !traceSamples.isEmpty { line += " | " + traceLine(traceSamples) }
         if !stats.extra.isEmpty { line += " | " + stats.extra }
+        if let gen = interpolator?.takeGenerationTelemetry() { line += " | \(gen.line)" }
+        line += String(format: " | no_pend %d, throttle %d",
+                       skipNoPending - lastNoPendingSample, skipThrottle - lastThrottleSample)
+        lastNoPendingSample = skipNoPending
+        lastThrottleSample = skipThrottle
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.activeScaler = scaler

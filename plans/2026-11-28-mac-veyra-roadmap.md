@@ -102,6 +102,7 @@ Explicitly out of scope unless the product direction changes:
 | D2 | Color: Auto + reference-like source intent; soft roll-off to EDR headroom; optional brightness/highlight preference | Accepted as S1 design direction | Fidelity first, with user control for dark/non-XDR displays; validation decides final defaults. |
 | D3 | Do not block on Direct-to-display; close it after minimal control evidence | Accepted for this cycle | Clean Metal control also composited; app-side tweaks have low expected value. |
 | D4 | Motion 30→60 is opt-in; default can stay off, but active-motion stability is a blocking product task | Implemented; field validation open | Hard freezes were removed by planner/cadence fixes and by replacing the global token queue with one bounded VT pair. A newer unique frame expires the pair, while a duplicate of the same picture cannot cancel an in-time result. Local still/motion playback holds 60 fps without cooldown; real PS5 and FEC recovery still need field validation. |
+| D18 | A static picture does not imply a 30 fps game. The 60 fps transport keeps presenting 60 real frames; VT work is skipped only when there is no motion. The selected generation mode is authoritative and never auto-disables from cadence. | Accepted | Previous logic alternated real/drop in `stillScene` and cadence detection toggled generation off/on during menus and low-motion scenes. Both were removed after live logs showed visible flapping. |
 | D5 | Keep 1440p visible in the manual menu | Accepted | Auto default is enough; manual option remains available for external displays. |
 | D6 | Present is 1 or 2 frames only; 3 removed | Accepted; code already updated | No evidence 3 helps; more queueing can add latency. |
 | D7 | ContentBadge hidden by default; show via settings/hotkey; Metal-render only if always-on monitoring is required | Accepted | Avoids遮挡 and subview interference. |
@@ -131,7 +132,7 @@ flowchart LR
     C --> H[Telemetry<br/>decode / GPU / present / gaps]
     D --> H
     F --> H
-    J[Single-pair scheduler<br/>25 ms deadline / epoch] --> C
+    J[Single-pair scheduler + 1-slot mailbox<br/>28 ms deadline / epoch] --> C
     J --> H
     K[Discontinuity reset<br/>FEC / decode / source gap] --> B
     K --> J
@@ -240,10 +241,10 @@ Steps:
 3. DONE: pass `stillScene` from the cadence detector, route every decoded frame through the planner, set real `emittedAt`, split generated/real drops, and expose emit gap and real-age percentiles.
 
 4. DONE: keep repeat detection stable by updating `motion` only on non-repeat frames and detecting still scenes from a long repeat run. Removed the instantaneous `gameFPS` gate that toggled generation and queue depth.
-5. DONE: deterministic still/motion/burst playback shows no collapse after cadence latch. The decisive local fix was not expiring a pending VT pair on the duplicate picture that arrives 16.7 ms later; only a newer unique picture expires it.
-6. DONE in code, PARTIAL in validation: generation owns one in-flight VT job, epoch invalidation, a measured 25 ms deadline (20 ms expired before every callback in controlled playback), a 300 ms lost-callback watchdog, real-only fallback, and a 2 s/3-late cooldown. Pure gate/cooldown/pair tests pass.
-7. DONE: async VT completion and deadline race prevent a late result from blocking later decoded frames; stale generated frames are discarded while the paired real frame presents in order. Real-only passthrough is immediate when the pair is busy, cooling down or invalidated.
-8. DONE: added focused regression tests for repeated-frame safety, stale interpolation jobs, one-pair exclusivity, deadline expiry, unique-frame passthrough, and native/off modes. 18 focused tests pass.
+4b. DONE: deterministic still/motion/burst playback shows no collapse with generation always active in explicit 30→60 mode. Neither a duplicate 16.7 ms later nor a newer unique picture expires an in-time pair: the duplicate is dropped, the unique parks in the one-slot mailbox. Only a 28 ms deadline or a third source frame behind releases the pair early.
+6. DONE in code, PARTIAL in validation: generation owns one in-flight VT job plus a one-slot mailbox that parks a unique picture instead of expiring an in-time pair; generation phase is stream-index based (no wall-clock credit); a measured 28 ms deadline (20 ms expired before every callback in controlled playback), a 300 ms lost-callback watchdog, real-only fallback, and a 2 s/3-late cooldown. Recovered FEC with zero loss no longer resets endpoints. Presentation pacing reads only the display link target clock. Pure gate/placement/phase/discontinuity tests pass.
+7. DONE: async VT completion and deadline race prevent a late result from blocking later decoded frames; stale generated frames are discarded while the paired real frame presents in order. When the pair is busy the newest picture parks in the mailbox (released by its 28 ms timer if VT never returns); genuine pass-through stays immediate when the model is failed or cooling.
+8. DONE: added focused regression tests for repeated-frame placement, mailbox vs pair expiry, stream-index phase, target-clock presentation gate, recovered-only FEC, stale interpolation jobs, one-pair exclusivity, deadline expiry, unique-frame passthrough, and native/off modes. 34 focused tests pass.
 9. DONE in code: 1 Hz watchdog reports decode/emit age, queue depth and VT in-flight when generation is active. FEC loss, decoder errors, parameter-set changes and >100 ms source gaps clear interpolation history without resetting cadence.
 
 

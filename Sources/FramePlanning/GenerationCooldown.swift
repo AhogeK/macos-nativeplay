@@ -19,6 +19,12 @@ public struct GenerationCooldown: Equatable, Sendable {
         consecutive = 0
         lateSamples.removeAll(keepingCapacity: true)
     }
+    /// Hard VT failures (error or lost callback) get a short cooldown regardless of soft timings.
+    public mutating func hardFailure(at now: Double, seconds: Double = 2) {
+        reset()
+        until = now + seconds
+    }
+
 
     /// Clears the consecutive-late streak after a VT result completed before its deadline.
     /// Arrival timestamps alone cannot distinguish a healthy frame from a still-pending one.
@@ -43,18 +49,8 @@ public struct GenerationCooldown: Equatable, Sendable {
         }
     }
 
-    /// Returns true when this late result starts a cooldown.
-    public mutating func markLate(_ now: Double) -> Bool {
-        consecutive += 1
-        lateSamples.append(now)
-        lateSamples.removeAll { now - $0 > 2 }
-        guard consecutive >= 2 || lateSamples.count >= 3 else { return false }
-        consecutive = 0
-        lateSamples.removeAll(keepingCapacity: true)
-        until = now + 1.5
-        recoveryStreak = 0
-        return true
-    }
+    /// Soft deadline misses are counted by the interpolator but never stop generation. Only a
+    /// hard VT failure uses cooldown; keeping this method would reintroduce ping-pong 30 fps.
 
     public func allowsGeneration(at now: Double) -> Bool {
         now >= until && (until == 0 || recoveryStreak >= 2)

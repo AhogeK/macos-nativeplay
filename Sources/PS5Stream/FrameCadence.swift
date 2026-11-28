@@ -1,45 +1,42 @@
-// Works out the game's real frame rate from the PS5's 60 fps stream.
+// Compares each decoded picture with the previous one in the PS5's 60 fps stream.
 //
-// A 30 fps game is streamed at 60 fps by sending every picture twice. The repeat isn't bit-identical
-// after HEVC, but it's far closer to the frame before it than a new picture is. Each frame is compared
-// with the previous one on a sparse grid (32,000 luma samples, a fraction of a millisecond on the CPU):
-// a difference well below the recent level of motion means "repeat".
+// A 30 fps game is sent as repeated pictures inside that stream. Repeat detection is only used to
+// choose which pictures form a source pair and to skip VT work in static scenes. It never decides
+// whether frame generation is enabled: the user-selected mode is authoritative.
 //
-// `halfRate` switches on when repeats keep alternating with new pictures (a 30 fps game). A real
-// 60 fps scene can follow a 30 fps one; two full 24-frame windows of unique pictures exit it.
-// A still scene is ignored by both votes: every frame looks like a repeat there.
+// Each frame is compared on a sparse grid (32,000 luma samples, a fraction of a millisecond on the
+// CPU): a difference well below the recent level of motion means "repeat".
 
 import CoreVideo
-import Foundation
 
 final class FrameCadence {
     private var previous: [UInt8] = []
     private var motion = 2.0          // typical difference between new pictures (8-bit code values)
-    private var history: [Bool] = []  // recent frames: true = repeat
-    private(set) var halfRate = false
     private(set) var stillScene = false
-    private var halfVotes = 0
-    private var fullVotes = 0
-    private var uniqueThisSecond = 0, framesThisSecond = 0
     private var repeatRun = 0
+    private var uniqueThisSecond = 0, framesThisSecond = 0
     private var secondStart = CFAbsoluteTimeGetCurrent()
-    /// New pictures per second over the last full second (the game's frame rate).
+    /// New pictures per second over the last full second (informational only).
     private(set) var gameFPS = 0
 
-    /// Start a new generation epoch: never mix cadence history across a stream pause or mode change.
+    /// Start a new picture epoch: never mix comparison history across a stream pause or mode change.
     func reset() {
         previous.removeAll(keepingCapacity: true)
         motion = 2.0
-        history.removeAll(keepingCapacity: true)
-        halfRate = false
         stillScene = false
-        halfVotes = 0
-        fullVotes = 0
-        uniqueThisSecond = 0
-        framesThisSecond = 0
         repeatRun = 0
+        uniqueThisSecond = 0
         secondStart = CFAbsoluteTimeGetCurrent()
         gameFPS = 0
+    }
+
+    /// Clears the comparison reference after an FEC/IDR discontinuity without resetting the
+    /// motion estimate, FPS counters, or generation mode. The recovered IDR frame becomes a
+    /// clean baseline; the next duplicate can then be classified correctly.
+    func resetReference() {
+        previous.removeAll(keepingCapacity: true)
+        repeatRun = 0
+        stillScene = false
     }
 
     /// Returns whether `pb` repeats the frame before it.
@@ -62,40 +59,8 @@ final class FrameCadence {
         }
         // A static picture produces a long repeat run. Detect it from the run itself instead of
         // decaying `motion`, which made compression noise look like new pictures and destabilised
-        // the 30 fps measurement.
+        // the repeat measurement.
         stillScene = isRepeat && (motion < 0.6 || repeatRun >= 6)
-
-        history.append(isRepeat)
-        if history.count > 24 { history.removeFirst() }
-        if history.count == 24 {
-            let repeats = history.filter { $0 }.count
-            var alternations = 0
-            for i in 1..<history.count where history[i] != history[i - 1] { alternations += 1 }
-            if stillScene {
-                // No cadence vote in a still scene: every frame looks like a repeat.
-                halfVotes = 0
-                fullVotes = 0
-            } else if repeats >= 9 && repeats <= 15 && alternations >= 16 {
-                halfVotes += 1
-                fullVotes = 0
-            } else if repeats <= 2 && alternations <= 4 {
-                fullVotes += 1
-                halfVotes = 0
-            } else {
-                halfVotes = 0
-                fullVotes = 0
-            }
-            // Two consecutive windows (~0.8 s at 60 fps) prevent a menu or fade from toggling.
-            if !halfRate && halfVotes >= 2 {
-                halfRate = true
-                halfVotes = 0
-                print("cadence: game looks like 30 fps")
-            } else if halfRate && fullVotes >= 2 {
-                halfRate = false
-                fullVotes = 0
-                print("cadence: game looks like 60 fps")
-            }
-        }
 
         framesThisSecond += 1
         if !isRepeat { uniqueThisSecond += 1 }

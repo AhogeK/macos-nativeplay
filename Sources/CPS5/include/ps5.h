@@ -35,8 +35,10 @@ typedef struct {
 	uint8_t intensity;
 } PSEvent;
 
-// buf is one Annex-B access unit (or just the VPS/SPS/PPS header). Return false if it could not be decoded.
-typedef bool (*PSVideoCallback)(const uint8_t *buf, size_t size, int32_t frames_lost, void *user);
+// buf is one Annex-B access unit (or just the VPS/SPS/PPS header). `recovered` reports a frame
+// whose reference was rewritten after loss. Return false if the frame could not be decoded.
+typedef bool (*PSVideoCallback)(const uint8_t *buf, size_t size,
+                                int32_t frames_lost, bool recovered, void *user);
 // Interleaved signed 16-bit PCM; frames = samples per channel.
 typedef void (*PSAudioCallback)(const int16_t *pcm, size_t frames, uint32_t channels, uint32_t rate, void *user);
 // DualSense haptics: interleaved stereo int16 at 3 kHz (left/right actuator waveforms).

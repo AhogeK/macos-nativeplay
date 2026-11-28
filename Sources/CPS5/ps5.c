@@ -123,8 +123,7 @@ static void log_cb(ChiakiLogLevel level, const char *msg, void *user)
 static bool video_cb(uint8_t *buf, size_t size, int32_t frames_lost, bool recovered, void *user)
 {
 	PSSession *s = user;
-	(void)recovered;
-	return s->cfg.video_cb ? s->cfg.video_cb(buf, size, frames_lost, s->cfg.user) : true;
+	return s->cfg.video_cb ? s->cfg.video_cb(buf, size, frames_lost, recovered, s->cfg.user) : true;
 }
 
 static void audio_settings_cb(uint32_t channels, uint32_t rate, void *user)

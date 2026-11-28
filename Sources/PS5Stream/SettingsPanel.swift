@@ -17,7 +17,6 @@ final class SettingsPanel: NSVisualEffectView {
     private let motion = NSPopUpButton()
     private let motionNote = NSTextField(labelWithString: "")
     private let output = NSPopUpButton()
-    private let present = NSPopUpButton()
     private let contentNote = NSTextField(labelWithString: "")
     private let boost = NSButton(checkboxWithTitle: "HDR highlight boost (HDR stream only)", target: nil, action: nil)
     private let cleanup = NSButton(checkboxWithTitle: "Artifact clean-up", target: nil, action: nil)
@@ -74,8 +73,6 @@ final class SettingsPanel: NSVisualEffectView {
         motion.addItems(withTitles: InterpolationMode.allCases.map(\.displayName))
         output.addItems(withTitles: ["Native stream", "1440p (2K)", "2160p (4K)"])
         output.target = self; output.action = #selector(outputChanged)
-        present.addItems(withTitles: ["1 frame", "2 frames"])
-        present.target = self; present.action = #selector(presentChanged)
         motion.target = self; motion.action = #selector(motionChanged)
         chroma.addItems(withTitles: RenderView.ChromaFilter.allCases.map(\.displayName))
         chroma.target = self; chroma.action = #selector(chromaChanged)
@@ -130,7 +127,6 @@ final class SettingsPanel: NSVisualEffectView {
             row("Power", power, note(powerNote)),
             row("Upscaler", upscaler, note(statusNote)),
             row("Output", output, note(contentNote)),
-            row("Present", present),
             row("Motion", motion, note(motionNote)),
             row("Picture", aiGrade, look, boost, cleanup, deband, compare),
             row("AI strength", aiStrength),
@@ -171,18 +167,13 @@ final class SettingsPanel: NSVisualEffectView {
         } else {
             switch v.chosenPower {
             case .cool: powerNote.stringValue = "60 fps, lowest GPU work"
-            case .balanced:
-                powerNote.stringValue = v.interpolating && v.cadence.halfRate
-                    ? "60 fps, 30→60 frame generation"
-                    : "60 fps"
-            case .max:
-                powerNote.stringValue = v.interpolating && v.cadence.halfRate
+            case .balanced, .max:
+                powerNote.stringValue = v.interpolating
                     ? "60 fps, 30→60 frame generation"
                     : "60 fps"
             }
         }
         output.selectItem(at: v.outputHeight == 2160 ? 2 : v.outputHeight == 1440 ? 1 : 0)
-        present.selectItem(at: v.frameLatency - 1)
         let heavy4K = v.outputHeight == 2160 && v.upscale == .neuralHQ
         contentNote.stringValue = v.contentResolution + (heavy4K ? "\nHQ 4K is heavy; use MetalFX/fast" : "")
         contentNote.toolTip = "Actual game-content resolution, not the size of the letterboxed drawable"
@@ -194,10 +185,8 @@ final class SettingsPanel: NSVisualEffectView {
             motionNote.stringValue = "Native stream"
         } else if v.power == .cool {
             motionNote.stringValue = "Not in Cool"
-        } else if v.cadence.halfRate {
-            motionNote.stringValue = "30 → 60 generated"
         } else {
-            motionNote.stringValue = "60 fps native: no generation"
+            motionNote.stringValue = "30 → 60 generated"
         }
         motionNote.isHidden = false
         upscaler.selectItem(at: RenderView.Upscale.allCases.firstIndex(of: v.upscale) ?? 0)
@@ -243,10 +232,6 @@ final class SettingsPanel: NSVisualEffectView {
         let i = upscaler.indexOfSelectedItem
         guard i >= 0, i < all.count else { return }
         renderView?.setUpscale(all[i])
-        done()
-    }
-    @objc private func presentChanged() {
-        renderView?.setFrameLatency(present.indexOfSelectedItem + 1)
         done()
     }
     @objc private func outputChanged() {

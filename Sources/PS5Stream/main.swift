@@ -47,7 +47,6 @@ struct Options {
     var buffered = false
     var outputHeight: Int?
     var upscale: RenderView.Upscale?
-    var frameLatency: Int?
     var presentProbe: RenderView.PresentProbe?
     var displaySync: Bool?
     var deband: Bool?
@@ -81,7 +80,8 @@ struct Options {
                 default: print("unknown upscaler \(value)")
                 }
             case "--frame-latency":
-                frameLatency = it.next().flatMap { Int($0) }
+                _ = it.next()
+                print("--frame-latency is deprecated and ignored")
             case "--present-probe":
                 presentProbe = it.next().flatMap { RenderView.PresentProbe(rawValue: $0.lowercased()) }
             case "--display-sync":
@@ -209,7 +209,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.traceLatency = options.traceLatency
         if let h = options.outputHeight { view.setOutputHeight(h) }
         if let u = options.upscale { view.setUpscale(u) }
-        if let latency = options.frameLatency { view.setFrameLatency(latency) }
         view.configurePresentation(present: options.presentProbe ?? .link, displaySync: options.displaySync)
         let container = VideoContainer(video: view)
         window = NSWindow(
@@ -353,6 +352,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let seconds = max(elapsed, 0.001)
             var s = String(format: "net %.1f Mbit/s (%.1f Mbit/%.2fs), biggest frame %d KB | lost %d, decode errors %d | decode %.1f ms",
                            i.mbits / seconds, i.mbits, seconds, i.largestKB, i.lost, i.errors, c.decoder.lastDecodeMs)
+            s += String(format: " | cb in %d, cb p95/max %.3f/%.3f ms, inbox drop %d, dec out %d, fec lost/rec %d/%d, log drop %d",
+                        i.callbacks, i.callbackP95Ms, i.callbackMaxMs, i.inboxDropped,
+                        i.decodedOut, i.lost, i.recoveredOnly, i.logDropped)
             if c.decoder.tenBit { s += String(format: " | peak %.0f nits", c.decoder.peakNits) }
             if !c.micMuted { s += " | mic live" }
             return s

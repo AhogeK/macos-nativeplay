@@ -80,6 +80,69 @@ private final class PendingPair {
     }
 }
 
+struct GenerationTelemetry {
+    let uniqueIn: Int
+    let repeatDrop: Int
+    let stillPass: Int
+    let creditSkip: Int
+    let genOK: Int
+    let hold: Int
+    let skipExpiredUnique: Int
+    let skipExpiredStill: Int
+    let skipBusy: Int
+    let skipDeadline: Int
+    let skipCooldown: Int
+    let skipFailure: Int
+    let skipRecovery: Int
+    let skipSetup: Int
+    let skipTotal: Int
+
+    var line: String {
+        String(format: "uniq_in=%d rep_drop=%d still=%d phase_skip=%d gen_ok=%d hold=%d sk_exp_uniq=%d sk_exp_still=%d sk_busy=%d sk_dead=%d sk_cool=%d sk_fail=%d sk_rec=%d sk_setup=%d sk_total=%d",
+               uniqueIn, repeatDrop, stillPass, creditSkip, genOK, hold,
+               skipExpiredUnique, skipExpiredStill, skipBusy, skipDeadline,
+               skipCooldown, skipFailure, skipRecovery, skipSetup, skipTotal)
+    }
+}
+
+private struct GenerationCounts {
+    var uniqueIn = 0
+    var repeatDrop = 0
+    var stillPass = 0
+    var creditSkip = 0
+    var genOK = 0
+    var hold = 0
+    var skipExpiredUnique = 0
+    var skipExpiredStill = 0
+    var skipBusy = 0
+    var skipDeadline = 0
+    var skipCooldown = 0
+    var skipFailure = 0
+    var skipRecovery = 0
+    var skipSetup = 0
+    var skipTotal = 0
+
+    static func - (lhs: GenerationCounts, rhs: GenerationCounts) -> GenerationCounts {
+        var d = GenerationCounts()
+        d.uniqueIn = lhs.uniqueIn - rhs.uniqueIn
+        d.repeatDrop = lhs.repeatDrop - rhs.repeatDrop
+        d.stillPass = lhs.stillPass - rhs.stillPass
+        d.creditSkip = lhs.creditSkip - rhs.creditSkip
+        d.genOK = lhs.genOK - rhs.genOK
+        d.hold = lhs.hold - rhs.hold
+        d.skipExpiredUnique = lhs.skipExpiredUnique - rhs.skipExpiredUnique
+        d.skipExpiredStill = lhs.skipExpiredStill - rhs.skipExpiredStill
+        d.skipBusy = lhs.skipBusy - rhs.skipBusy
+        d.skipDeadline = lhs.skipDeadline - rhs.skipDeadline
+        d.skipCooldown = lhs.skipCooldown - rhs.skipCooldown
+        d.skipFailure = lhs.skipFailure - rhs.skipFailure
+        d.skipRecovery = lhs.skipRecovery - rhs.skipRecovery
+        d.skipSetup = lhs.skipSetup - rhs.skipSetup
+        d.skipTotal = lhs.skipTotal - rhs.skipTotal
+        return d
+    }
+}
+
 final class FrameInterpolator {
     private let workQueue = DispatchQueue(label: "interpolator.work", qos: .userInteractive)
     private let vtQueue = DispatchQueue(label: "interpolator.vt", qos: .userInteractive)
@@ -107,31 +170,66 @@ final class FrameInterpolator {
     private var planner = FrameGenerationPlan()
     private var pairScheduler = FramePairScheduler()
     private var epoch: UInt64 = 0
+    private var recoveryEpoch: UInt64 = 0
+    private var recoveryPriming = false
     private var pairID: UInt64 = 0
     private var inFlightPair: PendingPair?
     private var cooldown = GenerationCooldown()
     private var lastArrivalAt: CFTimeInterval = 0
 
     private var _inFlight = 0
-    private var _lastMs = 0.0
-    private var _latencySamples: [Double] = []
+    private var _vtExecMs = 0.0
+    private var _vtExecSamples: [Double] = []
     private var _generated = 0
     private var _droppedRepeats = 0
     private var _skipped = 0
+    private var _vtLateCount = 0
+    private var _deadlineMs = 0.0
+    private var _hardFailures = 0
+    private var _cooldownUntil: CFTimeInterval = 0
+    private var counts = GenerationCounts()
+    private var lastCounts = GenerationCounts()
 
-    var lastMs: Double { counters.lock(); defer { counters.unlock() }; return _lastMs }
+    var vtExecMs: Double { counters.lock(); defer { counters.unlock() }; return _vtExecMs }
+    var lastMs: Double { vtExecMs }
     var generated: Int { counters.lock(); defer { counters.unlock() }; return _generated }
     var droppedRepeats: Int { counters.lock(); defer { counters.unlock() }; return _droppedRepeats }
     var skipped: Int { counters.lock(); defer { counters.unlock() }; return _skipped }
+    var vtLateCount: Int { counters.lock(); defer { counters.unlock() }; return _vtLateCount }
+    var lateDrops: Int { vtLateCount }
+    var deadlineMs: Double { counters.lock(); defer { counters.unlock() }; return _deadlineMs }
+    var hardFailures: Int { counters.lock(); defer { counters.unlock() }; return _hardFailures }
+    var inCooldown: Bool { counters.lock(); defer { counters.unlock() }; return _cooldownUntil > CACurrentMediaTime() }
+    var telemetry: String {
+        counters.lock()
+        defer { counters.unlock() }
+        return String(format: "cool=%@ late=%d hard=%d",
+                      _cooldownUntil > CACurrentMediaTime() ? "yes" : "no",
+                      _vtLateCount, _hardFailures)
+    }
+
+    func takeGenerationTelemetry() -> GenerationTelemetry {
+        counters.lock()
+        defer { counters.unlock() }
+        let d = counts - lastCounts
+        lastCounts = counts
+        return GenerationTelemetry(
+            uniqueIn: d.uniqueIn, repeatDrop: d.repeatDrop, stillPass: d.stillPass,
+            creditSkip: d.creditSkip, genOK: d.genOK, hold: d.hold,
+            skipExpiredUnique: d.skipExpiredUnique, skipExpiredStill: d.skipExpiredStill,
+            skipBusy: d.skipBusy, skipDeadline: d.skipDeadline, skipCooldown: d.skipCooldown,
+            skipFailure: d.skipFailure, skipRecovery: d.skipRecovery, skipSetup: d.skipSetup,
+            skipTotal: d.skipTotal)
+    }
     /// Never calls back into the work queue: stats and the emission queue read this while the
     /// work queue may be busy, so a synchronous dispatch here can stall presentation.
     var inFlightCount: Int { counters.lock(); defer { counters.unlock() }; return _inFlight }
 
-    /// VT latency percentiles for the stats line. A late deadline also records its observed
-    /// latency, so this remains representative of the real model cost when results are dropped.
+    /// VT execution percentiles from completed callbacks only. Deadline misses are counted by
+    /// `vtLateCount`, and the latest timeout is exposed separately by `deadlineMs`.
     var latencyStats: String {
         counters.lock()
-        let samples = _latencySamples
+        let samples = _vtExecSamples
         counters.unlock()
         guard !samples.isEmpty else { return "—" }
         let sorted = samples.sorted()
@@ -141,13 +239,39 @@ final class FrameInterpolator {
         return String(format: "%.1f/%.1f/%.1f", p50, p95, p99)
     }
 
-    private func noteLatency(_ ms: Double) {
+    private func noteVTExecution(_ ms: Double) {
         counters.lock()
-        _lastMs = ms
-        if _latencySamples.count >= 240 { _latencySamples.removeFirst() }
-        _latencySamples.append(ms)
+        _vtExecMs = ms
+        if _vtExecSamples.count >= 240 { _vtExecSamples.removeFirst() }
+        _vtExecSamples.append(ms)
         counters.unlock()
     }
+
+    private func noteDeadline(_ ms: Double) {
+        counters.lock()
+        _deadlineMs = ms
+        _vtLateCount += 1
+        counters.unlock()
+    }
+
+    private func bumpVTLate() {
+        counters.lock()
+        _vtLateCount += 1
+        counters.unlock()
+    }
+
+    private func bumpSkipped() { counters.lock(); _skipped += 1; counts.skipTotal += 1; counters.unlock() }
+    private func bumpCount(_ key: WritableKeyPath<GenerationCounts, Int>) {
+        counters.lock(); counts[keyPath: key] += 1; counters.unlock()
+    }
+
+    /// Mirrors cooldown state for telemetry without dispatching back onto `workQueue`.
+    private func noteCooldownState() {
+        counters.lock()
+        _cooldownUntil = cooldown.until
+        counters.unlock()
+    }
+
 
     static var isSupported: Bool {
         if #available(macOS 26.0, *) { return VTLowLatencyFrameInterpolationConfiguration.isSupported }
@@ -165,68 +289,187 @@ final class FrameInterpolator {
         CVMetalTextureCacheCreate(nil, nil, device, nil, &textureCache)
     }
 
-    /// Takes each decoded frame. At most one real frame waits for a VT result; a deadline or a
-    /// newer source frame releases it immediately, so no token queue can stall presentation.
+    /// Takes each decoded frame. One real frame may wait for a VT result in the single-pair
+    /// slot, and one further unique picture parks in the one-slot mailbox; a deadline, a newer
+    /// source frame, or pair completion releases both. No token queue exists, so no missing
+    /// token can ever block presentation.
     func push(_ frame: CVPixelBuffer, repeatFrame: Bool = false, stillScene: Bool = false,
-              halfRate: Bool = false, sourceFPS: Int = 0,
               mode: InterpolationMode = .fps60, generate: Bool = true,
               emit: @escaping (CVPixelBuffer, Bool) -> Void) {
-        let arrived = CACurrentMediaTime()
         workQueue.async { [self] in
             let now = CACurrentMediaTime()
             if failed && now >= retryAfter { failed = false }
             let interval = lastArrivalAt > 0 ? now - lastArrivalAt : 1.0 / 60.0
             lastArrivalAt = now
             cooldown.observeArrival(now, interval: interval)
+            noteCooldownState()
 
-            // A newer unique source frame expires a late pair. A still-scene duplicate also
-            // expires it, otherwise emitted still frames overtake an earlier pair's generated
-            // and real frames. Still-scene releases are expected and do not count as late VT.
-            if let pair = inFlightPair, (!repeatFrame || stillScene),
-               pairScheduler.expire(pair.id) == .releaseReal {
-                pair.emit(pair.real, false)
-                bumpSkipped()
-                if pair.epoch == epoch, !stillScene, cooldown.markLate(now) {
-                    print("interpolation: late results; real-only for 1.5 s")
+            let wantsEndpoints = mode != .off
+
+            // A still picture releases every held frame first: static frames must never be
+            // reordered behind an in-flight pair, and there is no in-between worth waiting for.
+            if stillScene {
+                if let pair = inFlightPair, pairScheduler.expire(pair.id) == .releaseReal {
+                    pair.emit(pair.real, false)
+                    bumpSkipped()
+                    bumpCount(\.skipExpiredStill)
                 }
+                flushMailbox(endpoints: wantsEndpoints)
             }
 
-            let wantsEndpoints = mode != .off && halfRate
-            let ready = generate && !failed && inFlightPair == nil && cooldown.allowsGeneration(at: now)
-            let decision = planner.decide(
-                arrived: arrived, repeatFrame: repeatFrame, stillScene: stillScene,
-                halfRate: halfRate, sourceFPS: sourceFPS,
-                mode: mode == .off ? .off : .fps60,
-                canGenerate: ready)
+            // One real frame primes a fresh endpoint pair after a discontinuity. Repeated notices
+            // for the same outage are coalesced before this point, so only one frame is consumed.
+            if recoveryPriming {
+                recoveryPriming = false
+                bumpSkipped()
+                bumpCount(\.skipRecovery)
+                if wantsEndpoints { remember(frame) }
+                emit(frame, false)
+                return
+            }
+            // Defensive: if the pair cleared between callbacks, hand any parked frame over
+            // before deciding this frame's placement, so source order can never invert.
+            if inFlightPair == nil && mailbox != nil { promoteMailboxIfIdle() }
 
-            switch decision {
+            // Model readiness is independent of pair activity: a held frame keeps its generation
+            // intent for promotion, so an in-flight pair can no longer starve the planner.
+            let modelReady = generate && !failed && cooldown.allowsGeneration(at: now)
+            let decision = planner.decide(
+                repeatFrame: repeatFrame, stillScene: stillScene,
+                mode: mode == .off ? .off : .fps60,
+                canGenerate: modelReady)
+            if planner.lastCreditSkip { bumpCount(\.creditSkip) }
+            bumpDecisionCount(decision, repeatFrame: repeatFrame, stillScene: stillScene)
+
+            let placement = placeFrame(pairActive: inFlightPair != nil,
+                                       waitingFull: mailbox != nil,
+                                       decision: decision,
+                                       modelReady: modelReady)
+            switch placement {
             case .drop:
                 bumpDropped()
                 // Encoded copies of a still picture refresh the endpoint even when dropped.
                 if wantsEndpoints && stillScene { remember(frame) }
-            case .real:
+
+            case .passThrough:
                 if wantsEndpoints { remember(frame) }
-                if wantsEndpoints && generate && !ready { bumpSkipped() }
+                if wantsEndpoints, generate, !modelReady {
+                    bumpNotReadySkip(failed: failed, inFlight: false,
+                                     cooling: !cooldown.allowsGeneration(at: now))
+                }
                 emit(frame, false)
-            case .generated:
-                if #available(macOS 26.0, *), ready {
+
+            case .startGeneration:
+                if #available(macOS 26.0, *) {
                     startGeneration(frame, emit: emit)
                 } else {
                     if wantsEndpoints { remember(frame) }
                     bumpSkipped()
+                    bumpCount(\.skipSetup)
                     emit(frame, false)
                 }
+
+            case .holdInSlot:
+                holdInMailbox(frame, decision: decision, endpoints: wantsEndpoints, emit: emit)
+
+            case .expirePairHoldNewest:
+                // More than a full source frame behind: release the pair's real frame, flush the
+                // stale waiting frame, and keep only the newest picture.
+                if let pair = inFlightPair, pairScheduler.expire(pair.id) == .releaseReal {
+                    pair.emit(pair.real, false)
+                    bumpSkipped()
+                    bumpCount(\.skipExpiredUnique)
+                    if pair.epoch == epoch { bumpVTLate() }
+                }
+                flushMailbox(endpoints: wantsEndpoints)
+                holdInMailbox(frame, decision: decision, endpoints: wantsEndpoints, emit: emit)
             }
         }
     }
 
-    /// Clears only interpolation history after a decoder discontinuity. The VT session and the
-    /// cadence latch stay intact; an in-flight result is invalidated by epoch and discarded.
+    private func decisionIsGenerated(_ decision: FrameGenerationPlan.Decision) -> Bool {
+        if case .generated = decision { return true }
+        return false
+    }
+
+    /// One parked source frame waiting for the active VT pair to clear (mechanism A). It keeps
+    /// its generation intent, so promotion starts VT immediately instead of skipping.
+    private struct MailboxEntry {
+        let id: UInt64
+        let frame: CVPixelBuffer
+        let wantsGeneration: Bool
+        let endpoints: Bool
+        let emit: (CVPixelBuffer, Bool) -> Void
+    }
+
+    private var mailbox: MailboxEntry?
+    private var mailboxID: UInt64 = 0
+
+    private func holdInMailbox(_ frame: CVPixelBuffer, decision: FrameGenerationPlan.Decision,
+                               endpoints: Bool,
+                               emit: @escaping (CVPixelBuffer, Bool) -> Void) {
+        mailboxID &+= 1
+        let entry = MailboxEntry(id: mailboxID, frame: frame,
+                                 wantsGeneration: decisionIsGenerated(decision),
+                                 endpoints: endpoints, emit: emit)
+        mailbox = entry
+        bumpCount(\.hold)
+        // Pass-through safety net: a pair that never returns must not park a real frame past
+        // one source budget. The pair's own deadline always fires first (it started earlier),
+        // so this can never overtake the pair's real frame.
+        deadlineQueue.asyncAfter(deadline: .now() + .milliseconds(28)) { [weak self] in
+            guard let self else { return }
+            self.workQueue.async { self.flushMailboxIfStillHeld(entry.id, endpoints: endpoints) }
+        }
+    }
+
+    private func flushMailboxIfStillHeld(_ id: UInt64, endpoints: Bool) {
+        guard let entry = mailbox, entry.id == id else { return }
+        mailbox = nil
+        emitMailboxReal(entry, endpoints: endpoints)
+    }
+
+    /// Releases every parked frame as a real frame (static scene, discontinuity, reset).
+    private func flushMailbox(endpoints: Bool) {
+        guard let entry = mailbox else { return }
+        mailbox = nil
+        emitMailboxReal(entry, endpoints: endpoints)
+    }
+
+    private func emitMailboxReal(_ entry: MailboxEntry, endpoints: Bool) {
+        if endpoints { remember(entry.frame) }
+        entry.emit(entry.frame, false)
+    }
+
+    /// Pair cleared (callback, lost timer, or reset): hand the parked frame over — start its
+    /// generation when the model is usable, otherwise emit it as real. Never drops a frame.
+    private func promoteMailboxIfIdle() {
+        guard inFlightPair == nil, let entry = mailbox else { return }
+        mailbox = nil
+        let ready = !failed && cooldown.allowsGeneration(at: CACurrentMediaTime())
+        if entry.wantsGeneration, ready, entry.endpoints, #available(macOS 26.0, *) {
+            startGeneration(entry.frame, emit: entry.emit)
+        } else {
+            emitMailboxReal(entry, endpoints: entry.endpoints)
+        }
+    }
+
+
+    /// Clears only interpolation history after a decoder discontinuity. Repeated FEC/decode/source-gap
+    /// notices for the same outage are coalesced: one recovery prime per discontinuity epoch.
+    /// The VT session stays intact; an in-flight result is invalidated once.
     func noteDiscontinuity(_ reason: String) {
         workQueue.async { [self] in
+            guard !recoveryPriming else {
+                print("interpolation: discontinuity (\(reason)); coalesced with recovery epoch \(recoveryEpoch)")
+                return
+            }
+            recoveryPriming = true
+            recoveryEpoch &+= 1
             if let pair = inFlightPair, pairScheduler.invalidate() == .releaseReal {
                 pair.emit(pair.real, false)
             }
+            flushMailbox(endpoints: true)
             epoch &+= 1
             previous = nil
             previousPTS = nil
@@ -246,7 +489,10 @@ final class FrameInterpolator {
             } else {
                 pairScheduler.reset()
             }
+            flushMailbox(endpoints: true)
             epoch &+= 1
+            recoveryEpoch &+= 1
+            recoveryPriming = true
             previous = nil
             previousPTS = nil
             planner.reset()
@@ -266,7 +512,7 @@ final class FrameInterpolator {
             // Never emit this frame later: newer frames may already have been presented. Warm the
             // session in the background and keep presentation moving with the real frame now.
             remember(frame)
-            bumpSkipped()
+            bumpSetupSkipped()
             emit(frame, false)
             ensureSession(w, h) { _ in }
             return
@@ -281,7 +527,7 @@ final class FrameInterpolator {
               let input = modelInput(frame), let prev = previous,
               let priorPTS = previousPTS, let pool = outputPool else {
             remember(frame)
-            bumpSkipped()
+            bumpSetupSkipped()
             emit(frame, false)
             return
         }
@@ -289,7 +535,7 @@ final class FrameInterpolator {
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
         guard let out else {
             remember(frame)
-            bumpSkipped()
+            bumpSetupSkipped()
             emit(frame, false)
             return
         }
@@ -309,7 +555,7 @@ final class FrameInterpolator {
                 interpolationPhase: [0.5], destinationFrames: [dst])
         else {
             remember(frame)
-            bumpSkipped()
+            bumpSetupSkipped()
             emit(frame, false)
             return
         }
@@ -321,7 +567,7 @@ final class FrameInterpolator {
                                hold: [input, prev, out, dst, prevFrame, srcFrame, params])
         guard pairScheduler.begin(id) == .hold else {
             remember(frame)
-            bumpSkipped()
+            bumpSetupSkipped()
             emit(frame, false)
             return
         }
@@ -334,9 +580,10 @@ final class FrameInterpolator {
                 self.workQueue.async { self.resolve(pair, output: out, error: error) }
             }
         }
-        // Controlled 1080p→2160p playback measured VT callbacks at 20.1–21.0 ms. 25 ms is the
-        // hard cap: beyond that the generated frame no longer belongs to the source interval.
-        deadlineQueue.asyncAfter(deadline: .now() + .milliseconds(25)) { [weak self] in
+
+        // Live 1080p inputs complete at p50≈20 ms, p95≈25–26 ms, p99≈27 ms. The source pair
+        // arrives every 33.3 ms; 28 ms covers the p99 and leaves room for the real frame.
+        deadlineQueue.asyncAfter(deadline: .now() + .milliseconds(28)) { [weak self] in
             guard let self else { return }
             self.workQueue.async { self.resolveDeadline(pair) }
         }
@@ -349,48 +596,55 @@ final class FrameInterpolator {
     private func resolve(_ pair: PendingPair, output: CVPixelBuffer, error: Error?) {
         guard inFlightPair === pair else { return }
         let elapsed = (CACurrentMediaTime() - pair.started) * 1000
-        noteLatency(elapsed)
+        noteVTExecution(elapsed)
         let outcome = pairScheduler.complete(pair.id)
+
         inFlightPair = nil
         counters.lock(); _inFlight = 0; counters.unlock()
         if error != nil || pair.epoch != epoch {
             if let error { print("interpolation: failed (\(error)); showing real frames") }
             if error != nil { hardFailure() }
             if outcome == .emitPair { pair.emit(pair.real, false) }
+            promoteMailboxIfIdle()
             return
         }
-        guard outcome == .emitPair else { return }  // deadline already released the real frame
-        CVBufferPropagateAttachments(pair.real, output)
-        bumpGenerated()
-        cooldown.noteSuccess()
-        pair.emit(output, true)
-        pair.emit(pair.real, false)
+        if outcome == .emitPair {
+            CVBufferPropagateAttachments(pair.real, output)
+            bumpGenerated()
+            cooldown.noteSuccess()
+            pair.emit(output, true)
+            pair.emit(pair.real, false)
+        }
+        // Deadline already released the real frame; either way the session is free, so the
+        // parked unique picture starts its own generation with zero dropped frames (mechanism A).
+        promoteMailboxIfIdle()
     }
 
     private func resolveDeadline(_ pair: PendingPair) {
         guard inFlightPair === pair else { return }
         guard pairScheduler.expire(pair.id) == .releaseReal else { return }
         let elapsed = (CACurrentMediaTime() - pair.started) * 1000
-        noteLatency(elapsed)
-        if pair.epoch == epoch, cooldown.markLate(CACurrentMediaTime()) {
-            print("interpolation: late results; real-only for 1.5 s")
-        }
-        print(String(format: "interpolation: late after %.1f ms; showing real", elapsed))
+        if pair.epoch == epoch { noteDeadline(elapsed) }
+
         pair.emit(pair.real, false)
         bumpSkipped()
+        bumpCount(\.skipDeadline)
     }
+
 
     private func resolveLost(_ pair: PendingPair) {
         guard inFlightPair === pair else { return }
         if pairScheduler.expire(pair.id) == .releaseReal {
             pair.emit(pair.real, false)
             bumpSkipped()
+            bumpCount(\.skipFailure)
         }
         pairScheduler.abandon(pair.id)
         inFlightPair = nil
         counters.lock(); _inFlight = 0; counters.unlock()
         print("interpolation: callback lost; rebuilding session")
         hardFailure()
+        promoteMailboxIfIdle()
     }
 
 
@@ -406,7 +660,9 @@ final class FrameInterpolator {
         session = nil
         previous = nil
         previousPTS = nil
-        cooldown.reset()
+        cooldown.hardFailure(at: CACurrentMediaTime(), seconds: 2)
+        noteCooldownState()
+        counters.lock(); _hardFailures += 1; counters.unlock()
         if let processor = old as? VTFrameProcessor {
             vtQueue.async { processor.endSession() }
         }
@@ -501,9 +757,35 @@ final class FrameInterpolator {
         return (processor, input, output)
     }
 
-    private func bumpGenerated() { counters.lock(); _generated += 1; counters.unlock() }
+    private func bumpGenerated() {
+        counters.lock(); _generated += 1; counts.genOK += 1; counters.unlock()
+    }
     private func bumpDropped() { counters.lock(); _droppedRepeats += 1; counters.unlock() }
-    private func bumpSkipped() { counters.lock(); _skipped += 1; counters.unlock() }
+    private func bumpSetupSkipped() {
+        counters.lock()
+        _skipped += 1
+        counts.skipTotal += 1
+        counts.skipSetup += 1
+        counters.unlock()
+    }
+    private func bumpDecisionCount(_ decision: FrameGenerationPlan.Decision,
+                                   repeatFrame: Bool, stillScene: Bool) {
+        counters.lock()
+        if stillScene { counts.stillPass += 1 }
+        else if repeatFrame { counts.repeatDrop += 1 }
+        else { counts.uniqueIn += 1 }
+        counters.unlock()
+    }
+    private func bumpNotReadySkip(failed: Bool, inFlight: Bool, cooling: Bool) {
+        counters.lock()
+        counts.skipTotal += 1
+        _skipped += 1
+        if failed { counts.skipFailure += 1 }
+        else if inFlight { counts.skipBusy += 1 }
+        else if cooling { counts.skipCooldown += 1 }
+        else { counts.skipSetup += 1 }
+        counters.unlock()
+    }
 
     /// 8-bit frames pass straight through; 10-bit ones are dithered down on the GPU.
     private func to8bit(_ frame: CVPixelBuffer) -> CVPixelBuffer? {

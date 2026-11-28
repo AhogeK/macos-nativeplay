@@ -1,7 +1,10 @@
 // Connects to the PS5 with libchiaki, using the pairing that chiaki-ng already saved.
 
 import CPS5
+import FramePlanning
 import Foundation
+import Dispatch
+
 
 struct Pairing {
     let registKey: Data
@@ -66,6 +69,191 @@ enum Console {
     }
 }
 
+private let callbackTimingCapacity = 512
+
+private func monotonicSeconds() -> Double {
+    Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000.0
+}
+
+private struct DecodeJob {
+    let data: Data
+    let framesLost: Int32
+    let recovered: Bool
+}
+
+/// Serial decode inbox. The chiaki callback only copies bytes into this bounded queue; the
+/// worker owns VideoToolbox and the downstream frame submission.
+private final class DecodeInbox {
+    private let condition = NSCondition()
+    private var jobs: [DecodeJob] = []
+    private var needsIDR = false
+    private var stopped = false
+    private let capacity: Int
+    private(set) var dropped = 0
+    var onJob: ((DecodeJob) -> Void)?
+
+    func takeDropped() -> Int {
+        condition.lock()
+        defer { condition.unlock() }
+        let value = dropped
+        dropped = 0
+        return value
+    }
+
+    init(capacity: Int) { self.capacity = capacity }
+
+    func start(on queue: DispatchQueue) {
+        queue.async { [weak self] in self?.run() }
+    }
+
+    func enqueue(_ job: DecodeJob) {
+        condition.lock()
+        defer { condition.unlock() }
+        guard !stopped else { return }
+        if jobs.count >= capacity {
+            jobs.removeFirst()
+            dropped += 1
+        }
+        jobs.append(job)
+        condition.broadcast()
+    }
+
+    /// Consumes the pending IDR request so one decode failure produces one false callback.
+    func consumeIDRRequest() -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        guard needsIDR else { return false }
+        needsIDR = false
+        return true
+    }
+
+    func markNeedsIDR() {
+        condition.lock()
+        needsIDR = true
+        condition.unlock()
+    }
+
+    func stop() {
+        condition.lock()
+        stopped = true
+        jobs.removeAll()
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    private func run() {
+        while true {
+            condition.lock()
+            while jobs.isEmpty && !stopped { condition.wait() }
+            if stopped {
+                condition.unlock()
+                return
+            }
+            let job = jobs.removeFirst()
+            condition.unlock()
+            onJob?(job)
+        }
+    }
+}
+
+/// Bounded background writer. Repeated "Missing unit" messages collapse into one line per
+/// second; all other chiaki logs are printed off the receive thread.
+private final class BackgroundLogWriter {
+    private let condition = NSCondition()
+    private var pending: [String] = []
+    private var missingCount = 0
+    private var windowStart = 0.0
+    private var stopped = false
+    private let capacity: Int
+    private var droppedCount = 0
+
+    init(capacity: Int) { self.capacity = capacity }
+
+    var dropped: Int {
+        condition.lock()
+        defer { condition.unlock() }
+        return droppedCount
+    }
+
+    func takeDropped() -> Int {
+        condition.lock()
+        defer { condition.unlock() }
+        let value = droppedCount
+        droppedCount = 0
+        return value
+    }
+
+    func start(on queue: DispatchQueue) {
+        queue.async { [weak self] in self?.run() }
+    }
+
+    func write(_ message: String) {
+        let line = message.hasPrefix("chiaki:") ? message : "chiaki: \(message)"
+        condition.lock()
+        defer { condition.unlock() }
+        guard !stopped else { return }
+        if line.localizedCaseInsensitiveContains("Missing unit") {
+            let now = monotonicSeconds()
+            if missingCount > 0, now - windowStart >= 1.0 { flushMissingLocked() }
+            if missingCount == 0 { windowStart = now }
+            missingCount += 1
+        } else {
+            appendLocked(line)
+        }
+        condition.broadcast()
+    }
+
+    func stop() {
+        condition.lock()
+        stopped = true
+        if missingCount > 0 { flushMissingLocked() }
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    private func appendLocked(_ line: String) {
+        if pending.count >= capacity {
+            pending.removeFirst()
+            droppedCount += 1
+        }
+        pending.append(line)
+    }
+
+    private func flushMissingLocked() {
+        guard missingCount > 0 else { return }
+        appendLocked("chiaki: Missing unit x\(missingCount) (coalesced)")
+        missingCount = 0
+    }
+
+    private func run() {
+        while true {
+            condition.lock()
+            while pending.isEmpty && missingCount == 0 && !stopped { condition.wait() }
+            if stopped {
+                if missingCount > 0 { flushMissingLocked() }
+                let batch = pending
+                pending.removeAll()
+                condition.unlock()
+                for line in batch { print(line) }
+                return
+            }
+            if missingCount > 0 {
+                let remaining = 1.0 - (monotonicSeconds() - windowStart)
+                if remaining > 0, pending.isEmpty {
+                    condition.wait(until: Date(timeIntervalSinceNow: remaining))
+                    condition.unlock()
+                    continue
+                }
+                if remaining <= 0 { flushMissingLocked() }
+            }
+            let batch = pending
+            pending.removeAll()
+            condition.unlock()
+            for line in batch { print(line) }
+        }
+    }
+}
+
 final class StreamClient {
     let decoder = HEVCDecoder()
     let audio = AudioPlayer()
@@ -82,13 +270,79 @@ final class StreamClient {
     var verbose = false
 
     private var session: OpaquePointer?
-    private(set) var framesLost = 0
-    private(set) var decodeFailures = 0
-    private(set) var videoCallbacks = 0
-    private(set) var bytesReceived = 0
-    private(set) var largestFrame = 0
+    private let metricsLock = NSLock()
+    private var _framesLost = 0
+    private var _decodeFailures = 0
+    private var _videoCallbacks = 0
+    private var _bytesReceived = 0
+    private var _largestFrame = 0
+    private var _recoveredOnly = 0
+    private var callbackDurations = [Double](repeating: 0, count: callbackTimingCapacity)
+    private var callbackDurationCount = 0
+    private var callbackDurationIndex = 0
+    private let decodeInbox = DecodeInbox(capacity: 8)
+    private let logWriter = BackgroundLogWriter(capacity: 256)
+    private let decodeQueue = DispatchQueue(label: "PS5Stream.decode", qos: .userInitiated)
+    private let logQueue = DispatchQueue(label: "PS5Stream.log", qos: .utility)
     private(set) var micMuted = true
     private var keyboardShown = false
+
+
+    init() {
+        decodeInbox.onJob = { [weak self] job in self?.process(job) }
+        decodeInbox.start(on: decodeQueue)
+        logWriter.start(on: logQueue)
+    }
+
+    deinit {
+        decodeInbox.stop()
+        logWriter.stop()
+    }
+
+    var framesLost: Int {
+        metricsLock.lock()
+        defer { metricsLock.unlock() }
+        return _framesLost
+    }
+
+    var decodeFailures: Int {
+        metricsLock.lock()
+        defer { metricsLock.unlock() }
+        return _decodeFailures
+    }
+
+    var videoCallbacks: Int {
+        metricsLock.lock()
+        defer { metricsLock.unlock() }
+        return _videoCallbacks
+    }
+
+    var bytesReceived: Int {
+        metricsLock.lock()
+        defer { metricsLock.unlock() }
+        return _bytesReceived
+    }
+
+    var largestFrame: Int {
+        metricsLock.lock()
+        defer { metricsLock.unlock() }
+        return _largestFrame
+    }
+
+    /// Maximum chiaki video-callback duration over the recent callback window.
+    var videoCallbackMaxMs: Double {
+        metricsLock.lock()
+        defer { metricsLock.unlock() }
+        return callbackTimingSnapshotLocked().max
+    }
+
+    /// 95th-percentile chiaki video-callback duration over the recent callback window.
+    var videoCallbackP95Ms: Double {
+        metricsLock.lock()
+        defer { metricsLock.unlock() }
+        return callbackTimingSnapshotLocked().p95
+    }
+    var logQueueDropped: Int { logWriter.takeDropped() }
 
     func start(host: String, pairing: Pairing, hdr: Bool, dualsense: Bool, bitrateKbps: UInt32,
                width: UInt32 = 1920, height: UInt32 = 1080) -> Bool {
@@ -114,17 +368,21 @@ final class StreamClient {
                     cfg.dualsense = dualsense
                     cfg.verbose = verbose
                     cfg.user = user
-                    cfg.video_cb = { buf, size, lost, user in
+                    cfg.video_cb = { buf, size, lost, recovered, user in
                         let me = Unmanaged<StreamClient>.fromOpaque(user!).takeUnretainedValue()
-                        me.videoCallbacks += 1
-                        me.bytesReceived += size
-                        me.largestFrame = max(me.largestFrame, size)
-                        me.framesLost += Int(lost)
-                        if lost > 0 { me.onDiscontinuity?("FEC lost \(lost) frame(s)") }
-                        let ok = me.decoder.decode(UnsafeBufferPointer(start: buf, count: size))
-                        if !ok { me.decodeFailures += 1 }
-                        return ok
+                        let started = DispatchTime.now().uptimeNanoseconds
+                        let data = buf.map { Data(UnsafeBufferPointer(start: $0, count: size)) } ?? Data()
+                        me.decodeInbox.enqueue(DecodeJob(data: data, framesLost: lost, recovered: recovered))
+                        me.metricsLock.lock()
+                        me._videoCallbacks += 1
+                        me._bytesReceived += size
+                        me._largestFrame = max(me._largestFrame, size)
+                        me._framesLost += Int(lost)
+                        me.recordCallbackDurationLocked(DispatchTime.now().uptimeNanoseconds - started)
+                        me.metricsLock.unlock()
+                        return !me.decodeInbox.consumeIDRRequest()
                     }
+
                     cfg.audio_cb = { pcm, frames, channels, rate, user in
                         let me = Unmanaged<StreamClient>.fromOpaque(user!).takeUnretainedValue()
                         me.audio.play(pcm: pcm!, frames: frames, channels: Int(channels), rate: Double(rate))
@@ -186,21 +444,82 @@ final class StreamClient {
                 DispatchQueue.main.async { self.onLoginPin?(wrong) }
             }
         case PS_EVENT_LOG:
-            print("chiaki: \(text)")
+            logWriter.write(text)
+
         default:
             break
         }
     }
 
     /// Counters since the previous call, for the once-a-second stats line.
-    private var last = (bytes: 0, lost: 0, errors: 0)
-    func takeInterval() -> (mbits: Double, lost: Int, errors: Int, largestKB: Int) {
-        let r = (Double(bytesReceived - last.bytes) * 8 / 1_000_000, framesLost - last.lost,
-                 decodeFailures - last.errors, largestFrame / 1024)
-        last = (bytesReceived, framesLost, decodeFailures)
-        largestFrame = 0
-        return r
+    private var last = (bytes: 0, lost: 0, errors: 0, callbacks: 0, decodedOut: 0, recoveredOnly: 0)
+    func takeInterval() -> (mbits: Double, lost: Int, errors: Int, largestKB: Int,
+                           callbacks: Int, callbackP95Ms: Double, callbackMaxMs: Double,
+                           inboxDropped: Int, decodedOut: Int, recoveredOnly: Int, logDropped: Int) {
+        metricsLock.lock()
+        let timing = callbackTimingSnapshotLocked()
+        let decodedNow = decoder.framesOut
+        let inboxDropped = decodeInbox.takeDropped()
+        let logDropped = logWriter.takeDropped()
+        let delta = (bytes: _bytesReceived - last.bytes,
+                     lost: _framesLost - last.lost,
+                     errors: _decodeFailures - last.errors,
+                     largestKB: _largestFrame / 1024,
+                     callbacks: _videoCallbacks - last.callbacks,
+                     recoveredOnly: _recoveredOnly - last.recoveredOnly,
+                     decodedOut: decodedNow - last.decodedOut,
+                     inboxDropped: inboxDropped,
+                     logDropped: logDropped)
+        last = (_bytesReceived, _framesLost, _decodeFailures, _videoCallbacks,
+                decodedNow, _recoveredOnly)
+        _largestFrame = 0
+        metricsLock.unlock()
+        return (Double(delta.bytes) * 8 / 1_000_000, delta.lost, delta.errors, delta.largestKB,
+                delta.callbacks, timing.p95, timing.max, delta.inboxDropped,
+                delta.decodedOut, delta.recoveredOnly, delta.logDropped)
     }
+    private func recordCallbackDurationLocked(_ nanoseconds: UInt64) {
+        let ms = Double(nanoseconds) / 1_000_000.0
+        if callbackDurationCount < callbackDurations.count {
+            callbackDurations[callbackDurationCount] = ms
+            callbackDurationCount += 1
+            callbackDurationIndex = callbackDurationCount % callbackDurations.count
+        } else {
+            callbackDurations[callbackDurationIndex] = ms
+            callbackDurationIndex = (callbackDurationIndex + 1) % callbackDurations.count
+        }
+    }
+
+    private func callbackTimingSnapshotLocked() -> (max: Double, p95: Double) {
+        guard callbackDurationCount > 0 else { return (0, 0) }
+        let values = Array(callbackDurations[0..<callbackDurationCount]).sorted()
+        let rank = min(values.count - 1, max(0, Int(ceil(Double(values.count) * 0.95)) - 1))
+        return (values[values.count - 1], values[rank])
+    }
+
+    private func process(_ job: DecodeJob) {
+        // `recovered` with zero lost frames is ordinary FEC reference recovery: chiaki found a
+        // usable reference without a hole in the stream, so interpolation endpoints are still
+        // valid and resetting them would discard good history many times a minute.
+        if shouldSignalDiscontinuity(framesLost: job.framesLost, recovered: job.recovered) {
+            var detail: [String] = []
+            if job.framesLost > 0 { detail.append("FEC lost \(job.framesLost) frame(s)") }
+            if job.recovered { detail.append("FEC recovered reference") }
+            onDiscontinuity?(detail.joined(separator: ", "))
+        } else if job.recovered {
+            // Recovered reference with no lost frame: stats only, endpoints stay valid.
+            metricsLock.lock(); _recoveredOnly += 1; metricsLock.unlock()
+        }
+        let ok = job.data.withUnsafeBytes { decoder.decode($0.bindMemory(to: UInt8.self)) }
+        if !ok {
+            metricsLock.lock()
+            _decodeFailures += 1
+            metricsLock.unlock()
+            decodeInbox.markNeedsIDR()
+            onDiscontinuity?("decode failed")
+        }
+    }
+
 
     func send(_ controller: PSController) {
         guard let session else { return }
