@@ -20,7 +20,7 @@ private let shaderSource = """
 #include <metal_stdlib>
 using namespace metal;
 struct VOut { float4 pos [[position]]; float2 uv; };
-struct Uniforms { float3x3 m; float3 offset; float4 boost; float4 chroma; };  // boost: knee, source peak, target peak, on; chroma.x: 0 soft, 1 balanced, 2 sharp
+struct Uniforms { float3x3 m; float3 offset; float4 boost; float4 chroma; };  // boost: knee, source peak, target peak, on; chroma.x: 0 soft, 1 balanced, 2 sharp; chroma.y: siting shift
 
 constant float m1 = 0.1593017578125, m2 = 78.84375, c1 = 0.8359375, c2 = 18.8515625, c3 = 18.6875;
 float3 pqToNits(float3 e) {
@@ -68,9 +68,9 @@ float lanczos2(float x) {
 }
 // Chroma is a quarter of the luma resolution. Soft is a plain bilinear fetch (most faithful),
 // balanced is Catmull-Rom (crisp edges, the default), sharp is Lanczos2 (more bite, some ringing).
-float2 sampleChroma(texture2d<float, access::read> t, float2 uv, int mode) {
+float2 sampleChroma(texture2d<float, access::read> t, float2 uv, int mode, float shift) {
     float2 size = float2(t.get_width(), t.get_height());
-    float2 p = uv * size - 0.5;
+    float2 p = uv * size - 0.5 + float2(shift, 0.0);
     int2 i0 = int2(floor(p));
     int2 mx = int2(size) - 1;
     if (mode == 0) {
@@ -132,7 +132,7 @@ fragment float4 fmain(VOut in [[stage_in]],
                       texture2d<float, access::read> chroma [[texture(1)]],
                       constant Uniforms &u [[buffer(0)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
-    float2 cbcr = sampleChroma(chroma, in.uv, int(u.chroma.x + 0.5));
+    float2 cbcr = sampleChroma(chroma, in.uv, int(u.chroma.x + 0.5), u.chroma.y);
     float3 ycc = float3(luma.sample(s, in.uv).r, cbcr) - u.offset;
     float3 rgb = saturate(u.m * ycc);
     if (u.boost.w > 0.5) {
@@ -241,7 +241,15 @@ final class RenderView: NSView {
     var sourcePeakNits: Double = 400
     private let boostKnee: Float = 200, boostTarget: Float = 1000
     /// Smooth out banding and blocky gradients before upscaling (D toggles, remembered).
-    private(set) var cleanup = UserDefaults.standard.object(forKey: "cleanup") as? Bool ?? false
+    private(set) var cleanup: Bool = {
+        let d = UserDefaults.standard
+        if d.bool(forKey: "stage2DebandV1") {
+            return d.object(forKey: "cleanup") as? Bool ?? true
+        }
+        d.set(true, forKey: "cleanup")
+        d.set(true, forKey: "stage2DebandV1")
+        return true
+    }()
     /// Add one display-code-level of stable noise in the final pass so the 8-bit source steps
     /// break up instead of forming hard gradients. This changes no transfer curve or colour tag.
     private(set) var deband = UserDefaults.standard.object(forKey: "deband") as? Bool ?? false
@@ -879,6 +887,9 @@ final class RenderView: NSView {
         print("render: gradient deband \(on ? "on" : "off")")
         onSettingsChanged?()
     }
+
+    /// Stage 0 diagnostic: dump the next decoded frame's planes and colour attachments.
+    func armFrameDump() { FrameDump.arm() }
     func setSharpness(_ s: Float) {
         if rejectProbeSetting("sharpness") { return }
         sharpness = min(max(s, 0), 1)
@@ -942,6 +953,7 @@ final class RenderView: NSView {
             setPower(all[(all.firstIndex(of: powerChoice)! + 1) % all.count])
         case "d" where !cmd: setCleanup(!cleanup)
         case "k" where !cmd: setSharpness(sharpness > 0 ? 0 : 0.5)
+        case "v" where !cmd: armFrameDump()
         case "h" where !cmd: setHighlightBoost(!highlightBoost)
         case "s" where !cmd: onToggleSettings?()
         case "c" where !cmd: setCompare(!compare)
@@ -963,6 +975,8 @@ final class RenderView: NSView {
         interpolator?.noteDiscontinuity(reason)
     }
     func submit(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval = CACurrentMediaTime()) {
+        // Stage 0: one-shot decoded-plane dump, armed by V or --dump-frame.
+        FrameDump.captureIfArmed(pixelBuffer)
         if lastSourceDecodeAt > 0, decodeAt - lastSourceDecodeAt > 0.1 {
             noteDecoderDiscontinuity("source gap \(Int((decodeAt - lastSourceDecodeAt) * 1000)) ms")
         }
@@ -1131,6 +1145,10 @@ final class RenderView: NSView {
         }
         let transfer = attachment(kCVImageBufferTransferFunctionKey)
         let matrix = attachment(kCVImageBufferYCbCrMatrixKey)
+        // H.264/HEVC 4:2:0 is left-sited by default. The shader's taps assume centred
+        // siting, so a left-sited buffer needs a quarter-texel shift.
+        let siting = attachment(kCVImageBufferChromaLocationTopFieldKey)
+        let chromaShift: Float = siting == (kCVImageBufferChromaLocation_Left as String) ? 0.25 : 0
         let hdr = transfer == (kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String)
         let is2020 = matrix == (kCVImageBufferYCbCrMatrix_ITU_R_2020 as String) || (matrix == nil && hdr)
         let is601 = matrix == (kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String)
@@ -1150,7 +1168,7 @@ final class RenderView: NSView {
             lumaFormat: bits == 8 ? .r8Unorm : .r16Unorm,
             chromaFormat: bits == 8 ? .rg8Unorm : .rg16Unorm,
             uniforms: Uniforms(m: m, offset: simd_float3(yOff, cOff, cOff),
-                               chroma: simd_float4(Float(chromaFilter.shaderIndex), 0, 0, 0)),
+                               chroma: simd_float4(Float(chromaFilter.shaderIndex), chromaShift, 0, 0)),
             hdr: hdr, bits: bits)
     }
 
@@ -1427,7 +1445,7 @@ final class RenderView: NSView {
         // colour conversion (and highlight boost) runs once, straight into the output at window size.
         // Only used when the window is bigger than the source.
         // Clean-up runs first, on the decoded planes, so neither the network nor MetalFX sharpens the steps.
-        let cleaning = cleanup && cleaner != nil
+        let cleaning = cleanup && !info.hdr && cleaner != nil
         if cleaning, let (l, c) = cleaner?.encode(cb, luma: luma, chroma: chroma, bits: info.bits) { (luma, chroma) = (l, c) }
         let direct = outW == srcW && outH == srcH
         var lumaIn = luma, target = direct ? out : rgb, neural = false

@@ -52,6 +52,7 @@ struct Options {
     var deband: Bool?
     var builtinScreen = false
     var traceLatency = false
+    var dumpFrame = false
     var metalHUD = (UserDefaults.standard.object(forKey: "metalHUD") as? NSNumber)?.boolValue ?? true
     var hudOpacity = (UserDefaults.standard.object(forKey: "hudOpacity") as? NSNumber)?.doubleValue ?? 0.35
 
@@ -111,6 +112,7 @@ struct Options {
             case "--trace-latency": traceLatency = true
             case "--deband": deband = true
             case "--no-deband": deband = false
+            case "--dump-frame": dumpFrame = true
             case "--hud": metalHUD = true
             case "--no-hud": metalHUD = false
             case "--hud-opacity":
@@ -207,6 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if options.buffered { view.setBuffered(true) }
         if let d = options.deband { view.setDeband(d) }
         view.traceLatency = options.traceLatency
+        if options.dumpFrame { view.armFrameDump() }
         if let h = options.outputHeight { view.setOutputHeight(h) }
         if let u = options.upscale { view.setUpscale(u) }
         view.configurePresentation(present: options.presentProbe ?? .link, displaySync: options.displaySync)

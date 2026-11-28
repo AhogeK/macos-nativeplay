@@ -13,7 +13,7 @@
 
 **PS5Stream is a native macOS PS5 Remote Play client for Apple silicon.** It decodes the PS5's 1080p60 HEVC stream in hardware, can generate one in-between frame for a 30 fps game, scales to a native / 1440p / 2160p content target, and presents through Metal. SDR is the default; HDR10 is opt-in.
 
-> **Project status:** native 1080p60 passthrough is the clean baseline: no comparator, no interpolation work, one picture per two display beats on a 120 Hz panel, and one Lanczos step to the drawable. Deterministic playback holds `shown 60 fps, skipped 0` even with Wi-Fi-style pair delivery. Real-console validation under Wi-Fi/FEC loss remains open. Dark-gradient separation is mitigated by **Artifact Clean-up**; final-pass deband is an optional filter, off by default.
+> **Project status:** native 1080p60 passthrough is the clean baseline: no comparator, no interpolation work, one picture per two display beats on a 120 Hz panel, and one Lanczos step to the drawable. Deterministic playback holds `shown 60 fps, skipped 0` even with Wi-Fi-style pair delivery. Real-console validation under Wi-Fi/FEC loss remains open. Dark-gradient separation is mitigated by **Artifact Clean-up**, on by default for SDR; final-pass deband remains an optional filter.
 
 > Not affiliated with or endorsed by Sony Interactive Entertainment. “PlayStation” and “PS5” are trademarks of Sony Interactive Entertainment Inc.
 
@@ -23,7 +23,7 @@ Remote Play hides three expensive boundaries: a 30 fps game, an 8-bit stream, an
 
 - **Motion you can choose.** Native stays native. The generated mode treats the PS5 stream as the fixed 1080p60 transport it is: the first copy of a picture requests a 0.5-phase in-between, the duplicate copy is dropped, and a still scene duplicates its real frame without VT. This improves a 30 fps game on both 60 Hz and 120 Hz displays. A 60 fps source naturally becomes 120 fps on a 120 Hz display. The app never guesses the game's internal frame rate or disables generation because the display is 60 Hz. A one-slot VT pair, pair identity, and a 28 ms deadline keep real frames moving; VT misses drop only the generated frame.
 - **Picture target, not a marketing multiplier.** Render at Native, 1440p or 2160p with MetalFX, Lanczos, Neural or bilinear scaling. The on-screen badge reports the *content target*, not the letterboxed drawable.
-- **Colour work with evidence gates.** SDR uses sRGB presentation without an unverified transfer rewrite. Artifact Clean-up smooths decoded gradients; final-pass deband is an optional dither for remaining 8-bit steps. Both are off by default so the native baseline stays clean. HDR10 is opt-in.
+- **Colour work with evidence gates.** SDR uses sRGB presentation without an unverified transfer rewrite. Artifact Clean-up runs a two-scale, edge-protected deband on the decoded 1080p planes before scaling and is on by default for SDR; HDR10 skips it. Final-pass deband is an optional dither for remaining 8-bit steps. HDR10 is opt-in.
 - **Telemetry that names the stage.** GPU, decoder-to-GPU lower bound, emit gaps, real-frame age, generated/real drops, queue depth, VT latency percentiles, watchdog stalls, network loss and Apple's Metal HUD are exposed in the window title, logs and settings.
 
 The staged engineering plan is in [`plans/2026-11-28-mac-veyra-roadmap.md`](plans/2026-11-28-mac-veyra-roadmap.md). Current work is fixed 60→120 generation and detail-restoring neural upscaling; later slices cover display calibration, smaller internal boundaries, and optional native-game control.
@@ -116,7 +116,7 @@ Press **S** or **⌘,** to show settings. The panel reports the effective power 
 | **Frame generation** | Native or generated interpolation from the 1080p60 transport. The first copy of a picture requests one VT in-between and the duplicate is dropped; still scenes duplicate the real frame without VT. This improves a 30 fps game on any display and produces 120 fps from a 60 fps source on a 120 Hz display. VT misses keep the real frame. |
 | **Sharpness** | CAS after scaling, 0–1. Default 0 (off) so native playback stays clean. |
 | **Chroma** | Soft, Balanced (Catmull-Rom) or Sharp (Lanczos2) reconstruction of 4:2:0 colour. |
-| **Artifact clean-up** | Deband/deblock before upscaling. User-confirmed remedy for dark-gradient separation; off by default. |
+| **Artifact clean-up** | Two-scale deband before upscaling, clamped to ±2 codes of the decoded source. On by default for SDR; skipped for HDR10. |
 | **Gradient deband** | Optional final-pass dither for remaining 8-bit steps. Off by default. It does not change transfer curves or colour tags; HDR10 behaviour is still unvalidated. |
 | **Performance HUD** | Apple's Metal HUD: FPS, GPU time, frame interval and Game Mode. Toggle and opacity apply at next launch. |
 | **AI grade / Enhanced look** | Optional colour grades, off by default. They do not add detail. |
@@ -180,7 +180,7 @@ The Finder log is at `~/Library/Logs/PS5Stream.log`. It prints a stats line ever
 | No paired console | Pair the PS5 in chiaki-ng first. |
 | Remote Play already in use | Close the other session; the app retries while the console releases it. |
 | Stutter or blocky picture | Use Ethernet, lower `--bitrate`, or reduce the upscaler/output target. Check `lost` and emit gap p95. |
-| Dark gradients show hard steps | Try **Artifact Clean-up** and **Gradient deband** (both off by default); reducing Sharpness and comparing Native vs 2160p isolates the source. |
+| Dark gradients show hard steps | Confirm **Artifact Clean-up** is on (default for SDR), then compare with it off; reducing Sharpness and comparing Native vs 2160p isolates the source. |
 | Frame generation looks uneven | Check `drop g/r`, `emit gap`, VT p50/p95/p99, queue depth and `lost`. FEC recovery and source gaps clear generation history without resetting the display cadence. |
 | Mac hot or loud | Pick Cool or MetalFX. |
 | macOS says the app is damaged | Run the `xattr` command from Install. |
