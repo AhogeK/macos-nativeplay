@@ -1,4 +1,4 @@
-/// Target-timestamp presentation gate for 30→60 output pacing.
+/// Target-timestamp presentation gate for fixed 60→120 output pacing.
 ///
 /// The previous gate compared the display link's `tickAt` against `lastPresentAt`, which was
 /// stamped *after* `nextDrawable()` and Metal encoding returned: `nextDrawable`/encode jitter

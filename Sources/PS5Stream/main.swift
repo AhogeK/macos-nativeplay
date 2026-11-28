@@ -4,7 +4,7 @@
 //   PS5Stream --file clip.mov          (offline test of the render pipeline)
 //
 // With --present-probe direct, runtime settings/keyboard changes are ignored so the A/B stays comparable.
-// Keys: E cycles the power mode (Max, Balanced, Cool), U cycles the upscaler (Neural HQ, Neural fast, MetalFX, bilinear), I cycles frame generation (Native ↔ 30→60 generated), H toggles the HDR highlight boost, D toggles artifact clean-up, C toggles split-screen compare, L toggles the enhanced look, G toggles the AI grade, R starts and stops recording, M toggles the microphone, S or Cmd-, shows the settings panel, Cmd-Q quits, Cmd-Ctrl-F full screen.
+// Keys: E cycles the power mode (Max, Balanced, Cool), U cycles the upscaler (Neural HQ, Neural fast, MetalFX, bilinear), I cycles frame generation (Native ↔ 60→120 generated), H toggles the HDR highlight boost, D toggles artifact clean-up, C toggles split-screen compare, L toggles the enhanced look, G toggles the AI grade, R starts and stops recording, M toggles the microphone, S or Cmd-, shows the settings panel, Cmd-Q quits, Cmd-Ctrl-F full screen.
 // Without a controller: arrows = d-pad, Return = cross, Esc = circle, P = PS, O = options, T = touchpad.
 
 import AVFoundation

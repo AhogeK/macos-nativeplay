@@ -38,23 +38,23 @@ kernel void dither(texture2d<float, access::read> src [[texture(0)]],
 }
 """
 
-/// Frame generation target. `off` follows the PS5 stream natively; `fps60` generates one
-/// in-between for a 30 fps source in Balanced or Max. 60 fps sources are never generated.
+/// Frame generation target. `off` follows the 1080p60 stream natively; `fps120` generates one
+/// in-between for every non-static transport frame. No game-internal frame-rate detection is used.
 enum InterpolationMode: String, CaseIterable {
     case off
-    case fps60 = "60"
+    case fps120 = "60"
 
     var displayName: String {
         switch self {
         case .off: return "Native"
-        case .fps60: return "30→60 generated"
+        case .fps120: return "60→120 generated"
         }
     }
 
     var next: InterpolationMode {
         switch self {
-        case .off: return .fps60
-        case .fps60: return .off
+        case .off: return .fps120
+        case .fps120: return .off
         }
     }
 }
@@ -294,7 +294,7 @@ final class FrameInterpolator {
     /// source frame, or pair completion releases both. No token queue exists, so no missing
     /// token can ever block presentation.
     func push(_ frame: CVPixelBuffer, repeatFrame: Bool = false, stillScene: Bool = false,
-              mode: InterpolationMode = .fps60, generate: Bool = true,
+              mode: InterpolationMode = .fps120, generate: Bool = true,
               emit: @escaping (CVPixelBuffer, Bool) -> Void) {
         workQueue.async { [self] in
             let now = CACurrentMediaTime()
@@ -306,8 +306,9 @@ final class FrameInterpolator {
 
             let wantsEndpoints = mode != .off
 
-            // A still picture releases every held frame first: static frames must never be
-            // reordered behind an in-flight pair, and there is no in-between worth waiting for.
+            // A still picture releases every held frame first: stale generated work cannot
+            // reorder real frames. The planner may then duplicate the real picture to fill the
+            // second display beat without invoking VT on identical images.
             if stillScene {
                 if let pair = inFlightPair, pairScheduler.expire(pair.id) == .releaseReal {
                     pair.emit(pair.real, false)
@@ -336,8 +337,11 @@ final class FrameInterpolator {
             let modelReady = generate && !failed && cooldown.allowsGeneration(at: now)
             let decision = planner.decide(
                 repeatFrame: repeatFrame, stillScene: stillScene,
-                mode: mode == .off ? .off : .fps60,
-                canGenerate: modelReady)
+                mode: mode == .off ? .off : .fps120,
+                // `generate` means the mode is on and the display has a second beat. VT health is
+                // applied by FramePlacement; a still duplicate never needs VT and must not be
+                // disabled by a soft model cooldown.
+                canGenerate: generate)
             if planner.lastCreditSkip { bumpCount(\.creditSkip) }
             bumpDecisionCount(decision, repeatFrame: repeatFrame, stillScene: stillScene)
 
@@ -358,6 +362,7 @@ final class FrameInterpolator {
                                      cooling: !cooldown.allowsGeneration(at: now))
                 }
                 emit(frame, false)
+                if decision == .duplicate { emit(frame, false) }
 
             case .startGeneration:
                 if #available(macOS 26.0, *) {
@@ -373,8 +378,9 @@ final class FrameInterpolator {
                 holdInMailbox(frame, decision: decision, endpoints: wantsEndpoints, emit: emit)
 
             case .expirePairHoldNewest:
-                // More than a full source frame behind: release the pair's real frame, flush the
-                // stale waiting frame, and keep only the newest picture.
+                // More than a full source frame behind: release the active real frame, then the
+                // old mailbox real frame, then park only the newest picture. This preserves
+                // source order; the newest frame never silently overwrites a real frame.
                 if let pair = inFlightPair, pairScheduler.expire(pair.id) == .releaseReal {
                     pair.emit(pair.real, false)
                     bumpSkipped()
@@ -415,9 +421,7 @@ final class FrameInterpolator {
         mailbox = entry
         bumpCount(\.hold)
         // Pass-through safety net: a pair that never returns must not park a real frame past
-        // one source budget. The pair's own deadline always fires first (it started earlier),
-        // so this can never overtake the pair's real frame.
-        deadlineQueue.asyncAfter(deadline: .now() + .milliseconds(28)) { [weak self] in
+        deadlineQueue.asyncAfter(deadline: .now() + .milliseconds(20)) { [weak self] in
             guard let self else { return }
             self.workQueue.async { self.flushMailboxIfStillHeld(entry.id, endpoints: endpoints) }
         }
@@ -581,9 +585,9 @@ final class FrameInterpolator {
             }
         }
 
-        // Live 1080p inputs complete at p50≈20 ms, p95≈25–26 ms, p99≈27 ms. The source pair
-        // arrives every 33.3 ms; 28 ms covers the p99 and leaves room for the real frame.
-        deadlineQueue.asyncAfter(deadline: .now() + .milliseconds(28)) { [weak self] in
+        // Live 1080p inputs complete around p50 15–20 ms. A 20 ms cap is close to the 16.67 ms
+        // source interval so a slow result cannot hold the real frame across two source slots.
+        deadlineQueue.asyncAfter(deadline: .now() + .milliseconds(20)) { [weak self] in
             guard let self else { return }
             self.workQueue.async { self.resolveDeadline(pair) }
         }

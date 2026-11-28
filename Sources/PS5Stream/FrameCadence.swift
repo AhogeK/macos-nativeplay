@@ -8,6 +8,7 @@
 // CPU): a difference well below the recent level of motion means "repeat".
 
 import CoreVideo
+import FramePlanning
 
 final class FrameCadence {
     private var previous: [UInt8] = []
@@ -57,10 +58,10 @@ final class FrameCadence {
             repeatRun = 0
             motion = motion * 0.9 + diff * 0.1
         }
-        // A static picture produces a long repeat run. Detect it from the run itself instead of
-        // decaying `motion`, which made compression noise look like new pictures and destabilised
-        // the repeat measurement.
-        stillScene = isRepeat && (motion < 0.6 || repeatRun >= 6)
+        // A single repeated picture is normal for a 30 fps game in the 60 fps transport. Only a
+        // sustained run is a static scene; using `motion` here made a 30 fps game's repeat frame
+        // expire every VT pair before its result could arrive.
+        stillScene = isRepeat && SceneClassification.isStill(repeatRun: repeatRun)
 
         framesThisSecond += 1
         if !isRepeat { uniqueThisSecond += 1 }

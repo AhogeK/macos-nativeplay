@@ -1,7 +1,7 @@
 import Testing
 @testable import FramePlanning
 
-/// Pure-state simulation of the reported 30→60 drop pattern: still scene, active motion,
+/// Pure-state simulation of fixed 60→120 drops: still scene, active motion,
 /// an FEC-style source gap, motion resuming, and a burst of soft VT deadline misses.
 /// It drives the real FrameGenerationPlan, FramePairScheduler and GenerationCooldown types.
 struct FrameGenerationDropSimulationTests {
@@ -63,21 +63,25 @@ struct FrameGenerationDropSimulationTests {
                     let canGenerate = cooldown.allowsGeneration(at: t / 1000) && pending == nil
                     let decision = planner.decide(
                         repeatFrame: isRepeat, stillScene: stillScene,
-                        mode: .fps60, canGenerate: canGenerate)
+                        mode: .fps120, canGenerate: canGenerate)
 
                     switch decision {
                     case .drop:
                         break
                     case .real:
                         emitReal(t / 1000)
+                    case .duplicate:
+                        emitReal(t / 1000)
+                        allEmissions.append(t / 1000 + sourceInterval / 2000)
                     case .generated:
                         let id = nextID
                         nextID += 1
                         if scheduler.begin(id) == .hold {
-                            // Alternating 25 ms success and 30 ms soft-late callbacks.
-                            let callbackDelay = id % 2 == 0 ? 25.0 : 30.0
+                            // Alternating 18/22 ms callbacks with a 20 ms deadline; the
+                            // 22 ms result is discarded after the real frame was released.
+                            let callbackDelay = id % 2 == 0 ? 22.0 : 18.0
                             pending = PendingPair(id: id, realAt: t / 1000,
-                                                  deadlineAt: t + 28,
+                                                  deadlineAt: t + 20,
                                                   callbackAt: t + callbackDelay)
                         } else {
                             emitReal(t / 1000)

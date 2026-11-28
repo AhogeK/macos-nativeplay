@@ -349,33 +349,32 @@ final class RenderView: NSView {
         guard interpolating else { return 1 }
         if buffered { return maxQueued + 4 }
         switch interpolationMode {
-        case .fps60: return 3
+        case .fps120: return 4
         case .off: return maxQueued
         }
     }
 
-    /// I cycles Native and 30→60 generation. Only 30 fps sources are generated.
+    /// I cycles Native and fixed 60→120 generation. The transport is always 1080p60.
     private(set) var interpolationMode: InterpolationMode = {
         if let raw = UserDefaults.standard.string(forKey: "interpolateMode") {
-            if raw == "90" { return .fps60 }  // the old 90 mode could not hold its cadence
-            if raw == "120" { return .off }   // the 120 mode was never real; return to native
+            if raw == "90" || raw == "120" { return .fps120 }
             if let mode = InterpolationMode(rawValue: raw) { return mode }
         }
-        if let old = UserDefaults.standard.object(forKey: "interpolate") as? Bool { return old ? .fps60 : .off }
+        if let old = UserDefaults.standard.object(forKey: "interpolate") as? Bool { return old ? .fps120 : .off }
         return .off  // frame generation is opt-in; it can smear detail at 30 fps
     }()
     private lazy var interpolator = FrameInterpolator(device: device)
     private var interpolationAllowed: Bool {
         switch interpolationMode {
         case .off: return false
-        case .fps60: return power != .cool
+        case .fps120: return power != .cool
         }
     }
     var interpolating: Bool {
         interpolationMode != .off && FrameInterpolator.isSupported && interpolationAllowed
     }
     private var wasInterpolating = false
-    /// Detects 30 fps games inside the 60 fps stream (repeated frames).
+    /// Source-gap detection only clears interpolation history; it never infers game FPS.
     let cadence = FrameCadence()
 
     // MARK: - Power
@@ -384,7 +383,7 @@ final class RenderView: NSView {
     /// reports it's getting hot, and goes to Cool on battery or in Low Power Mode; plugging the charger
     /// back in restores the chosen mode.
     /// GPU work per frame on the M5 Pro at full clock (busy % is misleading: the GPU clocks down):
-    ///   Max:      30→60 frame generation + Neural HQ on real frames; generation dominates
+    ///   Max:      60→120 frame generation + Neural HQ on real frames; generation dominates
     ///   Balanced: Neural HQ, 60 fps (~5.5 ms per frame)
     ///   Cool:     Neural fast, 60 fps (~3 ms per frame)
     enum Power: Int, CaseIterable, Comparable {
@@ -638,9 +637,10 @@ final class RenderView: NSView {
                                        duration: CFTimeInterval) {
         lock.lock()
         guard !renderStop, presentProbe == .link, window != nil else { lock.unlock(); return }
-        if interpolating && interpolationMode == .fps60,
-           !presentationGate.canPresent(targetAt: targetAt,
-                                        minFrameInterval: min(max(duration, 1.0 / 60.0), 1.0 / 30.0)) {
+        if interpolating && interpolationMode == .fps120,
+           !presentationGate.canPresent(targetAt: targetAt, minFrameInterval: duration) {
+            // Fixed 60→120 presents every display beat. On a 120 Hz panel this exposes the
+            // generated frame; on 60 Hz it naturally stays at 60.
             // Pacing reads only the display link's target clock: `nextDrawable`/encode jitter
             // after the fact can no longer steal the next beat (B secondary fix).
             skipThrottle += 1
@@ -886,8 +886,9 @@ final class RenderView: NSView {
             return
         }
         let on = interpolationMode != .off
-        if on != wasInterpolating {
-            wasInterpolating = on
+        let generationAllowed = on
+        if generationAllowed != wasInterpolating {
+            wasInterpolating = generationAllowed
             interpolator?.reset()
             cadence.reset()  // don't blend with a frame from before the pause
         }
@@ -897,12 +898,13 @@ final class RenderView: NSView {
         let cadenceAt = CACurrentMediaTime()
         let mode = interpolationMode
         // Explicit mode is authoritative. The frame comparator only decides whether a picture is
-        // a duplicate or static; it never turns generation on or off.
+        // a duplicate or static; it never turns generation on or off. A 60 Hz display receives
+        // real frames only, so there is no second beat to fill with VT.
         if let ip = interpolator {
             // The interpolator owns one bounded pair at a time; a deadline or a newer frame
             // releases the real picture instead of queueing behind a strict global token.
             ip.push(pixelBuffer, repeatFrame: repeatFrame, stillScene: stillScene,
-                    mode: mode, generate: on,
+                    mode: mode, generate: generationAllowed,
                     emit: { [weak self] pb, generated in
                         self?.enqueue(pb, decodeAt: decodeAt, cadenceAt: cadenceAt, generated: generated)
                     })
@@ -1445,6 +1447,8 @@ final class RenderView: NSView {
 
         if let recorder, recorder.isRecording { recorder.capture(cb, frame: out, hdr: info.hdr) }
         encodePresent(cb, source: out, drawable: drawable, traceBase: traceBase)
+        let targetFrameMs = 1000.0 / Double(max(1, window?.screen?.maximumFramesPerSecond ?? 60))
+        let squeezeThresholdMs = targetFrameMs * 0.5
         drawable.addPresentedHandler { [weak self, trace] d in
             let raw = d.presentedTime
             let fallback = raw <= 0
@@ -1461,7 +1465,8 @@ final class RenderView: NSView {
                             self.presentGapSamples.removeFirst()
                         }
                         self.presentGapSamples.append(gap)
-                        if gap < 10 { self.squeezedPresents += 1 }
+                        // At 120 Hz an 8.3 ms gap is the normal beat, not a squeeze.
+                        if gap < squeezeThresholdMs { self.squeezedPresents += 1 }
                     }
                 }
                 self.lastPresentSampleAt = at
@@ -1493,7 +1498,7 @@ final class RenderView: NSView {
         let netName = upscale == .neuralHQ && p >= .balanced ? "Neural HQ" : "Neural fast"
         let scalerName = neural ? (upscale == .neuralHQ && p >= .balanced ? "Neural HQ" : "Neural fast")
             : fx != nil ? "MetalFX" : direct ? "native" : useMetalFX ? "bilinear" : "Lanczos"
-        let interp = generating ? String(format: "frame generation 30→60 (%.1f ms) ", interpolator?.lastMs ?? 0) : ""
+        let interp = generating ? String(format: "frame generation 60→120 (%.1f ms) ", interpolator?.lastMs ?? 0) : ""
         var mode = p.name + " | " + interp + (neural ? netName : scalerName) + (info.hdr ? " HDR" : " SDR")
         mode += cleaning ? " clean" : ""
         mode += (aiGrading ? String(format: " ai-grade %.1f", aiGradeStrength) : "")

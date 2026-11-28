@@ -169,7 +169,7 @@ final class SettingsPanel: NSVisualEffectView {
             case .cool: powerNote.stringValue = "60 fps, lowest GPU work"
             case .balanced, .max:
                 powerNote.stringValue = v.interpolating
-                    ? "60 fps, 30→60 frame generation"
+                    ? "60 fps source, 60→120 frame generation"
                     : "60 fps"
             }
         }
@@ -186,7 +186,7 @@ final class SettingsPanel: NSVisualEffectView {
         } else if v.power == .cool {
             motionNote.stringValue = "Not in Cool"
         } else {
-            motionNote.stringValue = "30 → 60 generated"
+            motionNote.stringValue = "60 → 120 generated"
         }
         motionNote.isHidden = false
         upscaler.selectItem(at: RenderView.Upscale.allCases.firstIndex(of: v.upscale) ?? 0)

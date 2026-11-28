@@ -11,6 +11,12 @@ struct FramePlacementTests {
                            modelReady: true) == .holdInSlot)
     }
 
+@Test func duplicateDecisionPassesThroughWithoutStartingVT() {
+    #expect(placeFrame(pairActive: false, waitingFull: false,
+                       decision: .duplicate, modelReady: true) == .passThrough)
+    #expect(placeFrame(pairActive: false, waitingFull: false,
+                       decision: .duplicate, modelReady: false) == .passThrough)
+}
     @Test func repeatDuringGenerationStillDropsWithoutTouchingPair() {
         #expect(placeFrame(pairActive: true, waitingFull: false, decision: .drop,
                            modelReady: true) == .drop)

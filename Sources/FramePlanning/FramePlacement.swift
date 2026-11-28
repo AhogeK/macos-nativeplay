@@ -1,4 +1,4 @@
-/// Pure placement policy for one decoded picture in explicit 30→60 generation mode.
+/// Pure placement policy for one decoded picture in explicit 60→120 generation mode.
 ///
 /// This is the single decision point that fixes the A-bucket collision double-kill: a unique
 /// picture arriving while a VT pair is in flight is *held* in the one-slot mailbox instead of
