@@ -101,7 +101,7 @@ Explicitly out of scope unless the product direction changes:
 | D1 | First launch: 2160p MetalFX on Retina/high-DPI, 1440p on 1440p external, Native on 1080p | Accepted as baseline | Avoids Native 1080p softness on XDR while keeping external displays sensible. |
 | D2 | Color: Auto + reference-like source intent; soft roll-off to EDR headroom; optional brightness/highlight preference | Accepted as S1 design direction | Fidelity first, with user control for dark/non-XDR displays; validation decides final defaults. |
 | D3 | Do not block on Direct-to-display; close it after minimal control evidence | Accepted for this cycle | Clean Metal control also composited; app-side tweaks have low expected value. |
-| D4 | Motion 30→60 is opt-in; default can stay off, but active-motion stability is a blocking product task | Implemented; intermittent drops remain | Pure `FrameGenerationPlan`, motion decay, repeat-drop safety and 20–42 fps gating removed hard freezes. User reports overall recovery but still unstable frame generation during active play; optimization is still open. |
+| D4 | Motion 30→60 is opt-in; default can stay off, but active-motion stability is a blocking product task | Implemented; intermittent drops remain | Pure `FrameGenerationPlan`, stable repeat-run detection, repeat-drop safety and static-scene no-generation removed hard freezes. User reports overall recovery but still unstable frame generation during active play; optimization is still open. |
 | D5 | Keep 1440p visible in the manual menu | Accepted | Auto default is enough; manual option remains available for external displays. |
 | D6 | Present is 1 or 2 frames only; 3 removed | Accepted; code already updated | No evidence 3 helps; more queueing can add latency. |
 | D7 | ContentBadge hidden by default; show via settings/hotkey; Metal-render only if always-on monitoring is required | Accepted | Avoids遮挡 and subview interference. |
@@ -110,9 +110,11 @@ Explicitly out of scope unless the product direction changes:
 | D11 | Treat 25–40 ms gap logs as output cadence, not source stalls | Accepted | Measurement starts in `enqueue`; 30→60 intentionally emits frame pairs. Input-age correlation was coincidental. |
 | D12 | Do not change SDR/HDR transfer or gamma from an unverified hypothesis; first A/B source range, 8-bit generated frames, scaler colour mode and display mapping | Accepted, tightened | Dark-gradient separation is now a concrete symptom; previous BT.709↔sRGB guesses failed user validation. |
 | D13 | `frameLatency` stays 1 or 2; Present 3 stays removed | Accepted | macOS accepts only 1/2; 3 never helped and adds queueing risk. |
-| D14 | Fix dark-gradient banding at the earliest quantizing stage; do not mask it with an AI grade or sharpening | Implemented provisional final-pass step, A/B pending | A stable one-code-level dither in `presentF` breaks up the final 8-bit steps without changing transfer curves or colour tags; source-range and scaler A/B still required. |
-| D15 | Generation is disabled while `gameFPS` is outside 20–42, even if the 30 fps latch is sticky | Accepted | Menus and loading screens can switch to 60 fps; dropping those frames produced freezes. Non-30 sources pass through natively. |
-| D16 | Artifact Clean-up is the confirmed remedy for dark-gradient separation; final-pass deband is a fallback | Accepted | User enabled Artifact Clean-up and the separation disappeared. Further colour work must preserve that result and avoid another unverified transfer rewrite. |
+| D14 | Fix dark-gradient banding at the earliest quantizing stage; do not mask it with an AI grade or sharpening | Provisional | User confirmed Artifact Clean-up removes the separation. Final-pass deband is default-on but not a substitute; HDR10 behaviour and GPU cost are unvalidated. |
+| D15 | Superseded: do not gate generation on instantaneous `gameFPS` | Superseded by D17 | The noisy FPS estimate toggled generation and queue depth every second, making stability worse. |
+| D17 | Static scenes never queue VT work; every encoded copy refreshes the interpolation endpoint | Accepted with condition | Generated frames cannot add visible motion to a still picture. Repeated real frames update `previous` while planner emits are safely thinned; the VT timestamp must use the latest repeated frame. |
+| D16 | Artifact Clean-up is the confirmed remedy for dark-gradient separation; final-pass deband is a default-on optional filter | Accepted with condition | User enabled Artifact Clean-up and the separation disappeared. Deband is enabled by default but unvalidated in HDR10; avoid another unverified transfer rewrite. |
+
 
 ## Target Architecture
 
@@ -234,12 +236,12 @@ Steps:
 2. DONE: isolate the planning state machine in `Sources/FramePlanning/FrameGenerationPlan.swift` and test it with `Tests/FramePlanningTests`. A duplicate frame is dropped before checking model availability; a busy model emits a real frame but still advances interpolation endpoints; a static scene alternates instead of freezing.
 3. DONE: pass `stillScene` from the cadence detector, route every decoded frame through the planner, set real `emittedAt`, split generated/real drops, and expose emit gap and real-age percentiles.
 
-4. DONE: gate generation on `gameFPS` staying in 20–42. A sticky 30 fps latch no longer drops frames in 60 fps menus/loading screens; those frames pass through natively until the source returns to the 30 fps band.
-5. PARTIAL: field check shows the hard freeze is gone and the picture recovers, but 30→60 still drops frames intermittently during active motion. Treat this as unresolved, not a passed gate.
-6. Instrument the remaining drop source per boundary: `stillScene`, `halfPhase`, `sourceFPS`, `interpBacklog`, consecutive drops, VT timeout/skip count, emitted pair size, `emittedAt`, `presentedAt`, and real-frame age. Separate local generation drops from FEC/network recovery.
-7. Optimize the generation path without blocking real frames: if a VT interpolation job exceeds one frame budget, skip its generated frame and emit the real frame immediately; cap generated credit/backlog from real-age p95; avoid emitting paired frames in bursts that starve the display queue.
-8. Add focused regression tests for repeated-frame safety, stale interpolation jobs, credit/backlog cap, and native passthrough outside the 20–42 fps band.
-Acceptance: active-motion 30→60 runs with no user-visible freeze, no repeated `shown fps` collapse, no real-frame drops, no interpolation endpoint drift, and bounded emit gap (p95 ≤ 20 ms, no recurring >33 ms gaps) on the primary display. If these gates fail after the optimization pass, keep 30→60 opt-in and document the exact failure boundary.
+4. DONE: keep repeat detection stable by updating `motion` only on non-repeat frames and detecting still scenes from a long repeat run. Removed the instantaneous `gameFPS` gate that toggled generation and queue depth.
+5. PARTIAL: deterministic still/motion/burst playback shows no collapse after cadence latch, but it never triggered a timeout, cooldown, or real PS5 network jitter. Field validation remains open.
+6. DONE in code, PARTIAL in validation: generation owns one in-flight VT job, a token-ordered emission queue, epoch invalidation, a measured 25 ms deadline (20 ms expired before every callback in controlled playback), a 300 ms lost-callback watchdog, real-only fallback, and a 2 s/3-late cooldown. Pure gate/cooldown tests pass; a real VT slow-callback integration test and 3–5 min PS5 run are still missing.
+7. DONE: async VT completion and deadline race prevent a late result from blocking later decoded frames; stale generated frames are discarded while the paired real frame presents in order.
+8. DONE: add focused regression tests for repeated-frame safety, stale interpolation jobs, unique-frame passthrough, and native/off modes.
+Acceptance: active-motion 30→60 runs with no user-visible freeze, no repeated `shown fps` collapse, no real-frame drops, no interpolation endpoint drift, present gap p50 ≈16.7 ms (±0.5 ms), p95 ≤25 ms, squeeze (<10 ms) near zero, `vtMs` p50/p95 recorded, and no recurring >33 ms pair-arrival gaps on the primary display. If these gates fail after the optimization pass, keep 30→60 opt-in and document the exact failure boundary. Field validation is not yet complete.
 
 
 ## Alternatives Considered

@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title desc">
+  <title id="title">PS5Stream — native PS5 Remote Play for Mac</title>
+  <desc id="desc">A dark technical hero showing the name PS5Stream, its macOS requirements, and a compact frame path from PS5 HEVC stream through decode and 30-to-60 frame planning to Metal presentation, with an alternating real and generated frame timeline.</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#070A0C"/>
+      <stop offset="1" stop-color="#0D1215"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#11191C"/>
+      <stop offset="1" stop-color="#0B1113"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="360" rx="28" fill="url(#bg)"/>
+  <path d="M40 42 H1160 M40 318 H1160" stroke="#223035" stroke-width="1"/>
+
+  <g id="title-block" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" fill="#F4F7F5">
+    <text x="56" y="82" font-size="20" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" letter-spacing="3" fill="#7FE7C4">NATIVE MACOS REMOTE PLAY</text>
+    <text x="56" y="148" font-size="58" font-weight="700" letter-spacing="-1.5">PS5Stream</text>
+    <text x="56" y="192" font-size="25" fill="#D7DEDA">Low-latency PS5 Remote Play with</text>
+    <text x="56" y="226" font-size="25" fill="#D7DEDA">optional 30→60 motion and clean Metal upscaling.</text>
+
+    <g font-size="18" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+      <rect x="56" y="258" width="142" height="34" rx="17" fill="#13201E" stroke="#27594B"/>
+      <text x="75" y="281" fill="#7FE7C4">Apple silicon</text>
+      <rect x="210" y="258" width="126" height="34" rx="17" fill="#13201E" stroke="#27594B"/>
+      <text x="229" y="281" fill="#7FE7C4">macOS 26+</text>
+      <rect x="348" y="258" width="116" height="34" rx="17" fill="#13201E" stroke="#27594B"/>
+      <text x="367" y="281" fill="#7FE7C4">AGPL-3.0</text>
+    </g>
+  </g>
+
+  <g id="frame-path" transform="translate(630 42)">
+    <rect width="520" height="276" rx="22" fill="url(#panel)" stroke="#263438"/>
+    <text x="24" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" letter-spacing="2" fill="#82918C">FRAME PATH</text>
+
+    <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
+      <g transform="translate(24 54)">
+        <rect width="214" height="55" rx="12" fill="#162125" stroke="#2B3B40"/>
+        <text x="16" y="23" font-size="20" font-weight="600" fill="#F4F7F5">PS5 stream</text>
+        <text x="16" y="44" font-size="18" fill="#8FA09A">1080p60 HEVC</text>
+      </g>
+      <path d="M131 109 V130" stroke="#45615A" stroke-width="2"/>
+      <path d="M125 124 L131 132 L137 124" fill="none" stroke="#45615A" stroke-width="2"/>
+
+      <g transform="translate(24 134)">
+        <rect width="214" height="55" rx="12" fill="#162125" stroke="#2B3B40"/>
+        <text x="16" y="23" font-size="20" font-weight="600" fill="#F4F7F5">Frame plan</text>
+        <text x="16" y="44" font-size="18" fill="#8FA09A">30→60 when appropriate</text>
+      </g>
+      <path d="M131 189 V210" stroke="#45615A" stroke-width="2"/>
+      <path d="M125 204 L131 212 L137 204" fill="none" stroke="#45615A" stroke-width="2"/>
+
+      <g transform="translate(24 214)">
+        <rect width="214" height="46" rx="12" fill="#162125" stroke="#2B3B40"/>
+        <text x="16" y="29" font-size="20" font-weight="600" fill="#F4F7F5">Metal present</text>
+      </g>
+
+      <g transform="translate(264 54)">
+        <text x="0" y="0" font-size="18" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" letter-spacing="1" fill="#82918C">OUTPUT TIMELINE</text>
+        <path d="M22 30 V214" stroke="#2E4043" stroke-width="2"/>
+        <circle cx="22" cy="42" r="11" fill="#7FE7C4"/>
+        <circle cx="22" cy="96" r="11" fill="#FFB86B"/>
+        <circle cx="22" cy="150" r="11" fill="#7FE7C4"/>
+        <circle cx="22" cy="204" r="11" fill="#FFB86B"/>
+        <text x="46" y="49" font-size="19" fill="#D7DEDA">real</text>
+        <text x="46" y="103" font-size="19" fill="#D7DEDA">generated</text>
+        <text x="46" y="157" font-size="19" fill="#D7DEDA">real</text>
+        <text x="46" y="211" font-size="19" fill="#D7DEDA">generated</text>
+      </g>
+    </g>
+  </g>
+</svg>
