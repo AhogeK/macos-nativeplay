@@ -1,22 +1,48 @@
 /// Hysteresis for the native backlog drain.
 ///
 /// The native path consumes at most one picture per 60 Hz interval (one beat skipped on a 120 Hz
-/// panel). A Wi-Fi burst can leave a permanent two-frame backlog, and because the source runs at
-/// 59.94 fps the queue would never drain — latency stays pinned at queue depth × 16.7 ms. When the
-/// backlog persists, one free 120 Hz beat is spent on a drain; then the streak resets so at least
-/// three normal presents happen before another drain. That keeps a sustained burst from turning
-/// into "present on every beat" (pair judder).
+/// panel). Wi-Fi delivers the transport in pairs, so a short burst is normal and must not be
+/// drained — draining it would present two pictures 8.3 ms apart and reintroduce pair judder.
+/// Two sustained conditions do deserve a drain, and both reset after a drain so at least the
+/// threshold number of normal presents happen before the next one:
+///
+/// - two presents that still leave two pictures queued (`pending` at the `queueLimit - 1` edge:
+///   one more late frame would overflow and drop), or
+/// - four presents that still leave one picture queued (~67 ms): not a pair burst but a stuck
+///   extra frame, which is what pins latency at 25–29 ms.
 public enum NativeDrainPolicy {
-    public static let threshold = 3
+    public static let nearLimitThreshold = 2
+    public static let persistentThreshold = 4
+
+    public struct State: Equatable, Sendable {
+        public var nearLimitStreak: Int
+        public var persistentStreak: Int
+
+        public init(nearLimitStreak: Int = 0, persistentStreak: Int = 0) {
+            self.nearLimitStreak = nearLimitStreak
+            self.persistentStreak = persistentStreak
+        }
+    }
 
     /// - Parameters:
-    ///   - streak: consecutive presents that left a two-frame backlog.
+    ///   - state: the streaks carried from the previous present.
     ///   - backlogAfterPop: pictures still queued after this present.
-    /// - Returns: the streak for the next present and whether the cooldown must be skipped now.
-    public static func update(streak: Int, backlogAfterPop: Int) -> (streak: Int, drain: Bool) {
-        guard backlogAfterPop >= 2 else { return (0, false) }
-        let next = streak + 1
-        if next >= threshold { return (0, true) }
+    /// - Returns: the state for the next present and whether the cooldown must be skipped now.
+    public static func update(_ state: State, backlogAfterPop: Int) -> (state: State, drain: Bool) {
+        var next = state
+        if backlogAfterPop >= 2 {
+            next.nearLimitStreak += 1
+            next.persistentStreak += 1
+        } else if backlogAfterPop >= 1 {
+            next.nearLimitStreak = 0
+            next.persistentStreak += 1
+        } else {
+            next.nearLimitStreak = 0
+            next.persistentStreak = 0
+        }
+        if next.nearLimitStreak >= nearLimitThreshold || next.persistentStreak >= persistentThreshold {
+            return (State(), true)
+        }
         return (next, false)
     }
 }

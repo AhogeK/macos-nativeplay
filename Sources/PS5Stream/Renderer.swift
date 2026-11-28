@@ -713,12 +713,11 @@ final class RenderView: NSView {
             presentationGate.notePresented(targetAt: targetAt)
             lastPresentAt = CACurrentMediaTime()
             if !interpolating {
-                // A drain resets the streak, so at least three normal presents happen before
-                // another drain even if the Wi-Fi burst continues. That is the difference between
-                // "one extra beat to shed a stuck frame" and "present on every beat".
-                let drain = NativeDrainPolicy.update(streak: nativeBacklogStreak,
+                // Two tiers: two presents at the limit edge, or four presents with one stuck
+                // picture. Either one spends the free beat; both reset the streaks.
+                let drain = NativeDrainPolicy.update(nativeDrainState,
                                                      backlogAfterPop: backlogAfterPop)
-                nativeBacklogStreak = drain.streak
+                nativeDrainState = drain.state
                 nativeCooldownBeats = drain.drain ? 0 : max(0, beatsPerPicture - 1)
             }
         } else { dropped += 1 }
@@ -979,7 +978,7 @@ final class RenderView: NSView {
             cadence.reset()  // don't blend with a frame from before the pause
             lock.lock()
             nativeCooldownBeats = 0
-            nativeBacklogStreak = 0
+            nativeDrainState = NativeDrainPolicy.State()
             lock.unlock()
         }
         // Native playback is a straight passthrough: no picture comparator, no interpolation
@@ -1290,8 +1289,8 @@ final class RenderView: NSView {
     private var lastPresentAt: CFTimeInterval = 0
     /// Beats still to skip in native playback after a present; reset whenever the mode changes.
     private var nativeCooldownBeats = 0
-    /// Consecutive presents that still left a two-frame backlog; drives the drain rule.
-    private var nativeBacklogStreak = 0
+    /// Backlog streaks (limit edge and stuck one-frame) that drive the drain rule.
+    private var nativeDrainState = NativeDrainPolicy.State()
     /// Diagnostics for --verbose: display-link ticks, frames taken, drawables refused.
     private(set) var ticks = 0, taken = 0, noDrawable = 0
     /// Register the four GPU boundaries for one frame. Host notification times are relative
