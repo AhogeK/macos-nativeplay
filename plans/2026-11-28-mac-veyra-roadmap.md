@@ -101,7 +101,7 @@ Explicitly out of scope unless the product direction changes:
 | D1 | First launch: 2160p MetalFX on Retina/high-DPI, 1440p on 1440p external, Native on 1080p | Accepted as baseline | Avoids Native 1080p softness on XDR while keeping external displays sensible. |
 | D2 | Color: Auto + reference-like source intent; soft roll-off to EDR headroom; optional brightness/highlight preference | Accepted as S1 design direction | Fidelity first, with user control for dark/non-XDR displays; validation decides final defaults. |
 | D3 | Do not block on Direct-to-display; close it after minimal control evidence | Accepted for this cycle | Clean Metal control also composited; app-side tweaks have low expected value. |
-| D4 | Motion 30→60 is opt-in; default can stay off, but active-motion stability is a blocking product task | Implemented; intermittent drops remain | Pure `FrameGenerationPlan`, stable repeat-run detection, repeat-drop safety and static-scene no-generation removed hard freezes. User reports overall recovery but still unstable frame generation during active play; optimization is still open. |
+| D4 | Motion 30→60 is opt-in; default can stay off, but active-motion stability is a blocking product task | Implemented; field validation open | Hard freezes were removed by planner/cadence fixes and by replacing the global token queue with one bounded VT pair. A newer unique frame expires the pair, while a duplicate of the same picture cannot cancel an in-time result. Local still/motion playback holds 60 fps without cooldown; real PS5 and FEC recovery still need field validation. |
 | D5 | Keep 1440p visible in the manual menu | Accepted | Auto default is enough; manual option remains available for external displays. |
 | D6 | Present is 1 or 2 frames only; 3 removed | Accepted; code already updated | No evidence 3 helps; more queueing can add latency. |
 | D7 | ContentBadge hidden by default; show via settings/hotkey; Metal-render only if always-on monitoring is required | Accepted | Avoids遮挡 and subview interference. |
@@ -112,9 +112,11 @@ Explicitly out of scope unless the product direction changes:
 | D13 | `frameLatency` stays 1 or 2; Present 3 stays removed | Accepted | macOS accepts only 1/2; 3 never helped and adds queueing risk. |
 | D14 | Fix dark-gradient banding at the earliest quantizing stage; do not mask it with an AI grade or sharpening | Provisional | User confirmed Artifact Clean-up removes the separation. Final-pass deband is default-on but not a substitute; HDR10 behaviour and GPU cost are unvalidated. |
 | D15 | Superseded: do not gate generation on instantaneous `gameFPS` | Superseded by D17 | The noisy FPS estimate toggled generation and queue depth every second, making stability worse. |
-| D17 | Static scenes never queue VT work; every encoded copy refreshes the interpolation endpoint | Accepted with condition | Generated frames cannot add visible motion to a still picture. Repeated real frames update `previous` while planner emits are safely thinned; the VT timestamp must use the latest repeated frame. |
+| D17 | Static scenes never queue VT work; every encoded copy refreshes the interpolation endpoint | Accepted | Generated frames cannot add visible motion to a still picture. Repeated real frames update `previous` while planner emits are safely thinned; VT timestamps use the latest repeated frame. |
 | D16 | Artifact Clean-up is the confirmed remedy for dark-gradient separation; final-pass deband is a default-on optional filter | Accepted with condition | User enabled Artifact Clean-up and the separation disappeared. Deband is enabled by default but unvalidated in HDR10; avoid another unverified transfer rewrite. |
 
+| D18 | At most one real frame waits for a VT result; no global emission token queue | Accepted after expert review | A strict global token queue could head-block all real frames after one missing token. `FramePairScheduler` now expires a pair by identity/epoch and emits real frames directly; late generated results are discarded. |
+| D19 | Decoder/FEC errors and source gaps clear interpolation history, not cadence or VT session | Accepted | Recovery must not interpolate across a discontinuity. `HEVCDecoder` and `StreamClient` notify `FrameInterpolator.noteDiscontinuity`; the VT session stays alive unless a callback is lost or a hard model error occurs. |
 
 ## Target Architecture
 
@@ -129,9 +131,10 @@ flowchart LR
     C --> H[Telemetry<br/>decode / GPU / present / gaps]
     D --> H
     F --> H
-    I[Epoch reset<br/>source / resolution / device] --> B
-    I --> C
-    I --> D
+    J[Single-pair scheduler<br/>25 ms deadline / epoch] --> C
+    J --> H
+    K[Discontinuity reset<br/>FEC / decode / source gap] --> B
+    K --> J
 ```
 
 Rules:
@@ -237,11 +240,11 @@ Steps:
 3. DONE: pass `stillScene` from the cadence detector, route every decoded frame through the planner, set real `emittedAt`, split generated/real drops, and expose emit gap and real-age percentiles.
 
 4. DONE: keep repeat detection stable by updating `motion` only on non-repeat frames and detecting still scenes from a long repeat run. Removed the instantaneous `gameFPS` gate that toggled generation and queue depth.
-5. PARTIAL: deterministic still/motion/burst playback shows no collapse after cadence latch, but it never triggered a timeout, cooldown, or real PS5 network jitter. Field validation remains open.
-6. DONE in code, PARTIAL in validation: generation owns one in-flight VT job, a token-ordered emission queue, epoch invalidation, a measured 25 ms deadline (20 ms expired before every callback in controlled playback), a 300 ms lost-callback watchdog, real-only fallback, and a 2 s/3-late cooldown. Pure gate/cooldown tests pass; a real VT slow-callback integration test and 3–5 min PS5 run are still missing.
-7. DONE: async VT completion and deadline race prevent a late result from blocking later decoded frames; stale generated frames are discarded while the paired real frame presents in order.
-8. DONE: add focused regression tests for repeated-frame safety, stale interpolation jobs, unique-frame passthrough, and native/off modes.
-Acceptance: active-motion 30→60 runs with no user-visible freeze, no repeated `shown fps` collapse, no real-frame drops, no interpolation endpoint drift, present gap p50 ≈16.7 ms (±0.5 ms), p95 ≤25 ms, squeeze (<10 ms) near zero, `vtMs` p50/p95 recorded, and no recurring >33 ms pair-arrival gaps on the primary display. If these gates fail after the optimization pass, keep 30→60 opt-in and document the exact failure boundary. Field validation is not yet complete.
+5. DONE: deterministic still/motion/burst playback shows no collapse after cadence latch. The decisive local fix was not expiring a pending VT pair on the duplicate picture that arrives 16.7 ms later; only a newer unique picture expires it.
+6. DONE in code, PARTIAL in validation: generation owns one in-flight VT job, epoch invalidation, a measured 25 ms deadline (20 ms expired before every callback in controlled playback), a 300 ms lost-callback watchdog, real-only fallback, and a 2 s/3-late cooldown. Pure gate/cooldown/pair tests pass.
+7. DONE: async VT completion and deadline race prevent a late result from blocking later decoded frames; stale generated frames are discarded while the paired real frame presents in order. Real-only passthrough is immediate when the pair is busy, cooling down or invalidated.
+8. DONE: added focused regression tests for repeated-frame safety, stale interpolation jobs, one-pair exclusivity, deadline expiry, unique-frame passthrough, and native/off modes. 18 focused tests pass.
+9. DONE in code: 1 Hz watchdog reports decode/emit age, queue depth and VT in-flight when generation is active. FEC loss, decoder errors, parameter-set changes and >100 ms source gaps clear interpolation history without resetting cadence.
 
 
 ## Alternatives Considered
@@ -267,7 +270,7 @@ Acceptance: active-motion 30→60 runs with no user-visible freeze, no repeated 
 - Resolved: 2160p MetalFX GPU rise — `CAMetalDisplayLink`/compositor scheduling, not a scaler regression.
 - Resolved: 25–40 ms gap classification — output cadence/queue sampling, not source/network/decode.
 - Remaining: HUD/tear appearance of direct sync-off and true glass-to-glass latency; requires camera or equivalent visual baseline.
-- Remaining: real-controller 5-minute stress result; blocked by the live console session.
+- Remaining: real-controller 5-minute stress result and corroborating VT p50/p95/p99 with strong Wi-Fi/FEC corruption; blocked by the live console session. Local deterministic 30→60 playback after the single-pair fix showed no cooldown or freeze and held 60 fps in motion phases.
 - Remaining: SDR banding A/B on the new provisional deband step; compare `--deband`/`--no-deband` with sharpness 0 vs 0.5 and native/1440p/2160p on an 8-bit ramp.
 - Remaining: FSRCNNX shader precision/pass count and full SDR/HDR10 matrix; unchanged.
 

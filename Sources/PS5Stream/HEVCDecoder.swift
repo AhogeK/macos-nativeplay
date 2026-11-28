@@ -7,6 +7,9 @@ import VideoToolbox
 
 final class HEVCDecoder {
     var onFrame: ((CVPixelBuffer, CFTimeInterval) -> Void)?
+    /// Raised on decode failure or a keyframe/parameter-set restart. Frame generation must clear
+    /// its endpoint history; the VT session itself can stay alive.
+    var onDiscontinuity: ((String) -> Void)?
     /// 10-bit output for HDR streams, 8-bit otherwise. Set before the first frame.
     var tenBit = false
     private(set) var lastDecodeMs = 0.0
@@ -141,17 +144,21 @@ final class HEVCDecoder {
             }
         }
         if paramsChanged || (session == nil && vps != nil) {
+            onDiscontinuity?("parameter sets")
             guard rebuildSession() else { return false }
         }
         guard !sample.isEmpty else { return true }  // header-only buffer
-        guard let session, let format else { return false }
+        guard let session, let format else { onDiscontinuity?("no decoder session"); return false }
 
         var block: CMBlockBuffer?
         guard CMBlockBufferCreateWithMemoryBlock(
             allocator: nil, memoryBlock: nil, blockLength: sample.count, blockAllocator: nil,
             customBlockSource: nil, offsetToData: 0, dataLength: sample.count, flags: 0,
             blockBufferOut: &block) == noErr, let block
-        else { return false }
+        else {
+            onDiscontinuity?("sample buffer")
+            return false
+        }
         _ = sample.withUnsafeBytes {
             CMBlockBufferReplaceDataBytes(
                 with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: sample.count)
@@ -162,7 +169,7 @@ final class HEVCDecoder {
             allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1,
             sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 1,
             sampleSizeArray: &size, sampleBufferOut: &sb) == noErr, let sb
-        else { return false }
+        else { onDiscontinuity?("sample setup"); return false }
 
         samplesIn += 1
         let t0 = CACurrentMediaTime()
@@ -187,10 +194,12 @@ final class HEVCDecoder {
                 self.onFrame?(image, decodedAt)
             } else if status != noErr {
                 print("decoder: frame error \(status)")
+                self?.onDiscontinuity?("decode error \(status)")
             }
         }
         lastDecodeMs = (CACurrentMediaTime() - t0) * 1000
         if status == kVTInvalidSessionErr { self.session = nil }
+        if status != noErr { onDiscontinuity?("decode status \(status)") }
         return status == noErr && ok
     }
 }

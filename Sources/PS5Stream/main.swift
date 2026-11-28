@@ -298,8 +298,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         client.verbose = options.verbose
         client.decoder.onFrame = { [weak view] pb, decodedAt in view?.submit(pb, decodeAt: decodedAt) }
+        client.decoder.onDiscontinuity = { [weak view] reason in view?.noteDecoderDiscontinuity(reason) }
+        client.onDiscontinuity = { [weak view] reason in view?.noteDecoderDiscontinuity(reason) }
         // Track the source's recent peak for the highlight boost: follow rises at once, let it fall
-        // slowly so the boost doesn't pump between bright and dark shots.
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self, weak view] _ in
             guard let self, let view, self.client.decoder.tenBit else { return }
             view.sourcePeakNits = max(self.client.decoder.peakNits, view.sourcePeakNits * 0.99)
@@ -346,11 +347,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         input.onControllerConnected = { [weak self] c in self?.client.feedback.attach(c) }
         GCController.controllers().filter { $0.extendedGamepad != nil }.forEach { client.feedback.attach($0) }
-        view.extraStats = { [weak self] in
+        view.extraStats = { [weak self] elapsed in
             guard let c = self?.client else { return "" }
             let i = c.takeInterval()
-            var s = String(format: "net %.1f Mbit/s, biggest frame %d KB | lost %d, decode errors %d | decode %.1f ms",
-                           i.mbits, i.largestKB, i.lost, i.errors, c.decoder.lastDecodeMs)
+            let seconds = max(elapsed, 0.001)
+            var s = String(format: "net %.1f Mbit/s (%.1f Mbit/%.2fs), biggest frame %d KB | lost %d, decode errors %d | decode %.1f ms",
+                           i.mbits / seconds, i.mbits, seconds, i.largestKB, i.lost, i.errors, c.decoder.lastDecodeMs)
             if c.decoder.tenBit { s += String(format: " | peak %.0f nits", c.decoder.peakNits) }
             if !c.micMuted { s += " | mic live" }
             return s

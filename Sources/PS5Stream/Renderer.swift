@@ -295,6 +295,17 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     private var layerIsHDR: Bool?
     private var warnedFormat = false
     private let lock = NSLock()
+    private let statsLock = NSLock()
+
+    private struct StatsSnapshot {
+        let contentResolution: String
+        let gameFPS: Int
+        let interpolating: Bool
+        let vtStats: String
+        let interpSkipped: Int
+        let extra: String
+        let isRecording: Bool
+    }
 
     private struct QueuedFrame {
         let buffer: CVPixelBuffer
@@ -388,11 +399,29 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     private var latencySamples: [Double] = []
 
     private var interpBacklog = 0
-
+    private let telemetryQueue = DispatchQueue(label: "ps5stream.telemetry", qos: .userInitiated)
+    private let heartbeatQueue = DispatchQueue(label: "ps5stream.heartbeat", qos: .utility)
+    private var heartbeatTimer: DispatchSourceTimer?
+    private var lastWatchdogDecodeAt: CFTimeInterval = 0
+    private var lastWatchdogEmitAt: CFTimeInterval = 0
+    private var lastSourceDecodeAt: CFTimeInterval = 0
+    private var skipNoPending = 0
+    private var skipThrottle = 0
+    private var failDescribe = 0
+    private var failTexture = 0
+    private var failPrepare = 0
+    private var failCommandBuffer = 0
+    private var failEncoder = 0
+    private var cbCommitted = 0
+    private var cbCompleted = 0
+    private var cbStatusErrors = 0
+    private var presCallbacks = 0
+    private var presTimeZeroFallbacks = 0
+    private var heartbeatPresented = 0
     private var presented = 0
     private var gpuMsSum = 0.0
     private var lastStats = CACurrentMediaTime()
-    var extraStats: (() -> String)?
+    var extraStats: ((Double) -> String)?
     /// P0a measurement only: per-frame decode/cadence/queue/GPU/display timestamps.
     var traceLatency = false
     private var traceSamples: [FrameTrace] = []
@@ -445,11 +474,17 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         wantsLayer = true
         layer = metalLayer
         PowerSource.startWatching()
+        let heartbeat = DispatchSource.makeTimerSource(queue: heartbeatQueue)
+        heartbeat.schedule(deadline: .now() + 1, repeating: 1)
+        heartbeat.setEventHandler { [weak self] in self?.heartbeatTick() }
+        heartbeat.resume()
+        heartbeatTimer = heartbeat
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     deinit {
+        heartbeatTimer?.cancel()
         lock.lock()
         directStop = true
         lock.unlock()
@@ -719,10 +754,17 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     }
 
     override func keyUp(with event: NSEvent) { onKey?(event.keyCode, false) }
-
-    /// Called from the decoder thread. Every decoded frame goes through one serial interpolator queue
-    /// so real frames cannot overtake older generated frames. Native 60 fps streams are emitted as-is.
+    /// Decoder/FEC discontinuity: clear interpolation endpoints without touching cadence state or
+    /// rebuilding the VT model. The next real frame seeds a fresh pair.
+    func noteDecoderDiscontinuity(_ reason: String) {
+        guard interpolationMode != .off else { return }
+        interpolator?.noteDiscontinuity(reason)
+    }
     func submit(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval = CACurrentMediaTime()) {
+        if lastSourceDecodeAt > 0, decodeAt - lastSourceDecodeAt > 0.1 {
+            noteDecoderDiscontinuity("source gap \(Int((decodeAt - lastSourceDecodeAt) * 1000)) ms")
+        }
+        lastSourceDecodeAt = decodeAt
         if presentProbe == .direct {
             enqueueDirect(pixelBuffer, decodeAt: decodeAt)
             return
@@ -742,8 +784,8 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         // only decides whether the stream is a 30 fps picture repeated inside the 60 fps feed.
         let needsGeneration = on && cadence.halfRate
         if let ip = interpolator {
-            // Every decoded frame goes through one ordered emission queue. A VT result that
-            // misses its deadline drops only itself; the real frame still presents in order.
+            // The interpolator now owns one bounded pair at a time; a deadline or a newer frame
+            // releases the real picture instead of queueing behind a strict global token.
             ip.push(pixelBuffer, repeatFrame: repeatFrame, stillScene: stillScene,
                     halfRate: cadence.halfRate, sourceFPS: 0, mode: mode,
                     generate: needsGeneration,
@@ -758,6 +800,8 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     private func enqueue(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval, cadenceAt: CFTimeInterval, generated: Bool = false) {
         let now = CACurrentMediaTime()
         lock.lock()
+        lastWatchdogDecodeAt = decodeAt
+        lastWatchdogEmitAt = now
         if frameGapSince > 0 {
             let gap = (now - frameGapSince) * 1000
             if gap <= 200 {  // a network/FEC stall is not a display-scheduling gap
@@ -799,6 +843,41 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         queuePeak = max(queuePeak, pending.count)
         received += 1
         lock.unlock()
+    }
+
+    /// Independent 1 Hz stall report on a dispatch queue, not the UI run loop.
+    private func heartbeatTick() {
+        let now = CACurrentMediaTime()
+        lock.lock()
+        let decode = lastWatchdogDecodeAt
+        let emit = lastWatchdogEmitAt
+        let pendingCount = pending.count
+        let ticksNow = ticks
+        let takenNow = taken
+        let committed = cbCommitted
+        let completed = cbCompleted
+        let statusErrors = cbStatusErrors
+        let presents = presCallbacks
+        let fallbacks = presTimeZeroFallbacks
+        let noPending = skipNoPending
+        let throttled = skipThrottle
+        let failureCounts = [failDescribe, failTexture, failPrepare, failCommandBuffer, failEncoder]
+        let lastRecord = lastStats
+        lock.unlock()
+
+        let decodeAge = decode > 0 ? now - decode : 0
+        let emitAge = emit > 0 ? now - emit : 0
+        let recordAge = now - lastRecord
+        let inFlight = interpolator?.inFlightCount ?? 0
+        let line = String(format:
+            "heartbeat: record age %.1f s, decode age %.1f s, emit age %.1f s, link ticks %d, taken %d, pending %d, vt %d, cb c/e/x %d/%d/%d, present cb/fb %d/%d, throttle/pending %d/%d, fail d/t/p/c/e %d/%d/%d/%d/%d",
+            recordAge, decodeAge, emitAge, ticksNow, takenNow, pendingCount, inFlight,
+            committed, completed, statusErrors, presents, fallbacks, throttled, noPending,
+            failureCounts[0], failureCounts[1], failureCounts[2], failureCounts[3], failureCounts[4])
+        try? line.write(toFile: "/tmp/ps5stream.heartbeat", atomically: true, encoding: .utf8)
+        if recordAge > 1.5 || decodeAge > 0.5 || emitAge > 0.5 || statusErrors > 0 {
+            print(line)
+        }
     }
 
     /// Direct probe: the decoder thread never waits and never touches Metal. It keeps only the
@@ -999,7 +1078,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         for (offset, stage) in stages {
             event.notify(listener, atValue: base + offset) { [weak trace] _, _ in
                 guard let trace else { return }
-                DispatchQueue.main.async { trace.gpu[stage] = CACurrentMediaTime() }
+                self.telemetryQueue.async { trace.gpu[stage] = CACurrentMediaTime() }
             }
         }
         cb.encodeSignalEvent(event, value: base)
@@ -1062,13 +1141,21 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
 
     func metalDisplayLink(_ metalLink: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
         let tickAt = traceLatency ? CACurrentMediaTime() : 0
-        let refresh = lastTargetTimestamp > 0
-            ? max(update.targetTimestamp - lastTargetTimestamp, 0.001)
-            : 1.0 / Double(max(window?.screen?.maximumFramesPerSecond ?? 120, 1))
+        let maxHz = Double(max(window?.screen?.maximumFramesPerSecond ?? 120, 1))
+        var rawRefresh = 1.0 / maxHz
+        if lastTargetTimestamp > 0 {
+            rawRefresh = update.targetTimestamp - lastTargetTimestamp
+            if rawRefresh > 0.1 {
+                print(String(format: "display: link resumed after %.1f ms", rawRefresh * 1000))
+            }
+        }
+        // A paused/occluded display link can resume with a target delta of minutes. Never use that
+        // as a 60 fps gate; clamp it to the plausible display range so presentation resumes at once.
+        let refresh = min(max(rawRefresh, 1.0 / maxHz), 1.0 / 30.0)
         lastTargetTimestamp = update.targetTimestamp
         if !loggedDisplay, let screen = window?.screen {
             loggedDisplay = true
-            let hz = 1 / max(refresh, 0.001)
+            let hz = 1 / max(rawRefresh, 0.001)
             print(String(format: "display: %@ | link %.0f Hz (screen max %ld Hz) | EDR headroom now %.1fx, potential %.1fx, reference %.1fx | backing scale %.0f",
                          screen.localizedName, hz, screen.maximumFramesPerSecond,
                          screen.maximumExtendedDynamicRangeColorComponentValue,
@@ -1076,24 +1163,38 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
                          screen.maximumReferenceExtendedDynamicRangeColorComponentValue,
                          window?.backingScaleFactor ?? 0))
         }
+        lock.lock()
         ticks += 1
+        lock.unlock()
         // A 30->60 frame pair arrives together. Present at most once per 60 Hz interval, but start
-        // from the last presentation instead of a fixed every-other-tick phase: a frame that lands
-        // just after a consume tick otherwise waits a whole extra display refresh.
+        // from the last successful presentation instead of a fixed every-other-tick phase: a frame
+        // that lands just after a consume tick otherwise waits a whole extra display refresh.
         if interpolating && interpolationMode == .fps60 && cadence.halfRate {
-            let interval = max(refresh, 1.0 / 60.0)
-            if CACurrentMediaTime() - lastPresentAt < interval - 0.001 { return }
+            let interval = min(max(refresh, 1.0 / 60.0), 1.0 / 30.0)
+            let now = CACurrentMediaTime()
+            if now - lastPresentAt < interval - 0.004 {
+                lock.lock()
+                skipThrottle += 1
+                lock.unlock()
+                return
+            }
         }
         lock.lock()
         let frame = pending.isEmpty ? nil : pending.removeFirst()
+        if frame == nil { skipNoPending += 1 }
         lock.unlock()
         guard let frame else { return }
-        lastPresentAt = CACurrentMediaTime()
+        // `update.drawable` is lazy: never touch it before the gate and pending checks, because a
+        // throttled tick must not request and discard a drawable.
         let rendered = renderFrame(frame: frame, drawable: update.drawable, tickAt: tickAt,
                                    targetAt: update.targetPresentationTimestamp)
-        if !rendered {
+        if rendered {
+            lastPresentAt = CACurrentMediaTime()
+        } else {
+            // A real-time stream must not retry a failed frame: that is a poison-pill loop and
+            // leaves `update.drawable` waiting on a frame that already failed.
             lock.lock()
-            pending.insert(frame, at: 0)
+            dropped += 1
             lock.unlock()
         }
     }
@@ -1109,7 +1210,9 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
             decodeAt: frame.decodeAt, cadenceAt: frame.cadenceAt, tickAt: tickAt,
             targetAt: targetAt, generated: frame.generated) : nil
         trace?.emittedAt = frame.emittedAt
+        lock.lock()
         taken += 1
+        lock.unlock()
         guard let info = describe(pb) else {
             if !warnedFormat {
                 warnedFormat = true
@@ -1278,16 +1381,18 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
                 }
             }
         }
-        signalTrace(cb, base: traceBase, offset: 3)
+
         if let recorder, recorder.isRecording { recorder.capture(cb, frame: out, hdr: info.hdr) }
         encodePresent(cb, source: out, drawable: drawable, traceBase: traceBase)
         drawable.addPresentedHandler { [weak self, trace] d in
             let raw = d.presentedTime
             let fallback = raw <= 0
             let at = fallback ? CACurrentMediaTime() : raw
-            DispatchQueue.main.async {
+            self?.telemetryQueue.async { [weak self] in
                 guard let self, at > 0 else { return }
                 self.lock.lock()
+                self.presCallbacks += 1
+                if fallback { self.presTimeZeroFallbacks += 1 }
                 if self.lastPresentSampleAt > 0 {
                     let gap = (at - self.lastPresentSampleAt) * 1000
                     if gap > 0 && gap < 1000 {
@@ -1343,6 +1448,18 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
             mode += " | link probe"
             if let sync = displaySyncSetting { mode += " sync \(sync ? "on" : "off")" }
         }
+
+        lock.lock()
+        let extraElapsed = max(CACurrentMediaTime() - lastStats, 0.001)
+        lock.unlock()
+        let stats = StatsSnapshot(
+            contentResolution: contentResolution,
+            gameFPS: cadence.gameFPS,
+            interpolating: interpolating,
+            vtStats: interpolator?.latencyStats ?? "off",
+            interpSkipped: interpolator?.skipped ?? 0,
+            extra: extraStats?(extraElapsed) ?? "",
+            isRecording: recorder?.isRecording ?? false)
         cb.addCompletedHandler { [weak self] cb in
             _ = (lumaRef, chromaRef, pb)  // keep the source frame alive until the GPU is done with it
             let gpuStart = cb.gpuStartTime
@@ -1353,15 +1470,26 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
             let readyAt = gpuEnd > 0 ? gpuEnd : callbackAt
             let ms = gpuEnd > 0 && gpuStart > 0 ? (gpuEnd - gpuStart) * 1000 : 0
             let latency = (readyAt - submittedAt) * 1000
-            DispatchQueue.main.async { [weak self] in
+            if let self {
+                lock.lock()
+                cbCompleted += 1
+                if cb.status != .completed { cbStatusErrors += 1 }
+                lock.unlock()
+            }
+            self?.telemetryQueue.async { [weak self] in
                 trace?.gpuStartAt = gpuStart
                 trace?.gpuEndAt = gpuEnd
                 trace?.gpuDoneAt = readyAt
                 trace?.callbackAt = callbackAt
                 if let trace { self?.noteGlobalPresent(trace: trace) }
-                self?.record(gpuMs: ms, latencyMs: latency, mode: mode, scaler: neural ? netName : scalerName, src: (srcW, srcH), out: (outW, outH), trace: trace)
+                self?.record(gpuMs: ms, latencyMs: latency, mode: mode,
+                             scaler: neural ? netName : scalerName,
+                             src: (srcW, srcH), out: (outW, outH), stats: stats, trace: trace)
             }
         }
+        lock.lock()
+        cbCommitted += 1
+        lock.unlock()
         trace?.submitAt = CACurrentMediaTime()
         cb.commit()
         return true
@@ -1435,7 +1563,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         }
     }
 
-    private func record(gpuMs: Double, latencyMs: Double, mode: String, scaler: String, src: (Int, Int), out: (Int, Int), trace: FrameTrace? = nil) {
+    private func record(gpuMs: Double, latencyMs: Double, mode: String, scaler: String, src: (Int, Int), out: (Int, Int), stats: StatsSnapshot, trace: FrameTrace? = nil) {
         presented += 1
         gpuMsSum += gpuMs
         latencySamples.append(latencyMs)
@@ -1510,31 +1638,36 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
             directDisplayGapSamples.removeAll(keepingCapacity: true)
         }
         lock.unlock()
-        let gameRateNote = cadence.gameFPS > 0 ? " game \(cadence.gameFPS) fps," : ""
-        var line = clock + " " + contentResolution + " | " + String(
+        let gameRateNote = stats.gameFPS > 0 ? " game \(stats.gameFPS) fps," : ""
+        var line = clock + " " + stats.contentResolution + " | " + String(
             format: "%@ | %dx%d -> %dx%d |\(gameRateNote) in %.0f fps, shown %.0f fps, skipped %d | GPU %.2f ms | latency p50 %.0f ms p95 %.0f ms | queue peak %d",
             mode, src.0, src.1, out.0, out.1,
             Double(got) / dt, Double(presented) / dt, skipped, gpuMsSum / Double(presented), p50, p95, peak)
-        if interpolating {
+        if stats.interpolating {
             line += String(format: " | pair arrival gap %@ ms, real age %@ ms, drop g/r %d/%d",
                            emitGap, realAge, droppedGenerated, droppedReal)
             line += String(format: " | present gap %@ ms, squeeze %d | vt %@",
-                           presentGap, squeezed, interpolator?.latencyStats ?? "off")
+                           presentGap, squeezed, stats.vtStats)
         }
-        if let ip = interpolator, ip.skipped > 0 { line += " | interp skip \(ip.skipped)" }
+        if stats.interpSkipped > 0 { line += " | interp skip \(stats.interpSkipped)" }
         if !globalStats.isEmpty { line += globalStats }
         if !directStats.isEmpty { line += directStats }
         if traceLatency, !traceSamples.isEmpty { line += " | " + traceLine(traceSamples) }
-        if let extra = extraStats?(), !extra.isEmpty { line += " | " + extra }
-        activeScaler = scaler
-        window?.title = line
-        onSettingsChanged?()
-        if let recorder, recorder.isRecording { recorder.note(line) }
+        if !stats.extra.isEmpty { line += " | " + stats.extra }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.activeScaler = scaler
+            self.window?.title = line
+            self.onSettingsChanged?()
+        }
+        if stats.isRecording { recorder?.note(line) }
         print(line)
         presented = 0
         gpuMsSum = 0
         latencySamples.removeAll(keepingCapacity: true)
         traceSamples.removeAll(keepingCapacity: true)
+        lock.lock()
         lastStats = now
+        lock.unlock()
     }
 }

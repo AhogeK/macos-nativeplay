@@ -59,8 +59,8 @@ enum InterpolationMode: String, CaseIterable {
     }
 }
 
-private final class PendingJob {
-    let token: UInt64
+private final class PendingPair {
+    let id: UInt64
     let epoch: UInt64
     let real: CVPixelBuffer
     let started: CFTimeInterval
@@ -68,11 +68,10 @@ private final class PendingJob {
     /// VTFrameProcessorFrame/parameters and every source/destination buffer stay alive until the
     /// completion callback has run, even after the presentation deadline has discarded the result.
     let hold: [Any]
-    var emitted = false
 
-    init(token: UInt64, epoch: UInt64, real: CVPixelBuffer, started: CFTimeInterval,
+    init(id: UInt64, epoch: UInt64, real: CVPixelBuffer, started: CFTimeInterval,
          emit: @escaping (CVPixelBuffer, Bool) -> Void, hold: [Any]) {
-        self.token = token
+        self.id = id
         self.epoch = epoch
         self.real = real
         self.started = started
@@ -84,7 +83,6 @@ private final class PendingJob {
 final class FrameInterpolator {
     private let workQueue = DispatchQueue(label: "interpolator.work", qos: .userInteractive)
     private let vtQueue = DispatchQueue(label: "interpolator.vt", qos: .userInteractive)
-    private let emitQueue = DispatchQueue(label: "interpolator.emit", qos: .userInteractive)
     private let deadlineQueue = DispatchQueue(label: "interpolator.deadline", qos: .userInteractive, attributes: .concurrent)
 
     private let device: MTLDevice
@@ -107,13 +105,10 @@ final class FrameInterpolator {
 
     private let counters = NSLock()
     private var planner = FrameGenerationPlan()
-    private var deadlineGate = GenerationDeadlineGate()
-    private let emitCondition = NSCondition()
+    private var pairScheduler = FramePairScheduler()
     private var epoch: UInt64 = 0
-    private var tokenID: UInt64 = 0
-    private var nextEmitToken: UInt64 = 0
-    private var inFlightJob: PendingJob?
-    private var orphanedJobs: [UInt64: PendingJob] = [:]
+    private var pairID: UInt64 = 0
+    private var inFlightPair: PendingPair?
     private var cooldown = GenerationCooldown()
     private var lastArrivalAt: CFTimeInterval = 0
 
@@ -170,9 +165,8 @@ final class FrameInterpolator {
         CVMetalTextureCacheCreate(nil, nil, device, nil, &textureCache)
     }
 
-    /// Takes each decoded frame. Emits each in-between before its real frame, in source order.
-    /// `emit` runs on a dedicated serial queue so a late model result cannot let newer frames
-    /// overtake older ones. `repeatFrame` and `halfRate` come from FrameCadence.
+    /// Takes each decoded frame. At most one real frame waits for a VT result; a deadline or a
+    /// newer source frame releases it immediately, so no token queue can stall presentation.
     func push(_ frame: CVPixelBuffer, repeatFrame: Bool = false, stillScene: Bool = false,
               halfRate: Bool = false, sourceFPS: Int = 0,
               mode: InterpolationMode = .fps60, generate: Bool = true,
@@ -184,8 +178,21 @@ final class FrameInterpolator {
             let interval = lastArrivalAt > 0 ? now - lastArrivalAt : 1.0 / 60.0
             lastArrivalAt = now
             cooldown.observeArrival(now, interval: interval)
+
+            // A newer unique source frame expires a late pair. A still-scene duplicate also
+            // expires it, otherwise emitted still frames overtake an earlier pair's generated
+            // and real frames. Still-scene releases are expected and do not count as late VT.
+            if let pair = inFlightPair, (!repeatFrame || stillScene),
+               pairScheduler.expire(pair.id) == .releaseReal {
+                pair.emit(pair.real, false)
+                bumpSkipped()
+                if pair.epoch == epoch, !stillScene, cooldown.markLate(now) {
+                    print("interpolation: late results; real-only for 1.5 s")
+                }
+            }
+
             let wantsEndpoints = mode != .off && halfRate
-            let ready = generate && !failed && inFlightJob == nil && cooldown.allowsGeneration(at: now)
+            let ready = generate && !failed && inFlightPair == nil && cooldown.allowsGeneration(at: now)
             let decision = planner.decide(
                 arrived: arrived, repeatFrame: repeatFrame, stillScene: stillScene,
                 halfRate: halfRate, sourceFPS: sourceFPS,
@@ -195,31 +202,36 @@ final class FrameInterpolator {
             switch decision {
             case .drop:
                 bumpDropped()
-                // A still picture has no "new" frame, but its encoded copies still refresh the
-                // interpolation endpoint. Keep the session alive so motion can resume immediately.
+                // Encoded copies of a still picture refresh the endpoint even when dropped.
                 if wantsEndpoints && stillScene { remember(frame) }
-                return
             case .real:
                 if wantsEndpoints { remember(frame) }
                 if wantsEndpoints && generate && !ready { bumpSkipped() }
-                let token = takeToken()
-                scheduleEmission(token, [(frame, false)], emit: emit)
+                emit(frame, false)
             case .generated:
                 if #available(macOS 26.0, *), ready {
-                    startGeneration(frame, emit: emit) { [weak self] in
-                        guard let self else { return }
-                        if wantsEndpoints { self.remember(frame) }
-                        self.bumpSkipped()
-                        let token = self.takeToken()
-                        self.scheduleEmission(token, [(frame, false)], emit: emit)
-                    }
-                    return
+                    startGeneration(frame, emit: emit)
+                } else {
+                    if wantsEndpoints { remember(frame) }
+                    bumpSkipped()
+                    emit(frame, false)
                 }
-                if wantsEndpoints { remember(frame) }
-                bumpSkipped()
-                let token = takeToken()
-                scheduleEmission(token, [(frame, false)], emit: emit)
             }
+        }
+    }
+
+    /// Clears only interpolation history after a decoder discontinuity. The VT session and the
+    /// cadence latch stay intact; an in-flight result is invalidated by epoch and discarded.
+    func noteDiscontinuity(_ reason: String) {
+        workQueue.async { [self] in
+            if let pair = inFlightPair, pairScheduler.invalidate() == .releaseReal {
+                pair.emit(pair.real, false)
+            }
+            epoch &+= 1
+            previous = nil
+            previousPTS = nil
+            planner.reset()
+            print("interpolation: discontinuity (\(reason)); generation history reset")
         }
     }
 
@@ -227,11 +239,14 @@ final class FrameInterpolator {
     /// only a resolution/format change or a hard model error rebuilds it.
     func reset() {
         workQueue.async { [self] in
-            epoch &+= 1
-            if let job = inFlightJob, deadlineGate.invalidate(job.token), !job.emitted {
-                job.emitted = true
-                scheduleEmission(job.token, [(job.real, false)], emit: job.emit)
+            if let pair = inFlightPair {
+                // Keep the pair registered so its callback (or lost timer) can release the VT
+                // session. Invalidating emits the real frame once; the late result is discarded.
+                if pairScheduler.invalidate() == .releaseReal { pair.emit(pair.real, false) }
+            } else {
+                pairScheduler.reset()
             }
+            epoch &+= 1
             previous = nil
             previousPTS = nil
             planner.reset()
@@ -241,50 +256,43 @@ final class FrameInterpolator {
         }
     }
 
-    private func takeToken() -> UInt64 {
-        let t = tokenID
-        tokenID &+= 1
-        return t
-    }
-
-    /// Serialises emissions by token. A generated frame's emission is scheduled only after VT
-    /// finishes (or its deadline fires), while later real frames queue behind it here.
-    private func scheduleEmission(_ token: UInt64, _ frames: [(CVPixelBuffer, Bool)],
-                                  emit: @escaping (CVPixelBuffer, Bool) -> Void) {
-        emitQueue.async { [self] in
-            emitCondition.lock()
-            while token != nextEmitToken { emitCondition.wait() }
-            for (buffer, generated) in frames { emit(buffer, generated) }
-            nextEmitToken &+= 1
-            emitCondition.broadcast()
-            emitCondition.unlock()
-        }
-    }
-
     /// Session setup may load a model and take longer than one frame. Prepare it on the VT queue
     /// and emit this frame as real if it is not ready yet; later frames continue without stalling.
     @available(macOS 26.0, *)
     private func startGeneration(_ frame: CVPixelBuffer,
-                                 emit: @escaping (CVPixelBuffer, Bool) -> Void,
-                                 fallback: @escaping () -> Void) {
+                                 emit: @escaping (CVPixelBuffer, Bool) -> Void) {
         let w = CVPixelBufferGetWidth(frame), h = CVPixelBufferGetHeight(frame)
-        ensureSession(w, h) { [weak self] ready in
-            guard let self else { return }
-            guard ready else { fallback(); return }
-            self.submitGeneration(frame, emit: emit, fallback: fallback)
+        guard size == (w, h), session != nil, inputPool != nil, outputPool != nil else {
+            // Never emit this frame later: newer frames may already have been presented. Warm the
+            // session in the background and keep presentation moving with the real frame now.
+            remember(frame)
+            bumpSkipped()
+            emit(frame, false)
+            ensureSession(w, h) { _ in }
+            return
         }
+        submitGeneration(frame, emit: emit)
     }
 
     @available(macOS 26.0, *)
     private func submitGeneration(_ frame: CVPixelBuffer,
-                                  emit: @escaping (CVPixelBuffer, Bool) -> Void,
-                                  fallback: @escaping () -> Void) {
+                                  emit: @escaping (CVPixelBuffer, Bool) -> Void) {
         guard let processor = session as? VTFrameProcessor,
               let input = modelInput(frame), let prev = previous,
-              let priorPTS = previousPTS, let pool = outputPool else { fallback(); return }
+              let priorPTS = previousPTS, let pool = outputPool else {
+            remember(frame)
+            bumpSkipped()
+            emit(frame, false)
+            return
+        }
         var out: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
-        guard let out else { fallback(); return }
+        guard let out else {
+            remember(frame)
+            bumpSkipped()
+            emit(frame, false)
+            return
+        }
 
         // The next frame must interpolate from this real source frame, not from the generated one.
         previous = input
@@ -299,82 +307,87 @@ final class FrameInterpolator {
               let params = VTLowLatencyFrameInterpolationParameters(
                 sourceFrame: srcFrame, previousFrame: prevFrame,
                 interpolationPhase: [0.5], destinationFrames: [dst])
-        else { fallback(); return }
+        else {
+            remember(frame)
+            bumpSkipped()
+            emit(frame, false)
+            return
+        }
 
-        let token = takeToken()
-        let job = PendingJob(token: token, epoch: epoch, real: frame,
-                             started: CACurrentMediaTime(), emit: emit,
-                             hold: [input, prev, out, dst, prevFrame, srcFrame, params])
-        _ = deadlineGate.begin(token)
-        inFlightJob = job
+        let id = pairID
+        pairID &+= 1
+        let pair = PendingPair(id: id, epoch: epoch, real: frame,
+                               started: CACurrentMediaTime(), emit: emit,
+                               hold: [input, prev, out, dst, prevFrame, srcFrame, params])
+        guard pairScheduler.begin(id) == .hold else {
+            remember(frame)
+            bumpSkipped()
+            emit(frame, false)
+            return
+        }
+        inFlightPair = pair
         counters.lock(); _inFlight = 1; counters.unlock()
         vtQueue.async { [weak self] in
             guard let self else { return }
             processor.process(parameters: params) { [weak self] _, error in
                 guard let self else { return }
-                self.workQueue.async { self.resolve(job, output: out, error: error) }
+                self.workQueue.async { self.resolve(pair, output: out, error: error) }
             }
         }
-        // Controlled 1080p→2160p playback measured VT callbacks at 20.1–21.0 ms; 20 ms
-        // expired before every callback and produced no generated frames. 25 ms keeps the
-        // real frame within the source interval while allowing those callbacks to land.
+        // Controlled 1080p→2160p playback measured VT callbacks at 20.1–21.0 ms. 25 ms is the
+        // hard cap: beyond that the generated frame no longer belongs to the source interval.
         deadlineQueue.asyncAfter(deadline: .now() + .milliseconds(25)) { [weak self] in
             guard let self else { return }
-            self.workQueue.async { self.resolveLate(job) }
+            self.workQueue.async { self.resolveDeadline(pair) }
         }
         deadlineQueue.asyncAfter(deadline: .now() + .milliseconds(300)) { [weak self] in
             guard let self else { return }
-            self.workQueue.async { self.resolveLost(job) }
+            self.workQueue.async { self.resolveLost(pair) }
         }
     }
 
-    @available(macOS 26.0, *)
-    private func resolve(_ job: PendingJob, output: CVPixelBuffer, error: Error?) {
-        guard inFlightJob === job else { return }
-        let elapsed = (CACurrentMediaTime() - job.started) * 1000
-        counters.lock(); _lastMs = elapsed; _latencySamples.append(elapsed); if _latencySamples.count > 240 { _latencySamples.removeFirst() }; counters.unlock()
-        let stale = job.epoch != epoch
-        let outcome = deadlineGate.finish(job.token)
-        inFlightJob = nil
+    private func resolve(_ pair: PendingPair, output: CVPixelBuffer, error: Error?) {
+        guard inFlightPair === pair else { return }
+        let elapsed = (CACurrentMediaTime() - pair.started) * 1000
+        noteLatency(elapsed)
+        let outcome = pairScheduler.complete(pair.id)
+        inFlightPair = nil
         counters.lock(); _inFlight = 0; counters.unlock()
-        if error != nil || stale {
+        if error != nil || pair.epoch != epoch {
             if let error { print("interpolation: failed (\(error)); showing real frames") }
-            if !stale { hardFailure() }
-            if outcome == .generated && !job.emitted {
-                job.emitted = true
-                scheduleEmission(job.token, [(job.real, false)], emit: job.emit)
-            }
+            if error != nil { hardFailure() }
+            if outcome == .emitPair { pair.emit(pair.real, false) }
             return
         }
-        guard outcome == .generated else { return }  // deadline already released the real frame
-        job.emitted = true
-        CVBufferPropagateAttachments(job.real, output)
+        guard outcome == .emitPair else { return }  // deadline already released the real frame
+        CVBufferPropagateAttachments(pair.real, output)
         bumpGenerated()
         cooldown.noteSuccess()
-        scheduleEmission(job.token, [(output, true), (job.real, false)], emit: job.emit)
+        pair.emit(output, true)
+        pair.emit(pair.real, false)
     }
 
-    private func resolveLate(_ job: PendingJob) {
-        guard inFlightJob === job else { return }
-        guard deadlineGate.expire(job.token) else { return }
-        let elapsed = (CACurrentMediaTime() - job.started) * 1000
-        counters.lock(); _lastMs = elapsed; counters.unlock()
-        if job.epoch == epoch, cooldown.markLate(CACurrentMediaTime()) {
+    private func resolveDeadline(_ pair: PendingPair) {
+        guard inFlightPair === pair else { return }
+        guard pairScheduler.expire(pair.id) == .releaseReal else { return }
+        let elapsed = (CACurrentMediaTime() - pair.started) * 1000
+        noteLatency(elapsed)
+        if pair.epoch == epoch, cooldown.markLate(CACurrentMediaTime()) {
             print("interpolation: late results; real-only for 1.5 s")
         }
         print(String(format: "interpolation: late after %.1f ms; showing real", elapsed))
-        // Keep inFlightJob set: the VT session is still busy until its callback runs.
-        if !job.emitted {
-            job.emitted = true
-            scheduleEmission(job.token, [(job.real, false)], emit: job.emit)
-        }
+        pair.emit(pair.real, false)
+        bumpSkipped()
     }
 
-    private func resolveLost(_ job: PendingJob) {
-        guard inFlightJob === job, deadlineGate.activeToken == job.token else { return }
-        if !deadlineGate.deadlineFired { resolveLate(job) }
-        guard deadlineGate.lose(job.token) else { return }
-        inFlightJob = nil
+    private func resolveLost(_ pair: PendingPair) {
+        guard inFlightPair === pair else { return }
+        if pairScheduler.expire(pair.id) == .releaseReal {
+            pair.emit(pair.real, false)
+            bumpSkipped()
+        }
+        pairScheduler.abandon(pair.id)
+        inFlightPair = nil
         counters.lock(); _inFlight = 0; counters.unlock()
         print("interpolation: callback lost; rebuilding session")
         hardFailure()
@@ -431,7 +444,7 @@ final class FrameInterpolator {
             ready(true)
             return
         }
-        if sessionStarting || inFlightJob != nil {
+        if sessionStarting || inFlightPair != nil {
             ready(false)
             return
         }

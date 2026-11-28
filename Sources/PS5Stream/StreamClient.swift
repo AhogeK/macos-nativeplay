@@ -72,6 +72,8 @@ final class StreamClient {
     let feedback = DualSenseFeedback()
     let mic = Microphone()
     var onQuit: ((String) -> Void)?
+    /// FEC loss or a failed decode invalidates frame-generation history.
+    var onDiscontinuity: ((String) -> Void)?
     /// The PS5 opened its on-screen keyboard; argument is the current text.
     var onKeyboard: ((String) -> Void)?
     /// The PS5 wants the profile passcode; argument is true if the last one was wrong.
@@ -118,6 +120,7 @@ final class StreamClient {
                         me.bytesReceived += size
                         me.largestFrame = max(me.largestFrame, size)
                         me.framesLost += Int(lost)
+                        if lost > 0 { me.onDiscontinuity?("FEC lost \(lost) frame(s)") }
                         let ok = me.decoder.decode(UnsafeBufferPointer(start: buf, count: size))
                         if !ok { me.decodeFailures += 1 }
                         return ok
