@@ -5,8 +5,9 @@
 // with the previous one on a sparse grid (32,000 luma samples, a fraction of a millisecond on the CPU):
 // a difference well below the recent level of motion means "repeat".
 //
-// `halfRate` switches on when repeats keep alternating with new pictures (a 30 fps game) and off when
-// they stop. In a still scene every frame looks like a repeat, so the mode is kept as it was.
+// `halfRate` switches on when repeats keep alternating with new pictures (a 30 fps game). A real
+// 60 fps scene can follow a 30 fps one; two full 24-frame windows of unique pictures exit it.
+// A still scene is ignored by both votes: every frame looks like a repeat there.
 
 import CoreVideo
 import Foundation
@@ -18,10 +19,28 @@ final class FrameCadence {
     private(set) var halfRate = false
     private(set) var stillScene = false
     private var halfVotes = 0
+    private var fullVotes = 0
     private var uniqueThisSecond = 0, framesThisSecond = 0
+    private var repeatRun = 0
     private var secondStart = CFAbsoluteTimeGetCurrent()
     /// New pictures per second over the last full second (the game's frame rate).
     private(set) var gameFPS = 0
+
+    /// Start a new generation epoch: never mix cadence history across a stream pause or mode change.
+    func reset() {
+        previous.removeAll(keepingCapacity: true)
+        motion = 2.0
+        history.removeAll(keepingCapacity: true)
+        halfRate = false
+        stillScene = false
+        halfVotes = 0
+        fullVotes = 0
+        uniqueThisSecond = 0
+        framesThisSecond = 0
+        repeatRun = 0
+        secondStart = CFAbsoluteTimeGetCurrent()
+        gameFPS = 0
+    }
 
     /// Returns whether `pb` repeats the frame before it.
     func observe(_ pb: CVPixelBuffer) -> Bool {
@@ -35,28 +54,46 @@ final class FrameCadence {
 
         // Below a fifth of recent motion (and under a code value) counts as a repeat.
         let isRepeat = diff < min(1.0, max(0.25, motion * 0.2))
-        motion = motion * 0.9 + diff * 0.1
-        let still = diff < 0.25 && motion < 0.6  // nothing moving: can't tell repeats from new pictures
-        stillScene = still
+        if isRepeat {
+            repeatRun += 1
+        } else {
+            repeatRun = 0
+            motion = motion * 0.9 + diff * 0.1
+        }
+        // A static picture produces a long repeat run. Detect it from the run itself instead of
+        // decaying `motion`, which made compression noise look like new pictures and destabilised
+        // the 30 fps measurement.
+        stillScene = isRepeat && (motion < 0.6 || repeatRun >= 6)
 
         history.append(isRepeat)
         if history.count > 24 { history.removeFirst() }
-        if !still && history.count == 24 {
+        if history.count == 24 {
             let repeats = history.filter { $0 }.count
-            // Alternating pattern: about half repeats, never two new pictures in a row for long.
             var alternations = 0
             for i in 1..<history.count where history[i] != history[i - 1] { alternations += 1 }
-            let looksHalf = repeats >= 9 && repeats <= 15 && alternations >= 16
-            // Two consecutive windows (~0.8 s at 60) must agree before calling a game 30 fps. Once
-            // it is 30, keep it for the rest of the stream: a 30 fps game's menu or loading screen
-            // can run at 60, and switching back and forth there reset the interpolator and made
-            // the picture flash. A true 60 fps game never produces this alternating pattern, so it
-            // never enters this state.
-            if looksHalf { halfVotes += 1 } else { halfVotes = 0 }
+            if stillScene {
+                // No cadence vote in a still scene: every frame looks like a repeat.
+                halfVotes = 0
+                fullVotes = 0
+            } else if repeats >= 9 && repeats <= 15 && alternations >= 16 {
+                halfVotes += 1
+                fullVotes = 0
+            } else if repeats <= 2 && alternations <= 4 {
+                fullVotes += 1
+                halfVotes = 0
+            } else {
+                halfVotes = 0
+                fullVotes = 0
+            }
+            // Two consecutive windows (~0.8 s at 60 fps) prevent a menu or fade from toggling.
             if !halfRate && halfVotes >= 2 {
                 halfRate = true
                 halfVotes = 0
                 print("cadence: game looks like 30 fps")
+            } else if halfRate && fullVotes >= 2 {
+                halfRate = false
+                fullVotes = 0
+                print("cadence: game looks like 60 fps")
             }
         }
 

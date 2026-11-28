@@ -319,6 +319,9 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     private var frameGapSamples = 0
     private var emitGapSamples: [Double] = []
     private var realAgeSamples: [Double] = []
+    private var presentGapSamples: [Double] = []
+    private var squeezedPresents = 0
+    private var lastPresentSampleAt: CFTimeInterval = 0
     private var droppedGenerated = 0
     private var droppedReal = 0
     private var queueLimit: Int {
@@ -385,7 +388,6 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
     private var latencySamples: [Double] = []
 
     private var interpBacklog = 0
-    private var interpSkipped = 0
 
     private var presented = 0
     private var gpuMsSum = 0.0
@@ -591,6 +593,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         }
         interpolationMode = mode
         interpolator?.reset()
+        cadence.reset()
         UserDefaults.standard.set(mode.rawValue, forKey: "interpolateMode")
         print("render: frame generation \(mode.displayName)")
         onSettingsChanged?()
@@ -724,40 +727,26 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
             enqueueDirect(pixelBuffer, decodeAt: decodeAt)
             return
         }
-        let on = interpolating
+        let on = interpolationMode != .off
         if on != wasInterpolating {
             wasInterpolating = on
-            interpolator?.reset()  // don't blend with a frame from before the pause
+            interpolator?.reset()
+            cadence.reset()  // don't blend with a frame from before the pause
         }
         let repeatFrame = cadence.observe(pixelBuffer)
         let stillScene = cadence.stillScene
-        let sourceFPS = cadence.gameFPS
+
         let cadenceAt = CACurrentMediaTime()
         let mode = interpolationMode
-        let in30Band = sourceFPS == 0 || (sourceFPS >= 20 && sourceFPS <= 42)
-        let needsGeneration = on && cadence.halfRate && in30Band
-        let generate: Bool
-        if needsGeneration {
-            lock.lock()
-            generate = interpBacklog < 2
-            if generate { interpBacklog += 1 } else { interpSkipped += 1 }
-            lock.unlock()
-        } else {
-            generate = false
-        }
+        // The interpolator owns its in-flight cap, deadline and real-only cooldown. The renderer
+        // only decides whether the stream is a 30 fps picture repeated inside the 60 fps feed.
+        let needsGeneration = on && cadence.halfRate
         if let ip = interpolator {
-            // Every decoded frame goes through one serial interpolator queue, including frames
-            // shown without an in-between. A busy model then costs smoothness, never ordering:
-            // enqueueing a real frame directly here let it overtake an older generated frame and
-            // produced the visible "rewind and recover" jump.
+            // Every decoded frame goes through one ordered emission queue. A VT result that
+            // misses its deadline drops only itself; the real frame still presents in order.
             ip.push(pixelBuffer, repeatFrame: repeatFrame, stillScene: stillScene,
-                    halfRate: cadence.halfRate, sourceFPS: sourceFPS, mode: mode, generate: generate,
-                    completion: { [weak self] in
-                        guard generate, let self else { return }
-                        self.lock.lock()
-                        self.interpBacklog = max(0, self.interpBacklog - 1)
-                        self.lock.unlock()
-                    },
+                    halfRate: cadence.halfRate, sourceFPS: 0, mode: mode,
+                    generate: needsGeneration,
                     emit: { [weak self] pb, generated in
                         self?.enqueue(pb, decodeAt: decodeAt, cadenceAt: cadenceAt, generated: generated)
                     })
@@ -781,7 +770,7 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
                 if frameGapSamples % 60 == 1 {
                     let age = (Date().timeIntervalSince1970 - Input.lastInputAt) * 1000
                     print(String(format: "render: emit gap %.1f ms (max %.1f), input age %.0f ms, queue %d/%d, interp %d, halfRate %@, generated %@",
-                                 gap, maxFrameGapMs, age, pending.count, queueLimit, interpBacklog,
+                                 gap, maxFrameGapMs, age, pending.count, queueLimit, interpolator?.inFlightCount ?? 0,
                                  cadence.halfRate ? "yes" : "no", generated ? "yes" : "no"))
                 }
             }
@@ -1292,19 +1281,25 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         signalTrace(cb, base: traceBase, offset: 3)
         if let recorder, recorder.isRecording { recorder.capture(cb, frame: out, hdr: info.hdr) }
         encodePresent(cb, source: out, drawable: drawable, traceBase: traceBase)
-        if let trace {
-            drawable.addPresentedHandler { [weak self, trace] d in
-                let raw = d.presentedTime
-                let fallback = raw <= 0
-                let at = fallback ? CACurrentMediaTime() : raw
-                DispatchQueue.main.async {
-                    trace.presentedAt = at
-                    trace.presentedRaw = raw
-                    trace.presentedFallback = fallback
-                    guard let self, at > 0 else { return }
-                    self.noteGlobalPresent(trace: trace)
-                    guard self.presentProbe == .direct else { return }
-                    self.lock.lock()
+        drawable.addPresentedHandler { [weak self, trace] d in
+            let raw = d.presentedTime
+            let fallback = raw <= 0
+            let at = fallback ? CACurrentMediaTime() : raw
+            DispatchQueue.main.async {
+                guard let self, at > 0 else { return }
+                self.lock.lock()
+                if self.lastPresentSampleAt > 0 {
+                    let gap = (at - self.lastPresentSampleAt) * 1000
+                    if gap > 0 && gap < 1000 {
+                        if self.presentGapSamples.count >= Self.percentileCapacity {
+                            self.presentGapSamples.removeFirst()
+                        }
+                        self.presentGapSamples.append(gap)
+                        if gap < 10 { self.squeezedPresents += 1 }
+                    }
+                }
+                self.lastPresentSampleAt = at
+                if self.presentProbe == .direct {
                     if self.lastDirectPresentAt > 0 {
                         if self.directDisplayGapSamples.count >= Self.percentileCapacity {
                             self.directDisplayGapSamples.removeFirst()
@@ -1312,8 +1307,13 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
                         self.directDisplayGapSamples.append((at - self.lastDirectPresentAt) * 1000)
                     }
                     self.lastDirectPresentAt = at
-                    self.lock.unlock()
                 }
+                self.lock.unlock()
+                guard let trace else { return }
+                trace.presentedAt = at
+                trace.presentedRaw = raw
+                trace.presentedFallback = fallback
+                self.noteGlobalPresent(trace: trace)
             }
         }
         cb.present(drawable)
@@ -1476,17 +1476,20 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
         var globalStats = ""
         var directStats = ""
         lock.lock()
-        let got = received, skipped = dropped, peak = queuePeak, ipSkip = interpSkipped
-        let droppedGen = droppedGenerated, droppedRealFrame = droppedReal
+        let got = received, skipped = dropped, peak = queuePeak
         let emitGap = percentilePair(emitGapSamples)
         let realAge = percentilePair(realAgeSamples)
+        let presentGap = percentilePair(presentGapSamples)
+        let squeezed = squeezedPresents
         received = 0
         dropped = 0
         droppedGenerated = 0
         droppedReal = 0
-        interpSkipped = 0
+
         emitGapSamples.removeAll(keepingCapacity: true)
         realAgeSamples.removeAll(keepingCapacity: true)
+        presentGapSamples.removeAll(keepingCapacity: true)
+        squeezedPresents = 0
         queuePeak = presentProbe == .direct ? (directFrame == nil ? 0 : 1) : pending.count
         let sorted = latencySamples.sorted()
         let p50 = sorted[sorted.count / 2]
@@ -1513,10 +1516,12 @@ final class RenderView: NSView, CAMetalDisplayLinkDelegate {
             mode, src.0, src.1, out.0, out.1,
             Double(got) / dt, Double(presented) / dt, skipped, gpuMsSum / Double(presented), p50, p95, peak)
         if interpolating {
-            line += String(format: " | emit gap %@ ms, real age %@ ms, drop g/r %d/%d",
-                           emitGap, realAge, droppedGen, droppedRealFrame)
+            line += String(format: " | pair arrival gap %@ ms, real age %@ ms, drop g/r %d/%d",
+                           emitGap, realAge, droppedGenerated, droppedReal)
+            line += String(format: " | present gap %@ ms, squeeze %d | vt %@",
+                           presentGap, squeezed, interpolator?.latencyStats ?? "off")
         }
-        if ipSkip > 0 { line += " | interp skip \(ipSkip)" }
+        if let ip = interpolator, ip.skipped > 0 { line += " | interp skip \(ip.skipped)" }
         if !globalStats.isEmpty { line += globalStats }
         if !directStats.isEmpty { line += directStats }
         if traceLatency, !traceSamples.isEmpty { line += " | " + traceLine(traceSamples) }

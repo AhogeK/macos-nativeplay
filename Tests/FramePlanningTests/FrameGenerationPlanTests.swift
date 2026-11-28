@@ -33,11 +33,11 @@ import Testing
 @Test func stillSceneAlternatesInsteadOfFreezing() {
     var plan = FrameGenerationPlan()
     #expect(plan.decide(arrived: 0, repeatFrame: true, stillScene: true,
-                        halfRate: true, mode: .fps60, canGenerate: true) == .generated(0.5))
+                        halfRate: true, mode: .fps60, canGenerate: true) == .real)
     #expect(plan.decide(arrived: 1.0 / 60, repeatFrame: true, stillScene: true,
                         halfRate: true, mode: .fps60, canGenerate: true) == .drop)
     #expect(plan.decide(arrived: 2.0 / 60, repeatFrame: true, stillScene: true,
-                        halfRate: true, mode: .fps60, canGenerate: true) == .generated(0.5))
+                        halfRate: true, mode: .fps60, canGenerate: true) == .real)
 }
 
 @Test func longRepeatRunNeverFreezes() {
@@ -49,6 +49,15 @@ import Testing
         if decision == .real { reals += 1 }
     }
     #expect(reals >= 2)
+}
+
+@Test func stickyHalfRateWithUniqueFramesPassesThrough() {
+    var plan = FrameGenerationPlan()
+    for i in 0..<8 {
+        let decision = plan.decide(arrived: Double(i) / 60, repeatFrame: false, stillScene: false,
+                                   halfRate: true, mode: .fps60, canGenerate: true)
+        #expect(decision != .drop)
+    }
 }
 
 @Test func offAndNonHalfRateStayNative() {

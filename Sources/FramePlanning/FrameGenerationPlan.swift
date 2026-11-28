@@ -52,12 +52,17 @@ public struct FrameGenerationPlan: Equatable, Sendable {
             return .real
         }
 
-        let keep: Bool
         if stillScene {
             consecutiveDrops = 0
             halfPhase.toggle()
-            keep = halfPhase
-        } else if repeatFrame {
+            guard halfPhase else { return .drop }
+            lastUniqueAt = arrived
+            // Nothing moves here. Keep 30 fps output without sending stale work to the VT queue;
+            // that work used to fill the backlog and cause drops when motion resumed.
+            return .real
+        }
+        let keep: Bool
+        if repeatFrame {
             consecutiveDrops += 1
             if consecutiveDrops > 2 {
                 // A scene can stop moving before the cadence detector calls it still. Emitting one
@@ -83,6 +88,7 @@ public struct FrameGenerationPlan: Equatable, Sendable {
             generateCredit -= 1
             return .generated(0.5)
         }
+
         return .real
     }
 }

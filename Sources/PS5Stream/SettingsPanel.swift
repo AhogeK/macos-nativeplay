@@ -186,7 +186,7 @@ final class SettingsPanel: NSVisualEffectView {
         let heavy4K = v.outputHeight == 2160 && v.upscale == .neuralHQ
         contentNote.stringValue = v.contentResolution + (heavy4K ? "\nHQ 4K is heavy; use MetalFX/fast" : "")
         contentNote.toolTip = "Actual game-content resolution, not the size of the letterboxed drawable"
-        motion.selectItem(withTitle: v.interpolationMode.displayName)
+        motion.selectItem(at: InterpolationMode.allCases.firstIndex(of: v.interpolationMode) ?? 0)
         motion.isEnabled = FrameInterpolator.isSupported
         if !FrameInterpolator.isSupported {
             motionNote.stringValue = "Needs macOS 26"
@@ -207,7 +207,7 @@ final class SettingsPanel: NSVisualEffectView {
         boost.state = v.highlightBoost ? .on : .off
         boost.isHidden = !v.streamHDR
         boost.isEnabled = v.streamHDR
-        chroma.selectItem(withTitle: v.chromaFilter.displayName)
+        chroma.selectItem(at: RenderView.ChromaFilter.allCases.firstIndex(of: v.chromaFilter) ?? 0)
         cleanup.state = v.cleanup ? .on : .off
         deband.state = v.deband ? .on : .off
         look.state = v.enhanceLook ? .on : .off
