@@ -9,6 +9,20 @@ VERSION=${VERSION:-$(git describe --tags --match 'v*' --abbrev=0 2>/dev/null | s
 VERSION=${VERSION:-0.0.0}
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 
+# The vendored chiaki-ng stays clean. Apply the local Takion burst patch for the build,
+# then restore the submodule so the worktree does not accumulate a permanent dirty file.
+PATCH=patches/chiaki-ng-takion-rcvbuf.patch
+PATCH_APPLIED=0
+if ! grep -q 'TAKION_SOCKET_RCVBUF' vendor/chiaki-ng/lib/src/takion.c; then
+  git -C vendor/chiaki-ng apply "$PWD/$PATCH"
+  PATCH_APPLIED=1
+fi
+cleanup_vendor_patch() {
+  if [[ "$PATCH_APPLIED" == 1 ]]; then
+    git -C vendor/chiaki-ng checkout -- lib/src/takion.c
+  fi
+}
+trap cleanup_vendor_patch EXIT
 swift build -c release
 APP=build/PS5Stream.app
 rm -rf "$APP"

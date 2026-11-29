@@ -13,3 +13,5 @@ samples/
 # Neural grade training environment, data and model cache (Tools/relight)
 Tools/relight/.venv/
 Tools/relight/data/
+# Local historical review archives, not part of the tracked report index
+.omp/report/local/
