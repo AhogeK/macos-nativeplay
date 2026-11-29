@@ -11,6 +11,7 @@
 import AVFoundation
 import AppKit
 import CoreGraphics
+import QuartzCore
 import GameController
 
 private func builtInScreen() -> NSScreen? {
@@ -38,6 +39,7 @@ struct Options {
     var fullscreen = true
 
     var builtinScreen = false
+    var testOverlayScreen: Int?
     var dumpFrame = false
     var hudEnabled = (UserDefaults.standard.object(forKey: "hudEnabled") as? NSNumber)?.boolValue ?? true
     var hudOpacity = (UserDefaults.standard.object(forKey: "hudOpacity") as? NSNumber)?.doubleValue ?? 0.35
@@ -53,6 +55,7 @@ struct Options {
             case "--verbose": verbose = true
             case "--screen":
                 if it.next() == "builtin" { builtinScreen = true }
+            case "--test-overlay": testOverlayScreen = it.next().flatMap(Int.init)
             case "--bitrate": bitrate = it.next().flatMap { UInt32($0) } ?? bitrate
             case "--seconds": seconds = it.next().flatMap { Double($0) }
             case "--test-feedback": testFeedback = true
@@ -152,34 +155,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.setHUDOpacity(options.hudOpacity)
         if options.dumpFrame { view.armFrameDump() }
         let container = VideoContainer(video: view)
-        window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1512, height: 850),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
-            backing: .buffered, defer: false)
-        window.title = "PS5Stream"
-        window.contentView = container
-        installMenu(settings: container)
-        window.collectionBehavior = [.fullScreenPrimary]
-        if options.builtinScreen, let screen = builtInScreen() {
-            let size = NSSize(width: 1512, height: 850)
-            let frame = NSRect(x: screen.frame.midX - size.width / 2,
-                               y: screen.frame.midY - size.height / 2,
-                               width: size.width, height: size.height)
-            window.setFrame(frame, display: false)
-            print("window: testing on built-in display \(screen.localizedName)")
-        } else {
-            window.center()
+        if let index = options.testOverlayScreen {
+            if NSScreen.screens.indices.contains(index) {
+                let screen = NSScreen.screens[index]
+                window = NSWindow(contentRect: screen.frame, styleMask: [.borderless],
+                                  backing: .buffered, defer: false)
+                window.title = "PS5Stream test overlay"
+                window.contentView = container
+                window.level = .floating
+                window.ignoresMouseEvents = true
+                window.collectionBehavior = [.canJoinAllSpaces, .stationary]
+                window.setFrame(screen.frame, display: false)
+                window.orderFrontRegardless()
+                print("window: test overlay \(index) on \(screen.localizedName)")
+            } else {
+                print("window: no screen \(index); using the normal window")
+            }
         }
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(view)
-        NSApp.activate(ignoringOtherApps: true)
-        if options.fullscreen && !options.testFeedback {
-            // Let AppKit finish ordering the window before asking for a fullscreen space. Asking in
-            // the same run-loop turn can leave a normal 16:9 window at the visible-frame size.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                guard let self else { return }
-                NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
-                self.window.toggleFullScreen(nil)
+        if window == nil {
+            window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 1512, height: 850),
+                styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                backing: .buffered, defer: false)
+            window.title = "PS5Stream"
+            window.contentView = container
+            installMenu(settings: container)
+            window.collectionBehavior = [.fullScreenPrimary]
+            if options.builtinScreen, let screen = builtInScreen() {
+                let size = NSSize(width: 1512, height: 850)
+                let frame = NSRect(x: screen.frame.midX - size.width / 2,
+                                   y: screen.frame.midY - size.height / 2,
+                                   width: size.width, height: size.height)
+                window.setFrame(frame, display: false)
+                print("window: testing on built-in display \(screen.localizedName)")
+            } else {
+                window.center()
+            }
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(view)
+            NSApp.activate(ignoringOtherApps: true)
+            if options.fullscreen && !options.testFeedback {
+                // Let AppKit finish ordering the window before asking for a fullscreen space. Asking in
+                // the same run-loop turn can leave a normal 16:9 window at the visible-frame size.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    guard let self else { return }
+                    NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
+                    self.window.toggleFullScreen(nil)
+                }
             }
         }
 
@@ -207,7 +229,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fail("No paired console found. Pair the PS5 in chiaki-ng first.")
         }
         client.verbose = options.verbose
-        client.decoder.onFrame = { [weak view] pb, decodedAt in view?.submit(pb, decodeAt: decodedAt) }
+        client.decoder.onFrame = { [weak view] pb, decodedAt, receivedAt in
+            view?.submit(pb, decodeAt: decodedAt, receivedAt: receivedAt)
+        }
         client.onQuit = { [weak self] reason in
             guard let self else { return }
             // The PS5 keeps the previous session busy for a few seconds after it ends.
@@ -236,7 +260,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             self.input.key(code, down: down)
         }
-        input.onChange = { [weak self] state in self?.client.send(state) }
+        input.onChange = { [weak self] state in
+            guard let self else { return }
+            let started = CACurrentMediaTime()
+            self.client.send(state)
+            Stage0Trace.shared.inputSend((CACurrentMediaTime() - started) * 1000)
+        }
         settingsPanel?.micLive = { [weak self] in self.map { !$0.client.micMuted } }
         settingsPanel?.toggleMic = { [weak self] in self?.client.toggleMic() }
         settingsPanel?.audioVolume = { [weak self] in self?.client.audioVolume }

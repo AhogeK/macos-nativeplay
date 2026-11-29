@@ -67,6 +67,10 @@ fragment float4 pfrag(VOut in [[stage_in]],
     }
     return float4(max(c.rgb, 0.0), 1.0);
 }
+fragment float4 copyfrag(VOut in [[stage_in]], texture2d<float> src [[texture(0)]]) {
+    constexpr sampler s(filter::nearest, address::clamp_to_edge);
+    return float4(src.sample(s, in.uv).rgb, 1.0);
+}
 """
 
 private struct Uniforms {
@@ -95,6 +99,7 @@ final class RenderView: NSView {
     private var textureCache: CVMetalTextureCache!
     private var pipeline: MTLRenderPipelineState!
     private var presentPipeline: MTLRenderPipelineState!
+    private var copyPipeline: MTLRenderPipelineState!
     private var displayLink: CADisplayLink?
     private var activity: NSObjectProtocol?
     private var occlusionObserver: NSObjectProtocol?
@@ -110,6 +115,7 @@ final class RenderView: NSView {
     private var cachedHasWindow = false
     private var cachedScale: CGFloat = 2
     private var cachedMaxFPS: Double = 60
+    private var cachedDrawableSize: (width: Int, height: Int) = (0, 0)
     private var warnedFormat = false
     private var warnedCleaner = false
     private let lock = NSLock()
@@ -117,14 +123,30 @@ final class RenderView: NSView {
     private struct QueuedFrame {
         let buffer: CVPixelBuffer
         let decodeAt: CFTimeInterval
+        let trace: FrameTrace
         var emittedAt: CFTimeInterval = 0
         var submittedAt: CFTimeInterval { decodeAt }
+    }
+    private struct ReadyFrame {
+        var frame: QueuedFrame
+        let slot: ReadyTexturePool.Slot
+        let out: (width: Int, height: Int)
+        let view: (x: Int, y: Int, width: Int, height: Int)
     }
     /// Decoded frames waiting for a screen refresh. Wi-Fi delivers frames in bursts, so keeping
     /// only the newest one threw away the first of every pair; a short queue shows both on
     /// successive refreshes instead. Capped so a slow display can't build up latency.
     private var pending: [QueuedFrame] = []
     private let queueLimit = 3
+    private var ready: [ReadyFrame] = []
+    private let readyPool: ReadyTexturePool
+    private let preRenderWake = DispatchSemaphore(value: 0)
+    private let presentWake = DispatchSemaphore(value: 0)
+    private lazy var presentQueue = DispatchQueue(label: "ps5stream.present", qos: .userInteractive)
+    private var lowLatencyPacer = LowLatencyPacer()
+    private(set) var lowLatency = ProcessInfo.processInfo.environment["PS5STREAM_SYNC_OFF"] == "1"
+        || UserDefaults.standard.bool(forKey: "lowLatency")
+    private lazy var preRenderQueue = DispatchQueue(label: "ps5stream.prerender", qos: .userInteractive)
     private var queuePeak = 0
     private var frameGapSince: CFTimeInterval = 0
     private var maxFrameGapMs = 0.0
@@ -153,6 +175,14 @@ final class RenderView: NSView {
     private var presentationGate = PresentationGate()
     private var lastNoPendingSample = 0
     private var lastThrottleSample = 0
+    private var pacerHolds = 0
+    private var lastPacerHoldSample = 0
+    private let stallWatchdog = StallWatchdog()
+    private var lastPresentProgressAt = CACurrentMediaTime()
+    private var watchdogWakes = 0
+    private var lastCBStatus = "none"
+    private var lastCBError = "none"
+    private var lastPresentCallbacksSample = 0
     private var cbCommitted = 0
     private var cbCompleted = 0
     private var cbStatusErrors = 0
@@ -211,16 +241,19 @@ final class RenderView: NSView {
     private(set) var ticks = 0, taken = 0, noDrawable = 0
 
     override init(frame: NSRect) {
+        readyPool = ReadyTexturePool(device: device, capacity: 2)
         super.init(frame: frame)
         CVMetalTextureCacheCreate(nil, nil, device, nil, &textureCache)
 
         metalLayer.device = device
         metalLayer.pixelFormat = .rgba16Float
+        print("render: pixel format rgba16f")
         metalLayer.framebufferOnly = true
         metalLayer.isOpaque = true
         metalLayer.contentsGravity = .resize
         metalLayer.maximumDrawableCount = 3
         metalLayer.allowsNextDrawableTimeout = true
+        metalLayer.displaySyncEnabled = !lowLatency
         metalLayer.backgroundColor = NSColor.black.cgColor
         metalLayer.wantsExtendedDynamicRangeContent = false
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
@@ -237,6 +270,11 @@ final class RenderView: NSView {
         ppd.fragmentFunction = lib.makeFunction(name: "pfrag")
         ppd.colorAttachments[0].pixelFormat = metalLayer.pixelFormat
         presentPipeline = try! device.makeRenderPipelineState(descriptor: ppd)
+        let cpd = MTLRenderPipelineDescriptor()
+        cpd.vertexFunction = lib.makeFunction(name: "vmain")
+        cpd.fragmentFunction = lib.makeFunction(name: "copyfrag")
+        cpd.colorAttachments[0].pixelFormat = metalLayer.pixelFormat
+        copyPipeline = try! device.makeRenderPipelineState(descriptor: cpd)
 
         wantsLayer = true
         layer = metalLayer
@@ -249,6 +287,8 @@ final class RenderView: NSView {
         heartbeat.resume()
         heartbeatTimer = heartbeat
         startRenderLoop()
+        startPreRenderLoop()
+        startPresentLoop()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -262,6 +302,8 @@ final class RenderView: NSView {
         renderStop = true
         lock.unlock()
         renderWake.signal()
+        presentWake.signal()
+        preRenderWake.signal()
     }
 
     override var isOpaque: Bool { true }
@@ -285,6 +327,7 @@ final class RenderView: NSView {
     }
 
     private func fullScreenChanged() {
+        print("window: fullScreen \(isFullScreen) frame \(window?.frame ?? .zero) view \(bounds)")
         window?.invalidateCursorRects(for: self)
         if isFullScreen {
             NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
@@ -316,12 +359,152 @@ final class RenderView: NSView {
             }
         }
     }
+    private func startPreRenderLoop() {
+        preRenderQueue.async { [weak self] in
+            while true {
+                guard let self else { return }
+                self.preRenderWake.wait()
+                while self.preRenderWake.wait(timeout: .now()) == .success {}
+                self.lock.lock()
+                if self.renderStop { self.lock.unlock(); return }
+                let hasPending = !self.pending.isEmpty
+                let out = self.cachedDrawableSize
+                let can = self.cachedHasWindow
+                self.lock.unlock()
+                guard can, hasPending, out.width > 0, out.height > 0 else { continue }
+                self.lock.lock()
+                let readyDepth = self.ready.count
+                self.lock.unlock()
+                guard readyDepth == 0 else { continue }
+                guard self.readyPool.ensure(width: out.width, height: out.height,
+                                            format: .rgba16Float),
+                      let slot = self.readyPool.borrow() else { continue }
+                self.lock.lock()
+                guard !self.pending.isEmpty else {
+                    self.lock.unlock()
+                    self.releaseSlot(slot)
+                    continue
+                }
+                var frame = self.pending.removeFirst()
+                self.lock.unlock()
+                frame.emittedAt = CACurrentMediaTime()
+                if let readyFrame = self.preRender(frame: frame, slot: slot, out: out) {
+                    self.lock.lock()
+                    self.ready.append(readyFrame)
+                    self.readyPool.markReadyForPresent(slot)
+                    let low = self.lowLatency
+                    self.lock.unlock()
+                    if low { self.presentWake.signal() }
+                } else {
+                    self.releaseSlot(slot)
+                }
+                self.lock.lock()
+                let more = !self.pending.isEmpty
+                self.lock.unlock()
+                if more { self.preRenderWake.signal() }
+            }
+        }
+    }
+    /// Low-latency presenter: decoupled from the decode thread and from CADisplayLink. The
+    /// pre-render worker signals a ready frame; this serial queue acquires the drawable and blits.
+    private func startPresentLoop() {
+        presentQueue.async { [weak self] in
+            while true {
+                guard let self else { return }
+                self.presentWake.wait()
+                while self.presentWake.wait(timeout: .now()) == .success {}
+                self.lock.lock()
+                if self.renderStop { self.lock.unlock(); return }
+                let low = self.lowLatency
+                self.lock.unlock()
+                guard low else { continue }
+                self.presentReadyLoop()
+            }
+        }
+    }
+
+    private func presentReadyLoop() {
+        while true {
+            lock.lock()
+            guard lowLatency, !ready.isEmpty else { lock.unlock(); return }
+            var readyFrame = ready.removeFirst()
+            let now = CACurrentMediaTime()
+            switch lowLatencyPacer.decide(now: now) {
+            case .hold(let until):
+                ready.insert(readyFrame, at: 0)
+                pacerHolds += 1
+                lock.unlock()
+                let delay = max(0, until - now)
+                DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + delay) { [weak self] in
+                    self?.presentWake.signal()
+                }
+                return
+            case .commit:
+                break
+            }
+            lock.unlock()
+            readyFrame.frame.trace.markPresentTaken(CACurrentMediaTime())
+            readyPool.markBorrowedByPresent(readyFrame.slot)
+            readyFrame.frame.emittedAt = now
+            readyFrame.frame.trace.markTick(now)
+            readyFrame.frame.trace.markTarget(now)
+            readyFrame.frame.trace.markDrawableRequested(now)
+            presentLock.lock()
+            guard let drawable = metalLayer.nextDrawable() else {
+                presentLock.unlock()
+                releaseSlot(readyFrame.slot)
+                lock.lock()
+                noDrawable += 1
+                dropped += 1
+                let retry = lowLatency && (!ready.isEmpty || !pending.isEmpty)
+                lock.unlock()
+                if retry {
+                    DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.002) { [weak self] in
+                        self?.presentWake.signal()
+                    }
+                }
+                return
+            }
+            readyFrame.frame.trace.markDrawableAcquired(CACurrentMediaTime())
+            let rendered = presentReady(readyFrame, drawable: drawable)
+            presentLock.unlock()
+            lock.lock()
+            if rendered {
+                lowLatencyPacer.noteCommitted(CACurrentMediaTime())
+            } else {
+                dropped += 1
+            }
+            lock.unlock()
+        }
+    }
+
+    func setLowLatency(_ on: Bool) {
+        lock.lock()
+        guard on != lowLatency else { lock.unlock(); return }
+        lowLatency = on
+        lock.unlock()
+        UserDefaults.standard.set(on, forKey: "lowLatency")
+        metalLayer.displaySyncEnabled = !on
+        lock.lock()
+        presentationGate.reset()
+        nativeDrainState = NativeDrainPolicy.State()
+        nativeDrainBeats = 0
+        for frame in ready { releaseSlot(frame.slot) }
+        ready.removeAll(keepingCapacity: true)
+        pending.removeAll(keepingCapacity: true)
+        lowLatencyPacer.reset()
+        lock.unlock()
+        if on { presentWake.signal() }
+        print("render: low latency \(on ? "on" : "off")")
+        onSettingsChanged?()
+    }
 
     /// `CADisplayLink` only records the request and wakes the dedicated render queue. Drawable
     /// acquisition and Metal encoding happen on `renderQueue`, never on the main run loop.
     @objc private func displayLinkTick(_ link: CADisplayLink) {
         let now = CACurrentMediaTime()
         let targetAt = link.targetTimestamp
+        Stage0Trace.shared.displayLinkTick(now, timestamp: link.timestamp)
         lock.lock()
         ticks += 1
         renderRequestedAt = now
@@ -339,9 +522,10 @@ final class RenderView: NSView {
                                        duration: CFTimeInterval) {
         lock.lock()
         guard !renderStop, cachedHasWindow else { lock.unlock(); return }
+        guard !lowLatency else { lock.unlock(); return }
         // Native playback shows one picture per 60 Hz source interval, even on a 120 Hz panel.
-        // Pacing reads only the display link's target clock: `nextDrawable`/encode jitter after
-        // the fact can no longer steal the next beat.
+        // Pacing reads only the display link's target clock: the present blit after the fact can
+        // no longer steal the next beat.
         let interval = max(1.0 / 60.0, duration)
         if !presentationGate.canPresent(targetAt: targetAt, minFrameInterval: interval) {
             if nativeDrainBeats > 0 {
@@ -352,24 +536,31 @@ final class RenderView: NSView {
                 return
             }
         }
-        guard !pending.isEmpty else {
+        guard !ready.isEmpty else {
             skipNoPending += 1
             lock.unlock()
             return
         }
-        var frame = pending.removeFirst()
-        let backlogAfterPop = pending.count
+        var readyFrame = ready.removeFirst()
+        let backlogAfterPop = ready.count
         lock.unlock()
-        frame.emittedAt = tickAt
+        readyFrame.frame.trace.markPresentTaken(CACurrentMediaTime())
+        readyPool.markBorrowedByPresent(readyFrame.slot)
+        readyFrame.frame.emittedAt = tickAt
+        readyFrame.frame.trace.markTick(tickAt)
+        readyFrame.frame.trace.markTarget(targetAt)
+        readyFrame.frame.trace.markDrawableRequested(CACurrentMediaTime())
         presentLock.lock()
         guard let drawable = metalLayer.nextDrawable() else {
             presentLock.unlock()
+            releaseSlot(readyFrame.slot)
             lock.lock()
             noDrawable += 1
             lock.unlock()
             return
         }
-        let rendered = renderFrame(frame: frame, drawable: drawable)
+        readyFrame.frame.trace.markDrawableAcquired(CACurrentMediaTime())
+        let rendered = presentReady(readyFrame, drawable: drawable)
         presentLock.unlock()
         lock.lock()
         if rendered {
@@ -418,6 +609,9 @@ final class RenderView: NSView {
         let pixelWidth = max(1, Int((bounds.width * scale).rounded()))
         let pixelHeight = max(1, Int((bounds.height * scale).rounded()))
         let size = CGSize(width: pixelWidth, height: pixelHeight)
+        lock.lock()
+        cachedDrawableSize = (pixelWidth, pixelHeight)
+        lock.unlock()
         if metalLayer.drawableSize != size {
             metalLayer.drawableSize = size
             print("render: drawable \(pixelWidth)×\(pixelHeight) (view \(Int(bounds.width))×\(Int(bounds.height)) @\(scale)x)")
@@ -481,21 +675,26 @@ final class RenderView: NSView {
     override func keyUp(with event: NSEvent) { onKey?(event.keyCode, false) }
 
     /// Decoder thread: never blocks on Metal. Copies the picture into the pending queue.
-    func submit(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval = CACurrentMediaTime()) {
+    func submit(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval = CACurrentMediaTime(),
+                receivedAt: CFTimeInterval = 0) {
         // Stage 0: one-shot decoded-plane dump, armed by V or --dump-frame.
         FrameDump.captureIfArmed(pixelBuffer)
-        enqueue(pixelBuffer, decodeAt: decodeAt)
+        let trace = FrameTrace(receivedAt: receivedAt > 0 ? receivedAt : decodeAt,
+                               decodedAt: decodeAt)
+        Stage0Trace.shared.received(trace.receivedAt)
+        enqueue(pixelBuffer, decodeAt: decodeAt, trace: trace)
     }
 
-    private func enqueue(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval) {
+    private func enqueue(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval, trace: FrameTrace) {
         let now = CACurrentMediaTime()
+        trace.markEnqueued(now)
         lock.lock()
         lastWatchdogDecodeAt = decodeAt
         lastWatchdogEmitAt = now
         if frameGapSince > 0 {
             let gap = (now - frameGapSince) * 1000
             if gap <= 200 {  // a network/FEC stall is not a display-scheduling gap
-                if gap > 25 {
+                if gap > 30 {
                     maxFrameGapMs = max(maxFrameGapMs, gap)
                     frameGapSamples += 1
                     if frameGapSamples % 60 == 1 {
@@ -503,18 +702,28 @@ final class RenderView: NSView {
                         print(String(format: "render: emit gap %.1f ms (max %.1f), input age %.0f ms, queue %d/%d",
                                      gap, maxFrameGapMs, age, pending.count, queueLimit))
                     }
+                    Stage0Trace.shared.event(String(format: "emit gap %.1f ms queue %d", gap, pending.count))
                 }
             }
         }
         frameGapSince = now
         realAgeSamples.append((now - decodeAt) * 1000)
         if realAgeSamples.count > 240 { realAgeSamples.removeFirst() }
-        pending.append(QueuedFrame(buffer: pixelBuffer, decodeAt: decodeAt, emittedAt: now))
-        while pending.count > queueLimit {
-            pending.removeFirst()
-            dropped += 1
+        pending.append(QueuedFrame(buffer: pixelBuffer, decodeAt: decodeAt, trace: trace, emittedAt: now))
+        while pending.count + ready.count > queueLimit {
+            if pending.count > 1 {
+                pending.removeFirst()
+                dropped += 1
+            } else if let old = ready.first {
+                ready.removeFirst()
+                releaseSlot(old.slot)
+                dropped += 1
+            } else {
+                break
+            }
         }
-        queuePeak = max(queuePeak, pending.count)
+        queuePeak = max(queuePeak, pending.count + ready.count)
+        preRenderWake.signal()
         received += 1
         lock.unlock()
     }
@@ -536,18 +745,47 @@ final class RenderView: NSView {
         let noPending = skipNoPending
         let throttled = skipThrottle
         let failures = [failDescribe, failTexture, failCommandBuffer, failEncoder]
+        let readyCount = ready.count
+        let available = readyPool.available
+        let low = lowLatency
         let lastRecord = lastStats
         let visible = viewVisible
+        let noDrawableNow = noDrawable
+        let slotState = readyPool.diagnostics()
+        let pacerHoldActive = lowLatencyPacer.holdActive(now: now)
+        let pacerCommittedAt = lowLatencyPacer.committedAt
+        let pacerAgeMs = pacerCommittedAt > 0 ? (now - pacerCommittedAt) * 1000 : 0
+        let cbState = lastCBStatus
+        let cbError = lastCBError
+        let lastProgress = lastPresentProgressAt
+        let stalled = low && (readyCount > 0 || (pendingCount > 0 && available == 0))
+            && stallWatchdog.shouldForceWake(now: now, lastProgressAt: lastProgress)
+        if stalled {
+            lastPresentProgressAt = now
+            watchdogWakes += 1
+        }
         lock.unlock()
+        if stalled {
+            Stage0Trace.shared.event(String(format: "watchdog forced wake ready %d avail %d pending %d cb %d/%d",
+                                            readyCount, available, pendingCount, committed, completed))
+            print(String(format: "render: watchdog forced wake (ready %d, avail %d, pending %d, cb %d/%d)",
+                         readyCount, available, pendingCount, committed, completed))
+            presentWake.signal()
+            preRenderWake.signal()
+            appendWatchdogLog(String(format: "watchdog forced wake ready %d avail %d pending %d cb %d/%d",
+                                     readyCount, available, pendingCount, committed, completed))
+        }
 
         let decodeAge = decode > 0 ? now - decode : 0
         let emitAge = emit > 0 ? now - emit : 0
         let recordAge = now - lastRecord
         let line = String(format:
-            "heartbeat: record age %.1f s, decode age %.1f s, emit age %.1f s, link ticks %d, taken %d, pending %d, visible %@, cb c/e/x %d/%d/%d, present cb/fb %d/%d, throttle/pending %d/%d, fail d/t/c/e %d/%d/%d/%d",
+            "heartbeat: record age %.1f s, decode age %.1f s, emit age %.1f s, link ticks %d, taken %d, pending %d, ready %d, avail %d, low %@, visible %@, cb c/e/x %d/%d/%d, present cb/fb %d/%d, throttle/pending %d/%d, fail d/t/c/e %d/%d/%d/%d, no_drawable %d, slot %@, pacerHold %@, pacerAgeMs %.1f, cbState %@/%@",
             recordAge, decodeAge, emitAge, ticksNow, takenNow, pendingCount,
+            readyCount, available, low ? "yes" : "no",
             visible ? "yes" : "no", committed, completed, statusErrors, presents, fallbacks,
-            throttled, noPending, failures[0], failures[1], failures[2], failures[3])
+            throttled, noPending, failures[0], failures[1], failures[2], failures[3],
+            noDrawableNow, slotState, pacerHoldActive ? "yes" : "no", pacerAgeMs, cbState, cbError)
         try? line.write(toFile: "/tmp/ps5stream.heartbeat", atomically: true, encoding: .utf8)
         if recordAge > 1.5 || decodeAge > 0.5 || emitAge > 0.5 || statusErrors > 0 {
             print(line)
@@ -597,12 +835,14 @@ final class RenderView: NSView {
 
     // MARK: - Drawing
 
-    /// One frame: decoded planes -> Artifact clean-up -> colour conversion into a 1080p
-    /// intermediate, then exactly one Catmull-Rom scale into the drawable's pixel size.
-    /// Returns false when the frame was not committed.
-    private func renderFrame(frame: QueuedFrame, drawable: CAMetalDrawable) -> Bool {
+    /// Pre-render: decoded planes -> Artifact clean-up -> colour conversion into a 1080p
+    /// intermediate, then one Catmull-Rom scale into the ready texture. The display link only
+    /// blits that texture to the drawable.
+    private func preRender(frame: QueuedFrame, slot: ReadyTexturePool.Slot,
+                           out: (width: Int, height: Int)) -> ReadyFrame? {
         let pb = frame.buffer
         let submittedAt = frame.submittedAt
+        frame.trace.markRenderStarted(CACurrentMediaTime())
         lock.lock()
         taken += 1
         let cleaning = cleanup
@@ -615,7 +855,7 @@ final class RenderView: NSView {
             lock.lock()
             failDescribe += 1
             lock.unlock()
-            return false
+            return nil
         }
 
         let srcW = CVPixelBufferGetWidth(pb), srcH = CVPixelBufferGetHeight(pb)
@@ -631,14 +871,14 @@ final class RenderView: NSView {
             lock.lock()
             failTexture += 1
             lock.unlock()
-            return false
+            return nil
         }
         var luma = decodedLuma, chroma = decodedChroma
         guard let cb = queue.makeCommandBuffer() else {
             lock.lock()
             failCommandBuffer += 1
             lock.unlock()
-            return false
+            return nil
         }
 
         // Clean-up runs first, on the decoded planes, so it never works on already-converted RGB.
@@ -664,7 +904,7 @@ final class RenderView: NSView {
             lock.lock()
             failTexture += 1
             lock.unlock()
-            return false
+            return nil
         }
 
         // Pass 1: YCbCr -> encoded RGB at the stream's native 1080p.
@@ -677,7 +917,7 @@ final class RenderView: NSView {
             lock.lock()
             failEncoder += 1
             lock.unlock()
-            return false
+            return nil
         }
         var uniforms = info.uniforms
         decodeEncoder.setRenderPipelineState(pipeline)
@@ -687,8 +927,8 @@ final class RenderView: NSView {
         decodeEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         decodeEncoder.endEncoding()
 
-        // Pass 2: exactly one high-quality scale into the display drawable, letterboxed to 16:9.
-        let outW = drawable.texture.width, outH = drawable.texture.height
+        // Pass 2: exactly one high-quality scale into the ready texture, letterboxed to 16:9.
+        let outW = out.width, outH = out.height
         var viewW = outW
         var viewH = Int(Double(outW) * Double(srcH) / Double(srcW))
         if viewH > outH {
@@ -698,7 +938,7 @@ final class RenderView: NSView {
         let originX = (outW - viewW) / 2
         let originY = (outH - viewH) / 2
         let presentPass = MTLRenderPassDescriptor()
-        presentPass.colorAttachments[0].texture = drawable.texture
+        presentPass.colorAttachments[0].texture = slot.texture
         presentPass.colorAttachments[0].loadAction = .clear
         presentPass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
         presentPass.colorAttachments[0].storeAction = .store
@@ -706,7 +946,7 @@ final class RenderView: NSView {
             lock.lock()
             failEncoder += 1
             lock.unlock()
-            return false
+            return nil
         }
         presentEncoder.setViewport(MTLViewport(
             originX: Double(originX), originY: Double(originY),
@@ -715,8 +955,75 @@ final class RenderView: NSView {
         presentEncoder.setFragmentTexture(presentTexture, index: 0)
         presentEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         presentEncoder.endEncoding()
-        let out = (outW, outH)
+        let outSize = (outW, outH)
 
+        let mode = "native \(srcH)p60 SDR" + (cleaned ? " clean" : "") + " · Catmull-Rom"
+        cb.addCompletedHandler { [weak self] cb in
+            _ = (lumaRef, chromaRef, pb)  // keep the source frame alive until the GPU is done with it
+            let gpuStart = cb.gpuStartTime
+            let gpuEnd = cb.gpuEndTime
+            // The pre-render latency is decode -> GPU end; presentReady records its own gpu→pres
+            // from the blit command buffer.
+            let readyAt = gpuEnd > 0 ? gpuEnd : CACurrentMediaTime()
+            let ms = gpuEnd > 0 && gpuStart > 0 ? (gpuEnd - gpuStart) * 1000 : 0
+            let latency = (readyAt - submittedAt) * 1000
+            if let self {
+                self.lock.lock()
+                self.cbCompleted += 1
+                self.lastCBStatus = String(describing: cb.status)
+                self.lastCBError = cb.error.map { String(describing: $0) } ?? "none"
+                if cb.status != .completed { self.cbStatusErrors += 1 }
+                self.lock.unlock()
+            }
+            self?.telemetryQueue.async { [weak self] in
+                self?.record(gpuMs: ms, latencyMs: latency, mode: mode,
+                             src: (srcW, srcH), out: outSize)
+            }
+        }
+        lock.lock()
+        cbCommitted += 1
+        lock.unlock()
+        readyPool.markInFlightPreRender(slot)
+        frame.trace.markCommitted(CACurrentMediaTime())
+        cb.commit()
+        return ReadyFrame(frame: frame, slot: slot, out: (width: outW, height: outH),
+                          view: (x: originX, y: originY, width: viewW, height: viewH))
+    }
+
+    private func presentReady(_ ready: ReadyFrame, drawable: CAMetalDrawable) -> Bool {
+        guard drawable.texture.width == ready.out.width,
+              drawable.texture.height == ready.out.height else {
+            releaseSlot(ready.slot)
+            return false
+        }
+        guard let cb = queue.makeCommandBuffer() else {
+            lock.lock()
+            failCommandBuffer += 1
+            lock.unlock()
+            releaseSlot(ready.slot)
+            return false
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = cb.makeRenderCommandEncoder(descriptor: pass) else {
+            lock.lock()
+            failEncoder += 1
+            lock.unlock()
+            releaseSlot(ready.slot)
+            return false
+        }
+        encoder.setViewport(MTLViewport(
+            originX: 0, originY: 0,
+            width: Double(ready.out.width), height: Double(ready.out.height),
+            znear: 0, zfar: 1))
+        encoder.setRenderPipelineState(copyPipeline)
+        encoder.setFragmentTexture(ready.slot.texture, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        let frame = ready.frame
         lock.lock()
         let targetHz = cachedMaxFPS
         lock.unlock()
@@ -725,13 +1032,23 @@ final class RenderView: NSView {
             let raw = d.presentedTime
             let fallback = raw <= 0
             let at = fallback ? CACurrentMediaTime() : raw
+            frame.trace.markPresented(at, valid: !fallback)
             self?.telemetryQueue.async { [weak self] in
                 guard let self, at > 0 else { return }
                 self.lock.lock()
                 self.presCallbacks += 1
-                if fallback { self.presTimeZeroFallbacks += 1 }
+                if fallback {
+                    self.presTimeZeroFallbacks += 1
+                    Stage0Trace.shared.presentFallback()
+                }
                 if self.lastPresentSampleAt > 0 {
                     let gap = (at - self.lastPresentSampleAt) * 1000
+                    if gap > 25 {
+                        Stage0Trace.shared.event(String(format: "present gap %.1f ms", gap))
+                    }
+                    if gap > 35 {
+                        Stage0Trace.shared.dumpIfStalled("present gap")
+                    }
                     if gap > 0 && gap < 1000 {
                         if self.presentGapSamples.count >= Self.percentileCapacity {
                             self.presentGapSamples.removeFirst()
@@ -747,35 +1064,44 @@ final class RenderView: NSView {
                 self.lock.unlock()
             }
         }
-        let mode = "native \(srcH)p60 SDR" + (cleaned ? " clean" : "") + " · Catmull-Rom"
+        readyPool.markInFlightPresent(ready.slot)
         cb.addCompletedHandler { [weak self] cb in
-            _ = (lumaRef, chromaRef, pb)  // keep the source frame alive until the GPU is done with it
-            let gpuStart = cb.gpuStartTime
-            let gpuEnd = cb.gpuEndTime
-            // A completed handler can run after the drawable is already on screen. Use the GPU's
-            // host-time end stamp for latency; the callback time measures CPU wake-up, not render.
-            let readyAt = gpuEnd > 0 ? gpuEnd : CACurrentMediaTime()
-            let ms = gpuEnd > 0 && gpuStart > 0 ? (gpuEnd - gpuStart) * 1000 : 0
-            let latency = (readyAt - submittedAt) * 1000
+            let end = cb.gpuEndTime > 0 ? cb.gpuEndTime : CACurrentMediaTime()
+            let start = cb.gpuStartTime > 0 ? cb.gpuStartTime : end
+            frame.trace.markGPU(start: start, end: end)
             if let self {
                 self.lock.lock()
+                self.lastCBStatus = String(describing: cb.status)
                 self.cbCompleted += 1
                 if cb.status != .completed { self.cbStatusErrors += 1 }
+                self.lastCBError = cb.error.map { String(describing: $0) } ?? "none"
                 self.lock.unlock()
             }
-            self?.telemetryQueue.async { [weak self] in
-                self?.record(gpuMs: ms, latencyMs: latency, mode: mode,
-                             src: (srcW, srcH), out: out)
-            }
+            self?.releaseSlot(ready.slot)
         }
-        // present() before commit() is what hands the drawable to the window server; without it
-        // the frames render into a surface nothing ever displays.
         cb.present(drawable)
+        frame.trace.markPresentCommitted(CACurrentMediaTime())
         lock.lock()
         cbCommitted += 1
+        lastPresentProgressAt = CACurrentMediaTime()
         lock.unlock()
         cb.commit()
         return true
+    }
+    private func releaseSlot(_ slot: ReadyTexturePool.Slot) {
+        readyPool.giveBack(slot)
+        preRenderWake.signal()
+    }
+    private func appendWatchdogLog(_ text: String) {
+        let path = NSHomeDirectory() + "/Library/Logs/PS5Stream-watchdog.log"
+        let entry = "\(Date().ISO8601Format()) \(text)\n"
+        if let handle = FileHandle(forWritingAtPath: path) {
+            handle.seekToEndOfFile()
+            handle.write(Data(entry.utf8))
+            try? handle.close()
+        } else {
+            try? entry.write(toFile: path, atomically: true, encoding: .utf8)
+        }
     }
 
     private func percentilePair(_ values: [Double]) -> String {
@@ -814,8 +1140,14 @@ final class RenderView: NSView {
         let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
         let noPendingNow = skipNoPending
         let throttleNow = skipThrottle
-        let shownFPS = Double(presented) / dt
-        let gpuAverage = gpuMsSum / Double(presented)
+        let presentCallbacksNow = presCallbacks
+        let shownFPS = Double(max(0, presentCallbacksNow - lastPresentCallbacksSample)) / dt
+        lastPresentCallbacksSample = presentCallbacksNow
+        let modeName = lowLatency ? "Low latency" : "VSync"
+        let pacerHoldNow = pacerHolds
+        let pacerHoldDelta = pacerHoldNow - lastPacerHoldSample
+        lastPacerHoldSample = pacerHoldNow
+        let gpuAverage = gpuMsSum / Double(max(presented, 1))
         let graph = hudFrameTimes
         lock.unlock()
         var line = clock + " " + mode + " | " + String(
@@ -828,8 +1160,11 @@ final class RenderView: NSView {
                        noPendingNow - lastNoPendingSample, throttleNow - lastThrottleSample)
         lastNoPendingSample = noPendingNow
         lastThrottleSample = throttleNow
+        line += String(format: " | pacer_hold %d", pacerHoldDelta)
+        line += " | " + Stage0Trace.shared.summary()
         if !extra.isEmpty { line += " | " + extra }
         let perf = performanceSampler.sample()
+        let screenLatency = Stage0Trace.shared.latencyPair()
         let metrics = HUDMetrics(
             chip: PerformanceSampler.chipName,
             resolution: "1920×1080",
@@ -837,12 +1172,13 @@ final class RenderView: NSView {
             fps: shownFPS,
             gpuMs: gpuAverage,
             gpuPercent: perf.gpuPercent,
-            latencyP50: p50,
-            latencyP95: p95,
+            latencyP50: screenLatency.p50,
+            latencyP95: screenLatency.p95,
             cpuPercent: perf.cpuPercent,
             memoryMB: perf.memoryMB,
             frameMs: graph.last ?? (1000 / max(shownFPS, 1)),
-            frameTimes: graph)
+            frameTimes: graph,
+            latencyMode: modeName)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.window?.title = line

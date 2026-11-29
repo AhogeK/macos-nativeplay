@@ -18,6 +18,7 @@ struct HUDMetrics {
     var frameTimes: [Double]
     var frameGen: String = "—"
     var superRes: String = "—"
+    var latencyMode: String = "VSync"
 }
 
 final class HUDView: NSView {
@@ -86,9 +87,12 @@ final class HUDView: NSView {
         } ?? String(format: "GPU %.2f ms · —", metrics.gpuMs)
         detail.stringValue = String(format: "%@ · CPU %.0f%% · MEM %.0f MB",
                                    gpu, metrics.cpuPercent, metrics.memoryMB)
-        frameLine.stringValue = String(format: "Frame %.1f ms · Decode→Present %.0f/%.0f ms",
-                                       metrics.frameMs, metrics.latencyP50, metrics.latencyP95)
-        future.stringValue = "Frame Gen \(metrics.frameGen) · Super Res \(metrics.superRes) · Input→Photon —"
+        let latency = metrics.latencyP50 > 0
+            ? String(format: "%.0f/%.0f", metrics.latencyP50, metrics.latencyP95)
+            : "—/—"
+        frameLine.stringValue = String(format: "Frame %.1f ms · Latency (Dec→Screen) P50/P95 %@ ms",
+                                       metrics.frameMs, latency)
+        future.stringValue = "Latency: \(metrics.latencyMode)"
         graph.values = metrics.frameTimes
     }
 

@@ -20,6 +20,8 @@ final class SettingsPanel: NSVisualEffectView {
     private let mic = NSButton(checkboxWithTitle: "Microphone", target: nil, action: nil)
     private let vibration = NSSlider(value: 0.2, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let vibrationNote = NSTextField(labelWithString: "")
+    private let lowLatency = NSButton(checkboxWithTitle: "Low latency (tearing)", target: nil, action: nil)
+    private let lowLatencyNote = NSTextField(labelWithString: "")
     private let stream = NSTextField(labelWithString: "1080p60 · SDR")
 
     init(renderView: RenderView) {
@@ -44,7 +46,7 @@ final class SettingsPanel: NSVisualEffectView {
         let header = NSStackView(views: [title, hint, NSView(), close])
         header.alignment = .firstBaseline
 
-        for note in [hudNote, volumeNote, vibrationNote] {
+        for note in [hudNote, volumeNote, vibrationNote, lowLatencyNote] {
             note.font = .systemFont(ofSize: 11)
             note.textColor = .secondaryLabelColor
             note.maximumNumberOfLines = 2
@@ -58,6 +60,7 @@ final class SettingsPanel: NSVisualEffectView {
         cleanup.target = self; cleanup.action = #selector(toggled(_:))
         hud.target = self; hud.action = #selector(toggled(_:))
         mic.target = self; mic.action = #selector(toggled(_:))
+        lowLatency.target = self; lowLatency.action = #selector(toggled(_:))
 
         hudOpacity.target = self; hudOpacity.action = #selector(hudOpacityChanged)
         hudOpacity.isContinuous = true
@@ -93,6 +96,7 @@ final class SettingsPanel: NSVisualEffectView {
             header,
             row("Stream", stream),
             row("Clean-up", cleanup),
+            row("Latency", lowLatency, lowLatencyNote),
             row("Monitor", hud, hudOpacity, hudNote),
             row("Audio", volume, volumeNote, mic),
             row("Controller", vibration, vibrationNote),
@@ -123,6 +127,8 @@ final class SettingsPanel: NSVisualEffectView {
         hud.state = v.hudEnabled ? .on : .off
         hudOpacity.floatValue = Float(v.hudOpacity)
         hudNote.stringValue = String(format: "Opacity %.0f%% · applies live", v.hudOpacity * 100)
+        lowLatency.state = v.lowLatency ? .on : .off
+        lowLatencyNote.stringValue = v.lowLatency ? "On · may tear" : "Default off · VSync"
 
         let level = audioVolume?() ?? 1
         volume.floatValue = level
@@ -145,6 +151,7 @@ final class SettingsPanel: NSVisualEffectView {
         guard let v = renderView else { return }
         switch b {
         case cleanup: v.setCleanup(b.state == .on)
+        case lowLatency: v.setLowLatency(b.state == .on)
         case hud: v.setHUDEnabled(b.state == .on)
         case mic: toggleMic?()
         default: break

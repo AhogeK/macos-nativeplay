@@ -4,13 +4,18 @@ import CoreMedia
 import Foundation
 import QuartzCore
 import VideoToolbox
+import FramePlanning
 
 final class HEVCDecoder {
-    var onFrame: ((CVPixelBuffer, CFTimeInterval) -> Void)?
+    var onNeedsKeyframe: (() -> Void)?
+    var onFrame: ((CVPixelBuffer, CFTimeInterval, CFTimeInterval) -> Void)?
     private(set) var lastDecodeMs = 0.0
     private(set) var samplesIn = 0
     private(set) var framesOut = 0
     private var loggedFormat = false
+    private var recovery = DecoderRecoveryPolicy()
+    private var lastErrorLogAt: CFTimeInterval = 0
+    private var suppressedErrors = 0
 
     private var vps: Data?, sps: Data?, pps: Data?
     private var format: CMVideoFormatDescription?
@@ -85,9 +90,10 @@ final class HEVCDecoder {
     }
 
     /// Returns false when the frame could not be decoded (the caller then asks for a keyframe).
-    func decode(_ buf: UnsafeBufferPointer<UInt8>) -> Bool {
+    func decode(_ buf: UnsafeBufferPointer<UInt8>, receivedAt: CFTimeInterval = 0) -> Bool {
         var sample = Data()
         var paramsChanged = false
+        var hasIRAP = false
         for nal in nalUnits(buf) {
             let type = (nal[0] >> 1) & 0x3f
             switch type {
@@ -97,12 +103,17 @@ final class HEVCDecoder {
                 if type == 33, sps != d { sps = d; paramsChanged = true }
                 if type == 34, pps != d { pps = d; paramsChanged = true }
             case 0..<32:  // picture data
+                if (16...21).contains(type) { hasIRAP = true }
                 var len = UInt32(nal.count).bigEndian
                 withUnsafeBytes(of: &len) { sample.append(contentsOf: $0) }
                 sample.append(nal)
             default:
                 break  // AUD, SEI etc.
             }
+        }
+        if recovery.awaitingKeyframe && !hasIRAP {
+            if paramsChanged || session == nil { _ = rebuildSession() }
+            return false
         }
         if paramsChanged || (session == nil && vps != nil) {
             guard rebuildSession() else { return false }
@@ -140,6 +151,8 @@ final class HEVCDecoder {
                 let decodedAt = CACurrentMediaTime()
                 ok = true
                 guard let self else { return }
+                self.recovery.noteIRAP()
+                self.recovery.recordSuccess()
                 self.framesOut += 1
                 if !self.loggedFormat {
                     self.loggedFormat = true
@@ -149,13 +162,39 @@ final class HEVCDecoder {
                     let prim = CVBufferCopyAttachment(image, kCVImageBufferColorPrimariesKey, nil) as? String ?? "none"
                     print("decoder: first frame \(CVPixelBufferGetWidth(image))x\(CVPixelBufferGetHeight(image)) format '\(code)' transfer \(tf) primaries \(prim)")
                 }
-                self.onFrame?(image, decodedAt)
+                self.onFrame?(image, decodedAt, receivedAt)
             } else if status != noErr {
-                print("decoder: frame error \(status)")
+                self?.logDecodeError(status)
             }
         }
         lastDecodeMs = (CACurrentMediaTime() - t0) * 1000
-        if status == kVTInvalidSessionErr { self.session = nil }
+        var needKeyframe = false
+        if status == kVTInvalidSessionErr {
+            self.session = nil
+            recovery.beginAwaitingKeyframe()
+            needKeyframe = true
+        }
+        if status != noErr || !ok {
+            if recovery.recordFailure(now: CACurrentMediaTime()) {
+                print("decoder: rebuilding session after repeated failures")
+                _ = rebuildSession()
+                recovery.beginAwaitingKeyframe()
+                needKeyframe = true
+            }
+        }
+        if needKeyframe { onNeedsKeyframe?() }
         return status == noErr && ok
+    }
+
+    private func logDecodeError(_ status: OSStatus) {
+        let now = CACurrentMediaTime()
+        if now - lastErrorLogAt >= 1 {
+            let suffix = suppressedErrors > 0 ? " (suppressed \(suppressedErrors))" : ""
+            print("decoder: frame error \(status)\(suffix)")
+            lastErrorLogAt = now
+            suppressedErrors = 0
+        } else {
+            suppressedErrors += 1
+        }
     }
 }
