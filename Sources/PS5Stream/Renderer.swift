@@ -11,6 +11,7 @@ import FramePlanning
 import Metal
 import QuartzCore
 import simd
+import Darwin
 
 private let shaderSource = """
 #include <metal_stdlib>
@@ -107,6 +108,15 @@ final class RenderView: NSView {
     private var activity: NSObjectProtocol?
     private var occlusionObserver: NSObjectProtocol?
     private var viewVisible = true
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var screenAsleep = false
+    private var sessionInactive = false
+    private var renderingPaused = false
+    private var occlusionPaused = false
+    /// Test-only: keep rendering while the window is occluded/backgrounded.
+    private let ignoresOcclusion =
+        ProcessInfo.processInfo.environment["PS5STREAM_IGNORE_OCCLUSION"] == "1"
+    private var occlusionPauseWork: DispatchWorkItem?
     private var presentLock = NSLock()
     private lazy var renderQueue = DispatchQueue(label: "ps5stream.render", qos: .userInteractive)
     private let renderWake = DispatchSemaphore(value: 0)
@@ -165,6 +175,9 @@ final class RenderView: NSView {
     private var latencySamples: [Double] = []
     private var hudFrameTimes: [Double] = []
     private let performanceSampler = PerformanceSampler()
+    private let heartbeatSampler = PerformanceSampler()
+    private var baselineSwapMB: Double?
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
 
     private let telemetryQueue = DispatchQueue(label: "ps5stream.telemetry", qos: .userInitiated)
     private let heartbeatQueue = DispatchQueue(label: "ps5stream.heartbeat", qos: .utility)
@@ -194,16 +207,23 @@ final class RenderView: NSView {
     private var presCallbacks = 0
     private var presTimeZeroFallbacks = 0
     private var presented = 0
+    /// Hard caps for native resources that are otherwise released by callbacks. If the
+    /// compositor stops completing, no new work is admitted until a callback catches up.
+    private var preRenderInFlight = 0
+    private var presentInFlight = 0
+    private var lastTextureCacheFlush: CFTimeInterval = 0
     private var gpuMsSum = 0.0
     private var lastStats = CACurrentMediaTime()
     /// Backlog streaks (limit edge and stuck one-frame) that drive the drain rule.
     private var nativeDrainState = NativeDrainPolicy.State()
     /// Beats the drain rule lets past the presentation gate.
     private var nativeDrainBeats = 0
+    private var memoryGuardTripped = false
 
     /// Bounded rings keep a long run flat in memory; capacity covers about a minute at 60 fps.
     private static let percentileCapacity = 4096
     var extraStats: ((Double) -> String)?
+    var onMemoryPressure: (() -> Void)?
 
     // MARK: - Settings (keys and the settings panel both go through these)
 
@@ -248,11 +268,17 @@ final class RenderView: NSView {
     override init(frame: NSRect) {
         readyPool = ReadyTexturePool(device: device, capacity: 2)
         super.init(frame: frame)
-        CVMetalTextureCacheCreate(nil, nil, device, nil, &textureCache)
+        let cacheAttributes: [CFString: Any] = [
+            kCVMetalTextureCacheMaximumTextureAgeKey: 0.5
+        ]
+        CVMetalTextureCacheCreate(nil, cacheAttributes as CFDictionary, device, nil, &textureCache)
 
         metalLayer.device = device
         metalLayer.pixelFormat = .rgba16Float
         print("render: pixel format rgba16f")
+        if ignoresOcclusion {
+            print("render: occlusion pause ignored (PS5STREAM_IGNORE_OCCLUSION=1)")
+        }
         metalLayer.framebufferOnly = true
         metalLayer.isOpaque = true
         metalLayer.contentsGravity = .resize
@@ -287,6 +313,14 @@ final class RenderView: NSView {
             options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
             reason: "PS5Stream remote video presentation")
         let heartbeat = DispatchSource.makeTimerSource(queue: heartbeatQueue)
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.critical], queue: heartbeatQueue)
+        pressure.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.triggerMemoryEmergency("kernel memory pressure critical",
+                                        sample: self.heartbeatSampler.sample())
+        }
+        pressure.resume()
+        memoryPressureSource = pressure
         heartbeat.schedule(deadline: .now() + 1, repeating: 1)
         heartbeat.setEventHandler { [weak self] in self?.heartbeatTick() }
         heartbeat.resume()
@@ -300,8 +334,15 @@ final class RenderView: NSView {
 
     deinit {
         heartbeatTimer?.cancel()
+        try? FileManager.default.removeItem(at: TempArtifacts.heartbeatURL)
         displayLink?.invalidate()
+        memoryPressureSource?.cancel()
+        memoryPressureSource = nil
+        occlusionPauseWork?.cancel()
+        occlusionPauseWork = nil
         if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        workspaceObservers.removeAll()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         lock.lock()
         renderStop = true
@@ -345,68 +386,76 @@ final class RenderView: NSView {
     private func startRenderLoop() {
         renderQueue.async { [weak self] in
             while true {
-                guard let self else { return }
-                self.renderWake.wait()
-                // Coalesce display-link ticks that arrived while a frame was being encoded.
-                while self.renderWake.wait(timeout: .now()) == .success {}
-                self.lock.lock()
-                if self.renderStop { self.lock.unlock(); return }
-                guard self.cachedHasWindow else {
+                var stop = false
+                autoreleasepool {
+                    guard let self else { stop = true; return }
+                    self.renderWake.wait()
+                    // Coalesce display-link ticks that arrived while a frame was being encoded.
+                    while self.renderWake.wait(timeout: .now()) == .success {}
+                    self.lock.lock()
+                    if self.renderStop { self.lock.unlock(); stop = true; return }
+                    guard self.cachedHasWindow else { self.lock.unlock(); return }
+                    let paused = self.renderingPaused
+                    let tickAt = self.renderRequestedAt
+                    let targetAt = self.renderTargetAt
+                    let duration = self.renderLinkDuration
                     self.lock.unlock()
-                    continue
+                    guard !paused, tickAt > 0 else { return }
+                    self.renderFromDisplayLink(tickAt: tickAt, targetAt: targetAt, duration: duration)
                 }
-                let tickAt = self.renderRequestedAt
-                let targetAt = self.renderTargetAt
-                let duration = self.renderLinkDuration
-                self.lock.unlock()
-                guard tickAt > 0 else { continue }
-                self.renderFromDisplayLink(tickAt: tickAt, targetAt: targetAt, duration: duration)
+                if stop { return }
             }
         }
     }
     private func startPreRenderLoop() {
         preRenderQueue.async { [weak self] in
             while true {
-                guard let self else { return }
-                self.preRenderWake.wait()
-                while self.preRenderWake.wait(timeout: .now()) == .success {}
-                self.lock.lock()
-                if self.renderStop { self.lock.unlock(); return }
-                let hasPending = !self.pending.isEmpty
-                let out = self.cachedDrawableSize
-                let can = self.cachedHasWindow
-                self.lock.unlock()
-                guard can, hasPending, out.width > 0, out.height > 0 else { continue }
-                self.lock.lock()
-                let readyDepth = self.ready.count
-                self.lock.unlock()
-                guard readyDepth == 0 else { continue }
-                guard self.readyPool.ensure(width: out.width, height: out.height,
-                                            format: .rgba16Float),
-                      let slot = self.readyPool.borrow() else { continue }
-                self.lock.lock()
-                guard !self.pending.isEmpty else {
-                    self.lock.unlock()
-                    self.releaseSlot(slot)
-                    continue
-                }
-                var frame = self.pending.removeFirst()
-                self.lock.unlock()
-                frame.emittedAt = CACurrentMediaTime()
-                if let readyFrame = self.preRender(frame: frame, slot: slot, out: out) {
+                var stop = false
+                autoreleasepool {
+                    guard let self else { stop = true; return }
+                    self.preRenderWake.wait()
+                    while self.preRenderWake.wait(timeout: .now()) == .success {}
                     self.lock.lock()
-                    self.ready.append(readyFrame)
-                    self.readyPool.markReadyForPresent(slot)
-                    let low = self.lowLatency
+                    if self.renderStop { self.lock.unlock(); stop = true; return }
+                    let hasPending = !self.pending.isEmpty
+                    let out = self.cachedDrawableSize
+                    let can = self.cachedHasWindow
+                    let paused = self.renderingPaused
                     self.lock.unlock()
-                    if low { self.presentWake.signal() }
-                } else {
-                    self.releaseSlot(slot)
+                    guard can, hasPending, !paused, out.width > 0, out.height > 0 else { return }
+                    self.lock.lock()
+                    let readyDepth = self.ready.count
+                    let tooMany = self.preRenderInFlight >= 2
+                    self.lock.unlock()
+                    guard readyDepth == 0, !tooMany else { return }
+                    guard self.readyPool.ensure(width: out.width, height: out.height,
+                                                format: .rgba16Float),
+                          let slot = self.readyPool.borrow() else { return }
+                    self.lock.lock()
+                    guard !self.pending.isEmpty else {
+                        self.lock.unlock()
+                        self.releaseSlot(slot)
+                        return
+                    }
+                    var frame = self.pending.removeFirst()
+                    self.lock.unlock()
+                    frame.emittedAt = CACurrentMediaTime()
+                    if let readyFrame = self.preRender(frame: frame, slot: slot, out: out) {
+                        self.lock.lock()
+                        self.ready.append(readyFrame)
+                        self.readyPool.markReadyForPresent(slot)
+                        let low = self.lowLatency
+                        self.lock.unlock()
+                        if low { self.presentWake.signal() }
+                    } else {
+                        self.releaseSlot(slot)
+                    }
+                    self.lock.lock()
+                    let more = !self.pending.isEmpty
+                    self.lock.unlock()
+                    if more { self.preRenderWake.signal() }
                 }
-                self.lock.lock()
-                let more = !self.pending.isEmpty
-                self.lock.unlock()
-                if more { self.preRenderWake.signal() }
+                if stop { return }
             }
         }
     }
@@ -415,73 +464,91 @@ final class RenderView: NSView {
     private func startPresentLoop() {
         presentQueue.async { [weak self] in
             while true {
-                guard let self else { return }
-                self.presentWake.wait()
-                while self.presentWake.wait(timeout: .now()) == .success {}
-                self.lock.lock()
-                if self.renderStop { self.lock.unlock(); return }
-                let low = self.lowLatency
-                self.lock.unlock()
-                guard low else { continue }
-                self.presentReadyLoop()
+                var stop = false
+                autoreleasepool {
+                    guard let self else { stop = true; return }
+                    self.presentWake.wait()
+                    while self.presentWake.wait(timeout: .now()) == .success {}
+                    self.lock.lock()
+                    if self.renderStop { self.lock.unlock(); stop = true; return }
+                    let low = self.lowLatency
+                    let paused = self.renderingPaused
+                    self.lock.unlock()
+                    guard low, !paused else { return }
+                    self.presentReadyLoop()
+                }
+                if stop { return }
             }
         }
     }
 
     private func presentReadyLoop() {
         while true {
-            lock.lock()
-            guard lowLatency, !ready.isEmpty else { lock.unlock(); return }
-            var readyFrame = ready.removeFirst()
-            let now = CACurrentMediaTime()
-            switch lowLatencyPacer.decide(now: now) {
-            case .hold(let until):
-                ready.insert(readyFrame, at: 0)
-                pacerHolds += 1
-                lock.unlock()
-                let delay = max(0, until - now)
-                DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + delay) { [weak self] in
-                    self?.presentWake.signal()
-                }
-                return
-            case .commit:
-                break
-            }
-            lock.unlock()
-            readyFrame.frame.trace.markPresentTaken(CACurrentMediaTime())
-            readyPool.markBorrowedByPresent(readyFrame.slot)
-            readyFrame.frame.emittedAt = now
-            readyFrame.frame.trace.markTick(now)
-            readyFrame.frame.trace.markTarget(now)
-            readyFrame.frame.trace.markDrawableRequested(now)
-            presentLock.lock()
-            guard let drawable = metalLayer.nextDrawable() else {
-                presentLock.unlock()
-                releaseSlot(readyFrame.slot)
+            var finished = false
+            autoreleasepool {
                 lock.lock()
-                noDrawable += 1
-                dropped += 1
-                let retry = lowLatency && (!ready.isEmpty || !pending.isEmpty)
-                lock.unlock()
-                if retry {
-                    DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.002) { [weak self] in
+                guard lowLatency, !renderingPaused, !ready.isEmpty else {
+                    lock.unlock()
+                    finished = true
+                    return
+                }
+                let now = CACurrentMediaTime()
+                switch lowLatencyPacer.decide(now: now) {
+                case .hold(let until):
+                    pacerHolds += 1
+                    lock.unlock()
+                    let delay = max(0, until - now)
+                    DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + delay) { [weak self] in
                         self?.presentWake.signal()
                     }
+                    finished = true
+                    return
+                case .commit:
+                    break
                 }
-                return
+                // Reserve the present slot before touching the drawable. The ready frame stays in
+                // the queue until the reservation succeeds, so there is no unlocked re-insert path.
+                guard presentInFlight < 3 else {
+                    lock.unlock()
+                    finished = true
+                    return
+                }
+                var readyFrame = ready.removeFirst()
+                presentInFlight += 1
+                lock.unlock()
+                readyFrame.frame.trace.markPresentTaken(CACurrentMediaTime())
+                readyPool.markBorrowedByPresent(readyFrame.slot)
+                readyFrame.frame.emittedAt = now
+                readyFrame.frame.trace.markTick(now)
+                readyFrame.frame.trace.markTarget(now)
+                readyFrame.frame.trace.markDrawableRequested(now)
+                presentLock.lock()
+                guard let drawable = metalLayer.nextDrawable() else {
+                    presentLock.unlock()
+                    releaseSlot(readyFrame.slot)
+                    finishPresentReservation()
+                    lock.lock()
+                    noDrawable += 1
+                    dropped += 1
+                    lock.unlock()
+                    finished = true
+                    return
+                }
+                readyFrame.frame.trace.markDrawableAcquired(CACurrentMediaTime())
+                let rendered = presentReady(readyFrame, drawable: drawable)
+                presentLock.unlock()
+                lock.lock()
+                if rendered {
+                    lowLatencyPacer.noteCommitted(CACurrentMediaTime())
+                } else {
+                    dropped += 1
+                }
+                lock.unlock()
             }
-            readyFrame.frame.trace.markDrawableAcquired(CACurrentMediaTime())
-            let rendered = presentReady(readyFrame, drawable: drawable)
-            presentLock.unlock()
-            lock.lock()
-            if rendered {
-                lowLatencyPacer.noteCommitted(CACurrentMediaTime())
-            } else {
-                dropped += 1
-            }
-            lock.unlock()
+            if finished { return }
         }
     }
+
 
     func setLowLatency(_ on: Bool) {
         lock.lock()
@@ -541,7 +608,7 @@ final class RenderView: NSView {
     private func renderFromDisplayLink(tickAt: CFTimeInterval, targetAt: CFTimeInterval,
                                        duration: CFTimeInterval) {
         lock.lock()
-        guard !renderStop, cachedHasWindow else { lock.unlock(); return }
+        guard !renderStop, !renderingPaused, cachedHasWindow else { lock.unlock(); return }
         guard !lowLatency else { lock.unlock(); return }
         // Native playback shows one picture per 60 Hz source interval, even on a 120 Hz panel.
         // Pacing reads only the display link's target clock: the present blit after the fact can
@@ -561,7 +628,12 @@ final class RenderView: NSView {
             lock.unlock()
             return
         }
+        guard presentInFlight < 3 else {
+            lock.unlock()
+            return
+        }
         var readyFrame = ready.removeFirst()
+        presentInFlight += 1
         let backlogAfterPop = ready.count
         lock.unlock()
         readyFrame.frame.trace.markPresentTaken(CACurrentMediaTime())
@@ -574,6 +646,7 @@ final class RenderView: NSView {
         guard let drawable = metalLayer.nextDrawable() else {
             presentLock.unlock()
             releaseSlot(readyFrame.slot)
+            finishPresentReservation()
             lock.lock()
             noDrawable += 1
             lock.unlock()
@@ -642,6 +715,10 @@ final class RenderView: NSView {
         super.viewDidMoveToWindow()
         cacheGeometry()
         fullScreenObservers.forEach(NotificationCenter.default.removeObserver)
+        workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        workspaceObservers.removeAll()
+        occlusionPauseWork?.cancel()
+        occlusionPauseWork = nil
         if let occlusionObserver {
             NotificationCenter.default.removeObserver(occlusionObserver)
             self.occlusionObserver = nil
@@ -659,20 +736,103 @@ final class RenderView: NSView {
         let visible = window.occlusionState.contains(.visible)
         lock.lock()
         viewVisible = visible
+        occlusionPaused = false
         lock.unlock()
         occlusionObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
         ) { [weak self] note in
             guard let window = note.object as? NSWindow else { return }
-            self?.lock.lock()
-            self?.viewVisible = window.occlusionState.contains(.visible)
-            self?.lock.unlock()
+            self?.handleOcclusionChange(window.occlusionState.contains(.visible))
         }
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspaceObservers = [
+            (NSWorkspace.screensDidSleepNotification, true),
+            (NSWorkspace.screensDidWakeNotification, false),
+            (NSWorkspace.sessionDidResignActiveNotification, true),
+            (NSWorkspace.sessionDidBecomeActiveNotification, false),
+        ].map { name, sleeping in
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                if name == NSWorkspace.screensDidSleepNotification ||
+                    name == NSWorkspace.screensDidWakeNotification {
+                    self.screenAsleep = sleeping
+                } else {
+                    self.sessionInactive = sleeping
+                }
+                self.updatePauseState()
+            }
+        }
+        handleOcclusionChange(visible)
         guard displayLink == nil else { return }
         let dl = self.displayLink(target: self, selector: #selector(displayLinkTick(_:)))
         dl.preferredFrameRateRange = preferredFrameRateRange()
         dl.add(to: .main, forMode: .common)
         displayLink = dl
+        lock.lock()
+        dl.isPaused = renderingPaused
+        lock.unlock()
+    }
+
+    /// Stops submitting EDR frames while the screen is asleep, the session is inactive, or the
+    /// window is occluded. The network/decode path stays alive so the PS5 session does not drop.
+    private func updatePauseState() {
+        lock.lock()
+        let paused = (occlusionPaused && !ignoresOcclusion) || screenAsleep || sessionInactive
+        let changed = paused != renderingPaused
+        renderingPaused = paused
+        var discarded: [ReadyFrame] = []
+        if paused {
+            pending.removeAll(keepingCapacity: true)
+            discarded = ready
+            ready.removeAll(keepingCapacity: true)
+        }
+        let visibleNow = viewVisible
+        let asleepNow = screenAsleep
+        let inactiveNow = sessionInactive
+        lock.unlock()
+        for frame in discarded { releaseSlot(frame.slot) }
+        guard changed else { return }
+        displayLink?.isPaused = paused
+        if paused {
+            CVMetalTextureCacheFlush(textureCache, 0)
+            print("render: paused (visible \(visibleNow), screen asleep \(asleepNow), session inactive \(inactiveNow))")
+        } else {
+            print("render: resumed")
+            renderWake.signal()
+            preRenderWake.signal()
+            presentWake.signal()
+        }
+    }
+
+    /// A transient `visible=false` happens during Space/full-screen animations; wait one second
+    /// before treating the window as truly occluded. Screen sleep/session changes are immediate.
+    private func handleOcclusionChange(_ visible: Bool) {
+        occlusionPauseWork?.cancel()
+        occlusionPauseWork = nil
+        guard !visible else {
+            lock.lock()
+            viewVisible = true
+            occlusionPaused = false
+            lock.unlock()
+            updatePauseState()
+            return
+        }
+        lock.lock()
+        viewVisible = false
+        lock.unlock()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            // The notification can be missed (borderless/overlay windows). Re-read the real
+            // window state before committing the delayed pause.
+            let reallyVisible = self.window?.occlusionState.contains(.visible) == true
+            self.lock.lock()
+            self.viewVisible = reallyVisible
+            self.occlusionPaused = !reallyVisible
+            self.lock.unlock()
+            self.updatePauseState()
+        }
+        occlusionPauseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
     }
 
     private func preferredFrameRateRange() -> CAFrameRateRange {
@@ -709,6 +869,7 @@ final class RenderView: NSView {
         let now = CACurrentMediaTime()
         trace.markEnqueued(now)
         lock.lock()
+        if renderingPaused { lock.unlock(); return }
         lastWatchdogDecodeAt = decodeAt
         lastWatchdogEmitAt = now
         if frameGapSince > 0 {
@@ -768,6 +929,7 @@ final class RenderView: NSView {
         let readyCount = ready.count
         let available = readyPool.available
         let low = lowLatency
+        let hdr = hdrActive
         let lastRecord = lastStats
         let visible = viewVisible
         let noDrawableNow = noDrawable
@@ -784,6 +946,8 @@ final class RenderView: NSView {
             lastPresentProgressAt = now
             watchdogWakes += 1
         }
+        let preInFlight = preRenderInFlight
+        let presentInFlightNow = presentInFlight
         lock.unlock()
         if stalled {
             Stage0Trace.shared.event(String(format: "watchdog forced wake ready %d avail %d pending %d cb %d/%d",
@@ -800,15 +964,29 @@ final class RenderView: NSView {
         let emitAge = emit > 0 ? now - emit : 0
         let recordAge = now - lastRecord
         let line = String(format:
-            "heartbeat: record age %.1f s, decode age %.1f s, emit age %.1f s, link ticks %d, taken %d, pending %d, ready %d, avail %d, low %@, visible %@, cb c/e/x %d/%d/%d, present cb/fb %d/%d, throttle/pending %d/%d, fail d/t/c/e %d/%d/%d/%d, no_drawable %d, slot %@, pacerHold %@, pacerAgeMs %.1f, cbState %@/%@",
+            "heartbeat: record age %.1f s, decode age %.1f s, emit age %.1f s, link ticks %d, taken %d, pending %d, ready %d, avail %d, low %@, hdr %@, inFlight %d/%d, visible %@, cb c/e/x %d/%d/%d, present cb/fb %d/%d, throttle/pending %d/%d, fail d/t/c/e %d/%d/%d/%d, no_drawable %d, slot %@, pacerHold %@, pacerAgeMs %.1f, cbState %@/%@",
             recordAge, decodeAge, emitAge, ticksNow, takenNow, pendingCount,
-            readyCount, available, low ? "yes" : "no",
-            visible ? "yes" : "no", committed, completed, statusErrors, presents, fallbacks,
+            readyCount, available, low ? "yes" : "no", hdr ? "yes" : "no",
+            preInFlight, presentInFlightNow, visible ? "yes" : "no",
+            committed, completed, statusErrors, presents, fallbacks,
             throttled, noPending, failures[0], failures[1], failures[2], failures[3],
             noDrawableNow, slotState, pacerHoldActive ? "yes" : "no", pacerAgeMs, cbState, cbError)
-        try? line.write(toFile: "/tmp/ps5stream.heartbeat", atomically: true, encoding: .utf8)
+        try? line.write(toFile: TempArtifacts.heartbeatURL.path, atomically: true, encoding: .utf8)
         if recordAge > 1.5 || decodeAge > 0.5 || emitAge > 0.5 || statusErrors > 0 {
             print(line)
+        }
+        let sample = heartbeatSampler.sample()
+        if let baseline = baselineSwapMB {
+            baselineSwapMB = min(baseline, sample.swapUsedMB)
+        } else {
+            baselineSwapMB = sample.swapUsedMB
+        }
+        if !memoryGuardTripped,
+           MemoryGuard.shouldStop(ownMB: sample.memoryMB,
+                                  systemFreeMB: sample.systemFreeMB,
+                                  swapUsedMB: sample.swapUsedMB,
+                                  baselineSwapMB: baselineSwapMB) {
+            triggerMemoryEmergency("heartbeat", sample: sample)
         }
     }
 
@@ -906,6 +1084,11 @@ final class RenderView: NSView {
         let tenBit = info.isTenBit
         let lumaFormat: MTLPixelFormat = tenBit ? .r16Unorm : .r8Unorm
         let chromaFormat: MTLPixelFormat = tenBit ? .rg16Unorm : .rg8Unorm
+        let cacheNow = CACurrentMediaTime()
+        if cacheNow - lastTextureCacheFlush >= 1 {
+            lastTextureCacheFlush = cacheNow
+            CVMetalTextureCacheFlush(textureCache, 0)
+        }
         var lumaRef: CVMetalTexture?, chromaRef: CVMetalTexture?
         CVMetalTextureCacheCreateTextureFromImage(
             nil, textureCache, pb, nil, lumaFormat, srcW, srcH, 0, &lumaRef)
@@ -1018,10 +1201,12 @@ final class RenderView: NSView {
             if let self {
                 self.lock.lock()
                 self.cbCompleted += 1
+                self.preRenderInFlight = max(0, self.preRenderInFlight - 1)
                 self.lastCBStatus = String(describing: cb.status)
                 self.lastCBError = cb.error.map { String(describing: $0) } ?? "none"
                 if cb.status != .completed { self.cbStatusErrors += 1 }
                 self.lock.unlock()
+                self.preRenderWake.signal()
             }
             self?.telemetryQueue.async { [weak self] in
                 self?.record(gpuMs: ms, latencyMs: latency, mode: mode,
@@ -1029,6 +1214,7 @@ final class RenderView: NSView {
             }
         }
         lock.lock()
+        preRenderInFlight += 1
         cbCommitted += 1
         lock.unlock()
         readyPool.markInFlightPreRender(slot)
@@ -1042,6 +1228,7 @@ final class RenderView: NSView {
         guard drawable.texture.width == ready.out.width,
               drawable.texture.height == ready.out.height else {
             releaseSlot(ready.slot)
+            finishPresentReservation()
             return false
         }
         guard let cb = queue.makeCommandBuffer() else {
@@ -1049,6 +1236,7 @@ final class RenderView: NSView {
             failCommandBuffer += 1
             lock.unlock()
             releaseSlot(ready.slot)
+            finishPresentReservation()
             return false
         }
         let pass = MTLRenderPassDescriptor()
@@ -1061,6 +1249,7 @@ final class RenderView: NSView {
             failEncoder += 1
             lock.unlock()
             releaseSlot(ready.slot)
+            finishPresentReservation()
             return false
         }
         encoder.setViewport(MTLViewport(
@@ -1121,9 +1310,12 @@ final class RenderView: NSView {
                 self.lock.lock()
                 self.lastCBStatus = String(describing: cb.status)
                 self.cbCompleted += 1
+                self.presentInFlight = max(0, self.presentInFlight - 1)
+                let low = self.lowLatency
                 if cb.status != .completed { self.cbStatusErrors += 1 }
                 self.lastCBError = cb.error.map { String(describing: $0) } ?? "none"
                 self.lock.unlock()
+                if low { self.presentWake.signal() }
             }
             self?.releaseSlot(ready.slot)
         }
@@ -1136,12 +1328,25 @@ final class RenderView: NSView {
         cb.commit()
         return true
     }
+
+    private func finishPresentReservation() {
+        lock.lock()
+        presentInFlight = max(0, presentInFlight - 1)
+        let low = lowLatency
+        lock.unlock()
+        if low { presentWake.signal() }
+    }
     private func releaseSlot(_ slot: ReadyTexturePool.Slot) {
         readyPool.giveBack(slot)
         preRenderWake.signal()
     }
     private func appendWatchdogLog(_ text: String) {
         let path = NSHomeDirectory() + "/Library/Logs/PS5Stream-watchdog.log"
+        let fm = FileManager.default
+        if let attrs = try? fm.attributesOfItem(atPath: path),
+           let size = attrs[.size] as? NSNumber, size.intValue > 1_000_000 {
+            try? fm.removeItem(atPath: path)
+        }
         let entry = "\(Date().ISO8601Format()) \(text)\n"
         if let handle = FileHandle(forWritingAtPath: path) {
             handle.seekToEndOfFile()
@@ -1149,6 +1354,35 @@ final class RenderView: NSView {
             try? handle.close()
         } else {
             try? entry.write(toFile: path, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// Called from the independent heartbeat or the kernel pressure source. It must not depend on
+    /// GPU completion callbacks, because those are exactly what stops during a compositor stall.
+    private func triggerMemoryEmergency(_ reason: String, sample: PerformanceSample?) {
+        lock.lock()
+        guard !memoryGuardTripped else { lock.unlock(); return }
+        memoryGuardTripped = true
+        renderStop = true
+        pending.removeAll(keepingCapacity: true)
+        ready.removeAll(keepingCapacity: true)
+        lock.unlock()
+        CVMetalTextureCacheFlush(textureCache, 0)
+        if let sample {
+            print(String(format: "render: MEMORY EMERGENCY %@: own %.0f MB, free %.0f MB, swap %.0f MB",
+                         reason, sample.memoryMB, sample.systemFreeMB, sample.swapUsedMB))
+        } else {
+            print("render: MEMORY EMERGENCY \(reason)")
+        }
+        Stage0Trace.shared.event("memory emergency \(reason)")
+        DispatchQueue.main.async { [weak self] in
+            self?.metalLayer.wantsExtendedDynamicRangeContent = false
+            self?.onMemoryPressure?()
+        }
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 1.5) {
+            fflush(stdout)
+            fflush(stderr)
+            _exit(70)
         }
     }
 
@@ -1225,6 +1459,8 @@ final class RenderView: NSView {
             latencyP95: screenLatency.p95,
             cpuPercent: perf.cpuPercent,
             memoryMB: perf.memoryMB,
+            systemFreeMB: perf.systemFreeMB,
+            swapUsedMB: perf.swapUsedMB,
             frameMs: graph.last ?? (1000 / max(shownFPS, 1)),
             frameTimes: graph,
             latencyMode: modeName,
