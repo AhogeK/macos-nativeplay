@@ -23,3 +23,11 @@
 | 2026-11-30 | HDR10 Stage 1 live: x420 + PQ/Rec.2020 + EDR validated; calibration questions remain | `.omp/report/2026-11-30/hdr10-stage1-live-validation.md` |
 | 2026-11-30 | HDR10 Stage 1 SDR regression: BT.709/SDR after HDR→SDR switch | `.omp/report/2026-11-30/hdr10-stage1-sdr-regression.md` |
 | 2026-11-30 | Stage 1 HDR 封板前 git diff 报告；MetalFX 未接入 | `.omp/report/2026-11-30/stage1-hdr-final-diff.md` |
+| 2026-11-30 | Mac 端画质增强技术地基：API 能力、运行时实测与 Stage 0 路线 | `.omp/report/2026-11-30/mac-video-enhancement-research.md` |
+| 2026-11-30 | 05:00 重启事件取证：旧安装包 Recorder/NeuralUpscaler 与内存风险 | `.omp/report/2026-11-30/reboot-old-app-recorder-memory.md` |
+| 2026-11-30 | HDR idle 200GB+swap 事故：代码审计、硬上限、MemoryGuard 与专家问题 | `.omp/report/2026-11-30/hdr-idle-memory-leak-audit-expert-sync.md` |
+| 2026-11-30 | HDR idle 内存事故 Round 2：专家意见落地、完整 diff 与验证 | `.omp/report/2026-11-30/hdr-idle-memory-leak-expert-fixes-round2.md` |
+| 2026-11-30 | HDR idle 内存事故 Round 3：预留式限流、硬退出、遮挡防抖与 watchdog | `.omp/report/2026-11-30/hdr-idle-memory-leak-expert-fixes-round3.md` |
+| 2026-11-30 | HDR idle 压测前收尾 Round 4：遥测恢复、遮挡复查、compressor watchdog | `.omp/report/2026-11-30/hdr-idle-memory-leak-expert-fixes-round4.md` |
+| 2026-11-30 | HDR 内存事故最终 Review：30 分钟后台 HDR、完整代码与提交前问题 | `.omp/report/2026-11-30/hdr-idle-memory-final-review-expert.md` |
+| 2026-11-30 | HDR 内存修复：专家 Review 结论与两处收尾落地 | `.omp/report/2026-11-30/hdr-idle-memory-expert-review-applied.md` |
