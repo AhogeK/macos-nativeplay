@@ -80,6 +80,7 @@ private struct DecodeJob {
     let data: Data
     let framesLost: Int32
     let recovered: Bool
+    let receivedAt: CFTimeInterval
 }
 
 /// Serial decode inbox. The chiaki callback only copies bytes into this bounded queue; the
@@ -307,6 +308,7 @@ final class StreamClient {
 
 
     init() {
+        decoder.onNeedsKeyframe = { [weak self] in self?.requestKeyframe(force: true) }
         decodeInbox.onJob = { [weak self] job in self?.process(job) }
         decodeInbox.onNeedsKeyframe = { [weak self] in self?.requestKeyframe() }
         decodeInbox.start(on: decodeQueue)
@@ -335,11 +337,11 @@ final class StreamClient {
     /// H.265 reference chain, so the stream repairs itself instead of losing the rest of the GOP.
     /// Requests are throttled: a burst of corrupt frames must not make the console re-encode
     /// keyframes back to back and spike the bitrate.
-    private func requestKeyframe() {
+    private func requestKeyframe(force: Bool = false) {
         keyframeQueue.async { [weak self] in
             guard let self else { return }
             let now = CACurrentMediaTime()
-            if now - self.lastKeyframeRequestAt < 0.3 { return }
+            if !force, now - self.lastKeyframeRequestAt < 0.3 { return }
             self.lastKeyframeRequestAt = now
             self.withSession { ps_session_request_keyframe($0) }
         }
@@ -421,9 +423,11 @@ final class StreamClient {
                     cfg.user = user
                     cfg.video_cb = { buf, size, lost, recovered, user in
                         let me = Unmanaged<StreamClient>.fromOpaque(user!).takeUnretainedValue()
+                        let receivedAt = CACurrentMediaTime()
                         let started = DispatchTime.now().uptimeNanoseconds
                         let data = buf.map { Data(UnsafeBufferPointer(start: $0, count: size)) } ?? Data()
-                        me.decodeInbox.enqueue(DecodeJob(data: data, framesLost: lost, recovered: recovered))
+                        me.decodeInbox.enqueue(DecodeJob(
+                            data: data, framesLost: lost, recovered: recovered, receivedAt: receivedAt))
                         me.metricsLock.lock()
                         me._videoCallbacks += 1
                         me._bytesReceived += size
@@ -431,6 +435,9 @@ final class StreamClient {
                         me._framesLost += Int(lost)
                         me.recordCallbackDurationLocked(DispatchTime.now().uptimeNanoseconds - started)
                         me.metricsLock.unlock()
+                        if lost > 0 {
+                            Stage0Trace.shared.dumpIfStalled("fec lost \(lost)")
+                        }
                         // Always report success: the decode happens later on the decode queue, so a
                         // failure here would be blamed on the wrong access unit and would drop a
                         // perfectly good frame (or the IDR that repairs the chain). A failure asks
@@ -567,7 +574,9 @@ final class StreamClient {
         if job.recovered, job.framesLost == 0 {
             metricsLock.lock(); _recoveredOnly += 1; metricsLock.unlock()
         }
-        let ok = job.data.withUnsafeBytes { decoder.decode($0.bindMemory(to: UInt8.self)) }
+        let ok = job.data.withUnsafeBytes {
+            decoder.decode($0.bindMemory(to: UInt8.self), receivedAt: job.receivedAt)
+        }
         if !ok {
             metricsLock.lock()
             _decodeFailures += 1
