@@ -11,9 +11,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 license"></a>
 </p>
 
-**PS5Stream is a native macOS PS5 Remote Play client for Apple silicon.** It decodes the PS5's 1080p60 HEVC stream in hardware, runs Artifact clean-up on the decoded planes, converts 4:2:0 to RGB, and presents a fixed 1920×1080 picture that the compositor aspect-fits to the window. There is one picture path: 1080p60, 8-bit SDR, no interpolation, no upscaler, no HDR.
+**PS5Stream is a native macOS PS5 Remote Play client for Apple silicon.** It decodes the PS5's 1080p60 HEVC stream in hardware, runs Artifact clean-up on the decoded planes, converts 4:2:0 to RGB, and scales that picture once with Catmull-Rom into the window's native pixel size. There is one picture path: 1080p60, 8-bit SDR, no interpolation, no upscaler, no HDR.
 
-> **Project status:** native 1080p60 passthrough. The drawable is always 1920×1080 and `CAMetalLayer.contentsGravity = .resizeAspect` does the stretch, so a resized window or a fullscreen 16:10 display letterboxes instead of distorting. Deterministic playback holds `shown 60 fps, skipped 0` even with Wi-Fi-style pair delivery. Real-console validation under Wi-Fi/FEC loss remains open. Dark-gradient separation is mitigated by **Artifact clean-up**, on by default.
+> **Project status:** native 1080p60 passthrough with a single Catmull-Rom output scale. The compositor no longer stretches a fixed 1920×1080 drawable, so a fullscreen 16:10 display gets one sharp upscale and black bars instead of a second blur. Deterministic playback holds `shown 60 fps, skipped 0` even with Wi-Fi-style pair delivery. Real-console validation under Wi-Fi/FEC loss remains open. Dark-gradient separation is mitigated by **Artifact clean-up**, on by default.
 
 > Not affiliated with or endorsed by Sony Interactive Entertainment. “PlayStation” and “PS5” are trademarks of Sony Interactive Entertainment Inc.
 
@@ -21,8 +21,8 @@
 
 Remote Play hides three expensive boundaries: an 8-bit stream, a compositor that can obscure frame-timing problems, and a console that grades for a display it does not have. PS5Stream keeps the native baseline and makes those boundaries visible:
 
-- **One picture path.** Decoded 1080p60 planes → Artifact clean-up → colour conversion → 1920×1080 drawable. No scaler, no frame generation, no colour grade: the stream's picture is the product.
-- **Colour with a fixed contract.** The decoder requests 8-bit `420v`; the layer is tagged sRGB and the shader applies the stream's own YCbCr matrix (BT.709 by default, BT.601/2020 when the stream says so) with the correct video-range offsets.
+- **One picture path.** Decoded 1080p60 planes → Artifact clean-up → colour conversion → one Catmull-Rom scale into the drawable's pixel size. No frame generation, no neural upscaler, no colour grade.
+- **Colour with a fixed contract.** The decoder requests 8-bit `420v`; the shader applies the stream's own YCbCr matrix (BT.709 by default, BT.601/2020 when the stream says so) with the correct video-range offsets. SDR output decodes to linear with Gamma 2.2 and is tagged `extendedLinearSRGB`; `T` cycles Gamma 2.2 → BT.1886 → sRGB for A/B comparison.
 - **Artifact clean-up, not sharpening.** A two-scale, edge-protected deband runs on the decoded planes before conversion; it is clamped to the source and on by default.
 - **A HUD that works while streaming.** The in-app overlay shows chip, stream resolution, display Hz, FPS, GPU ms, process CPU, memory, frame time, a rolling frametime graph, and placeholders for the future frame-generation/super-resolution stages. Toggle and opacity apply immediately; nothing waits for a relaunch.
 - **Telemetry that names the stage.** Network rate, FEC loss, decode errors, callback durations, queue depth, emit gaps, GPU time and presentation cadence are in the window title, the log and the HUD.
@@ -37,8 +37,8 @@ flowchart LR
     B --> C[Decode inbox<br/>bounded, keyframe-aware]
     C --> D[VideoToolbox HEVC decode<br/>8-bit 420v]
     D --> E[Artifact clean-up<br/>decoded planes]
-    E --> F[Metal 4:2:0 to RGB<br/>into 1920×1080 drawable]
-    F --> G[CAMetalLayer<br/>contentsGravity resizeAspect]
+    E --> F[Metal 4:2:0 to RGB<br/>into 1080p RGBA16F]
+    F --> G[Catmull-Rom scale<br/>into native-pixel drawable]
     G --> H[WindowServer presentation]
 ```
 
@@ -157,7 +157,7 @@ The Finder log is at `~/Library/Logs/PS5Stream.log`. It prints a stats line ever
 | Remote Play already in use | Close the other session; the app retries while the console releases it. |
 | Stutter or blocky picture | Use Ethernet or lower `--bitrate`; check `lost`, `decode errors` and emit gap in the title. |
 | Dark gradients show hard steps | Confirm **Artifact clean-up** is on and compare with `D`; the 8-bit source is the limit. |
-| Picture is letterboxed | The drawable is 16:9; a non-16:9 window or display shows bars instead of stretching. |
+| Picture is letterboxed | The shader keeps 16:9 and letterboxes into the drawable; a non-16:9 window shows bars instead of stretching. |
 | macOS says the app is damaged | Run the `xattr` command from Install. |
 | PS button opens Launchpad | Disable the Home button shortcut in **System Settings → Game Controllers**. |
 

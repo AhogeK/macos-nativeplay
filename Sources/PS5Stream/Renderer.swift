@@ -1,6 +1,6 @@
-// Renders decoded video frames: 8-bit 4:2:0 SDR YCbCr -> RGB, straight into a fixed 1920×1080
-// drawable. The layer is tagged sRGB and scales with contentsGravity = .resizeAspect, so the
-// compositor performs the aspect-preserving stretch to the window.
+// Renders decoded 8-bit 4:2:0 SDR YCbCr into a 1080p RGBA16F texture, then upscales that
+// texture once with Catmull-Rom into the drawable's native pixel size. The layer is tagged
+// sRGB and never rescales the finished image, so the window server does not add a second blur.
 //
 // Artifact clean-up (D or the settings panel) runs on the decoded planes before conversion: a
 // two-scale, edge-protected deband that hides the 8-bit stream's blocky gradients.
@@ -35,7 +35,37 @@ fragment float4 fmain(VOut in [[stage_in]],
     // left-sited by default; the shift lines it up with the centred luma samples.
     float2 cuv = in.uv + float2(u.chroma.x / float(chroma.get_width()), 0.0);
     float3 ycc = float3(luma.sample(s, in.uv).r, chroma.sample(s, cuv).rg) - u.offset;
-    return float4(saturate(u.m * ycc), 1.0);
+    float3 rgb = saturate(u.m * ycc);
+    return float4(rgb, 1.0);
+}
+
+// Catmull-Rom is sharper than the compositor's bilinear stretch without Lanczos ringing.
+static float4 catmullWeights(float t) {
+    float t2 = t * t;
+    float t3 = t2 * t;
+    return float4(-0.5 * t + t2 - 0.5 * t3,
+                  1.0 - 2.5 * t2 + 1.5 * t3,
+
+                  0.5 * t + 2.0 * t2 - 1.5 * t3,
+                  -0.5 * t2 + 0.5 * t3);
+}
+fragment float4 pfrag(VOut in [[stage_in]],
+                      texture2d<float> src [[texture(0)]]) {
+    constexpr sampler s(filter::nearest, address::clamp_to_edge);
+    float2 size = float2(src.get_width(), src.get_height());
+    float2 coord = in.uv * size - 0.5;
+    float2 base = floor(coord);
+    float2 f = coord - base;
+    float4 wx = catmullWeights(f.x);
+    float4 wy = catmullWeights(f.y);
+    float4 c = float4(0.0);
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            float2 uv = (base + float2(float(x - 1), float(y - 1)) + 0.5) / size;
+            c += src.sample(s, clamp(uv, 0.0, 1.0)) * wx[x] * wy[y];
+        }
+    }
+    return float4(max(c.rgb, 0.0), 1.0);
 }
 """
 
@@ -58,14 +88,13 @@ final class RenderView: NSView {
         return true
     }()
     private lazy var cleaner = ArtifactCleaner(device: device)
-
     private let device = MTLCreateSystemDefaultDevice()!
     private lazy var queue = device.makeCommandQueue()!
     private let metalLayer = CAMetalLayer()
-    /// The picture is always rendered at the stream's native 1080p; the layer stretches it.
-    private static let drawableSize = (width: 1920, height: 1080)
+    private var presentTexture: MTLTexture?
     private var textureCache: CVMetalTextureCache!
     private var pipeline: MTLRenderPipelineState!
+    private var presentPipeline: MTLRenderPipelineState!
     private var displayLink: CADisplayLink?
     private var activity: NSObjectProtocol?
     private var occlusionObserver: NSObjectProtocol?
@@ -174,6 +203,7 @@ final class RenderView: NSView {
         onSettingsChanged?()
     }
 
+
     /// Stage 0 diagnostic: dump the next decoded frame's planes and colour attachments.
     func armFrameDump() { FrameDump.arm() }
 
@@ -188,12 +218,13 @@ final class RenderView: NSView {
         metalLayer.pixelFormat = .rgba16Float
         metalLayer.framebufferOnly = true
         metalLayer.isOpaque = true
-        metalLayer.contentsGravity = .resizeAspect
+        metalLayer.contentsGravity = .resize
         metalLayer.maximumDrawableCount = 3
         metalLayer.allowsNextDrawableTimeout = true
         metalLayer.backgroundColor = NSColor.black.cgColor
+        metalLayer.wantsExtendedDynamicRangeContent = false
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        metalLayer.drawableSize = CGSize(width: Self.drawableSize.width, height: Self.drawableSize.height)
+        // drawableSize is set by cacheGeometry() once the view has a window and a backing scale.
 
         let lib = try! device.makeLibrary(source: shaderSource, options: nil)
         let pd = MTLRenderPipelineDescriptor()
@@ -201,6 +232,11 @@ final class RenderView: NSView {
         pd.fragmentFunction = lib.makeFunction(name: "fmain")
         pd.colorAttachments[0].pixelFormat = metalLayer.pixelFormat
         pipeline = try! device.makeRenderPipelineState(descriptor: pd)
+        let ppd = MTLRenderPipelineDescriptor()
+        ppd.vertexFunction = lib.makeFunction(name: "vmain")
+        ppd.fragmentFunction = lib.makeFunction(name: "pfrag")
+        ppd.colorAttachments[0].pixelFormat = metalLayer.pixelFormat
+        presentPipeline = try! device.makeRenderPipelineState(descriptor: ppd)
 
         wantsLayer = true
         layer = metalLayer
@@ -377,9 +413,15 @@ final class RenderView: NSView {
             }
             metalLayer.contentsScale = scale
         }
-        // The picture is always rendered at the stream's 1080p; the layer aspect-fits it to bounds.
-        let size = CGSize(width: Self.drawableSize.width, height: Self.drawableSize.height)
-        if metalLayer.drawableSize != size { metalLayer.drawableSize = size }
+        // Draw exactly at the window's backing-pixel size. The shader performs the one
+        // aspect-preserving upscale into this drawable; the compositor must not scale it again.
+        let pixelWidth = max(1, Int((bounds.width * scale).rounded()))
+        let pixelHeight = max(1, Int((bounds.height * scale).rounded()))
+        let size = CGSize(width: pixelWidth, height: pixelHeight)
+        if metalLayer.drawableSize != size {
+            metalLayer.drawableSize = size
+            print("render: drawable \(pixelWidth)×\(pixelHeight) (view \(Int(bounds.width))×\(Int(bounds.height)) @\(scale)x)")
+        }
     }
 
     override func viewDidMoveToWindow() {
@@ -555,8 +597,9 @@ final class RenderView: NSView {
 
     // MARK: - Drawing
 
-    /// One frame: decoded planes -> Artifact clean-up -> colour conversion, straight into the
-    /// 1920×1080 drawable. Returns false when the frame was not committed.
+    /// One frame: decoded planes -> Artifact clean-up -> colour conversion into a 1080p
+    /// intermediate, then exactly one Catmull-Rom scale into the drawable's pixel size.
+    /// Returns false when the frame was not committed.
     private func renderFrame(frame: QueuedFrame, drawable: CAMetalDrawable) -> Bool {
         let pb = frame.buffer
         let submittedAt = frame.submittedAt
@@ -610,25 +653,69 @@ final class RenderView: NSView {
             }
         }
 
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = drawable.texture
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
-        pass.colorAttachments[0].storeAction = .store
-        guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else {
+        let presentDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: srcW, height: srcH, mipmapped: false)
+        presentDesc.usage = [.renderTarget, .shaderRead]
+        presentDesc.storageMode = .private
+        if presentTexture?.width != srcW || presentTexture?.height != srcH {
+            presentTexture = device.makeTexture(descriptor: presentDesc)
+        }
+        guard let presentTexture else {
+            lock.lock()
+            failTexture += 1
+            lock.unlock()
+            return false
+        }
+
+        // Pass 1: YCbCr -> encoded RGB at the stream's native 1080p.
+        let decodePass = MTLRenderPassDescriptor()
+        decodePass.colorAttachments[0].texture = presentTexture
+        decodePass.colorAttachments[0].loadAction = .clear
+        decodePass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
+        decodePass.colorAttachments[0].storeAction = .store
+        guard let decodeEncoder = cb.makeRenderCommandEncoder(descriptor: decodePass) else {
             lock.lock()
             failEncoder += 1
             lock.unlock()
             return false
         }
-        let out = (drawable.texture.width, drawable.texture.height)
         var uniforms = info.uniforms
-        enc.setRenderPipelineState(pipeline)
-        enc.setFragmentTexture(luma, index: 0)
-        enc.setFragmentTexture(chroma, index: 1)
-        enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        enc.endEncoding()
+        decodeEncoder.setRenderPipelineState(pipeline)
+        decodeEncoder.setFragmentTexture(luma, index: 0)
+        decodeEncoder.setFragmentTexture(chroma, index: 1)
+        decodeEncoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+        decodeEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        decodeEncoder.endEncoding()
+
+        // Pass 2: exactly one high-quality scale into the display drawable, letterboxed to 16:9.
+        let outW = drawable.texture.width, outH = drawable.texture.height
+        var viewW = outW
+        var viewH = Int(Double(outW) * Double(srcH) / Double(srcW))
+        if viewH > outH {
+            viewH = outH
+            viewW = Int(Double(outH) * Double(srcW) / Double(srcH))
+        }
+        let originX = (outW - viewW) / 2
+        let originY = (outH - viewH) / 2
+        let presentPass = MTLRenderPassDescriptor()
+        presentPass.colorAttachments[0].texture = drawable.texture
+        presentPass.colorAttachments[0].loadAction = .clear
+        presentPass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
+        presentPass.colorAttachments[0].storeAction = .store
+        guard let presentEncoder = cb.makeRenderCommandEncoder(descriptor: presentPass) else {
+            lock.lock()
+            failEncoder += 1
+            lock.unlock()
+            return false
+        }
+        presentEncoder.setViewport(MTLViewport(
+            originX: Double(originX), originY: Double(originY),
+            width: Double(viewW), height: Double(viewH), znear: 0, zfar: 1))
+        presentEncoder.setRenderPipelineState(presentPipeline)
+        presentEncoder.setFragmentTexture(presentTexture, index: 0)
+        presentEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        presentEncoder.endEncoding()
+        let out = (outW, outH)
 
         lock.lock()
         let targetHz = cachedMaxFPS
@@ -660,7 +747,7 @@ final class RenderView: NSView {
                 self.lock.unlock()
             }
         }
-        let mode = "native \(srcH)p60 SDR" + (cleaned ? " clean" : "")
+        let mode = "native \(srcH)p60 SDR" + (cleaned ? " clean" : "") + " · Catmull-Rom"
         cb.addCompletedHandler { [weak self] cb in
             _ = (lumaRef, chromaRef, pb)  // keep the source frame alive until the GPU is done with it
             let gpuStart = cb.gpuStartTime
