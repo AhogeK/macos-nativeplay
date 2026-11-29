@@ -34,6 +34,8 @@ struct Options {
     var seconds: Double?
     var onQuit: QuitAction?
     var testFeedback = false
+    var hdr = ProcessInfo.processInfo.environment["PS5STREAM_HDR"] == "1"
+    var hdrSwitchAfter: Double? = ProcessInfo.processInfo.environment["PS5STREAM_HDR_SWITCH_AFTER"].flatMap(Double.init)
 
     var dualsense = true  // ask for haptics/adaptive triggers even if the controller connects after launch
     var fullscreen = true
@@ -60,6 +62,9 @@ struct Options {
             case "--seconds": seconds = it.next().flatMap { Double($0) }
             case "--test-feedback": testFeedback = true
             case "--dump-frame": dumpFrame = true
+            case "--hdr": hdr = true
+            case "--no-hdr": hdr = false
+            case "--hdr-switch-after": hdrSwitchAfter = it.next().flatMap(Double.init)
             case "--hud": hudEnabled = true
             case "--no-hud": hudEnabled = false
             case "--hud-opacity":
@@ -112,7 +117,7 @@ final class FileSource {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let options: Options
+    var options: Options
     var window: NSWindow!
     let client = StreamClient()
     let input = Input()
@@ -120,6 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var streaming = false
     private var quitting = false
     private var retries = 0
+    private var hdrSwitchScheduled = false
+    private var intentionalStop = false
+    private var reconnectingHDR = false
     private static let quitPrefKey = "quitAction"
 
     init(options: Options) { self.options = options }
@@ -234,15 +242,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         client.onQuit = { [weak self] reason in
             guard let self else { return }
+            if self.intentionalStop {
+                self.intentionalStop = false
+                print("test: ignoring intentional HDR reconnect stop")
+                return
+            }
             // The PS5 keeps the previous session busy for a few seconds after it ends.
-            if reason.localizedCaseInsensitiveContains("already in use"), self.client.videoCallbacks == 0,
+            if reason.localizedCaseInsensitiveContains("already in use"),
+               self.reconnectingHDR || self.client.videoCallbacks == 0,
                self.retries < 5 {
                 self.retries += 1
                 print("stream: console busy, retrying in 3 s (\(self.retries)/5)")
                 self.client.stop()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                     _ = self.client.start(host: host, pairing: pairing,
-                                          dualsense: self.options.dualsense, bitrateKbps: self.options.bitrate)
+                                          dualsense: self.options.dualsense, bitrateKbps: self.options.bitrate,
+                                          hdr: self.options.hdr)
                 }
                 return
             }
@@ -332,12 +347,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 guard let self else { return }
                 guard self.client.start(host: host, pairing: pairing, dualsense: dualsense,
-                                        bitrateKbps: bitrate) else {
+                                        bitrateKbps: bitrate, hdr: self.options.hdr) else {
                     self.fail("Could not start the session.")
                 }
                 self.streaming = true
                 print("stream: DualSense features \(dualsense ? "on" : "off (--no-dualsense)")\(dualsense && !Input.dualSensePresent ? " (controller not seen yet)" : "")")
-                print("stream: connecting to \(host) (1920x1080@60 requested, \(bitrate) kbps, SDR)\(dualsense ? ", DualSense features" : ""))")
+                print("stream: connecting to \(host) (1920x1080@60 requested, \(bitrate) kbps, \(self.options.hdr ? "HDR10 requested" : "SDR"))\(dualsense ? ", DualSense features" : "")")
+                self.scheduleHDRSwitch(host: host, pairing: pairing)
+            }
+        }
+    }
+    private func scheduleHDRSwitch(host: String, pairing: Pairing) {
+        guard let delay = options.hdrSwitchAfter, !hdrSwitchScheduled else { return }
+        hdrSwitchScheduled = true
+        print("test: HDR request switches after \(delay) s")
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.options.hdr.toggle()
+            print("test: reconnecting with \(self.options.hdr ? "HDR10" : "SDR")")
+            self.intentionalStop = true
+            self.reconnectingHDR = true
+            self.retries = 0
+            self.client.stop()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.intentionalStop = false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                let ok = self.client.start(host: host, pairing: pairing,
+                                           dualsense: self.options.dualsense,
+                                           bitrateKbps: self.options.bitrate,
+                                           hdr: self.options.hdr)
+                print("test: HDR reconnect \(ok ? "started" : "failed")")
             }
         }
     }

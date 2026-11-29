@@ -401,8 +401,9 @@ final class StreamClient {
     var logQueueDropped: Int { logWriter.takeDropped() }
 
     func start(host: String, pairing: Pairing, dualsense: Bool, bitrateKbps: UInt32,
-               width: UInt32 = 1920, height: UInt32 = 1080) -> Bool {
+               hdr: Bool = false, width: UInt32 = 1920, height: UInt32 = 1080) -> Bool {
         savedPin = pairing.loginPin
+        decoder.hdrEnabled = hdr
         mic.onFrame = { [weak self] pcm in
             self?.withSession { ps_session_mic_frame($0, pcm) }
         }
@@ -419,6 +420,7 @@ final class StreamClient {
                     cfg.fps = 60
                     cfg.bitrate_kbps = bitrateKbps
                     cfg.dualsense = dualsense
+                    cfg.hdr = hdr
                     cfg.verbose = verbose
                     cfg.user = user
                     cfg.video_cb = { buf, size, lost, recovered, user in

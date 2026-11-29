@@ -19,3 +19,7 @@
 | 2026-11-30 | Freeze forensics: slot state, pacer state and append-only watchdog log | `.omp/report/2026-11-30/freeze-forensics-slot-state-and-watchdog-log.md` |
 | 2026-11-30 | Low-latency freeze: VideoToolbox -12909 storm and session recovery | `.omp/report/2026-11-30/decoder-frame-error-12909-freeze.md` |
 | 2026-11-30 | Stage 2 baseline: full uncommitted code diff for expert review | `.omp/report/2026-11-30/stage2-baseline-diff-for-expert-review.md` |
+| 2026-11-30 | HDR10 Stage 0: handshake field audit and decoder probe | `.omp/report/2026-11-30/hdr10-stage0-handshake-probe.md` |
+| 2026-11-30 | HDR10 Stage 1 live: x420 + PQ/Rec.2020 + EDR validated; calibration questions remain | `.omp/report/2026-11-30/hdr10-stage1-live-validation.md` |
+| 2026-11-30 | HDR10 Stage 1 SDR regression: BT.709/SDR after HDR→SDR switch | `.omp/report/2026-11-30/hdr10-stage1-sdr-regression.md` |
+| 2026-11-30 | Stage 1 HDR 封板前 git diff 报告；MetalFX 未接入 | `.omp/report/2026-11-30/stage1-hdr-final-diff.md` |

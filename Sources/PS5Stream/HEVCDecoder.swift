@@ -8,6 +8,7 @@ import FramePlanning
 
 final class HEVCDecoder {
     var onNeedsKeyframe: (() -> Void)?
+    var hdrEnabled = false
     var onFrame: ((CVPixelBuffer, CFTimeInterval, CFTimeInterval) -> Void)?
     private(set) var lastDecodeMs = 0.0
     private(set) var samplesIn = 0
@@ -68,7 +69,9 @@ final class HEVCDecoder {
         session = nil
         // Ask for a plain bi-planar format; otherwise Apple Silicon may hand back
         // lossless-compressed buffers that the renderer does not handle.
-        let pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        let pixelFormat = hdrEnabled
+            ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         let attrs = [
             kCVPixelBufferMetalCompatibilityKey: true,
             kCVPixelBufferPixelFormatTypeKey: pixelFormat,
@@ -86,6 +89,12 @@ final class HEVCDecoder {
         session = s
         let d = CMVideoFormatDescriptionGetDimensions(fmt)
         print("decoder: HEVC \(d.width)x\(d.height)")
+        if let extensions = CMFormatDescriptionGetExtensions(fmt) as? [String: Any] {
+            let primaries = extensions[kCMFormatDescriptionExtension_ColorPrimaries as String] ?? "none"
+            let transfer = extensions[kCMFormatDescriptionExtension_TransferFunction as String] ?? "none"
+            let matrix = extensions[kCMFormatDescriptionExtension_YCbCrMatrix as String] ?? "none"
+            print("decoder: format primaries \(primaries) transfer \(transfer) matrix \(matrix)")
+        }
         return true
     }
 
@@ -160,7 +169,10 @@ final class HEVCDecoder {
                     let code = String((0..<4).map { Character(UnicodeScalar(UInt8((f >> (24 - $0 * 8)) & 0xff))) })
                     let tf = CVBufferCopyAttachment(image, kCVImageBufferTransferFunctionKey, nil) as? String ?? "none"
                     let prim = CVBufferCopyAttachment(image, kCVImageBufferColorPrimariesKey, nil) as? String ?? "none"
-                    print("decoder: first frame \(CVPixelBufferGetWidth(image))x\(CVPixelBufferGetHeight(image)) format '\(code)' transfer \(tf) primaries \(prim)")
+                    let matrix = CVBufferCopyAttachment(image, kCVImageBufferYCbCrMatrixKey, nil) as? String ?? "none"
+                    let mastering = CVBufferCopyAttachment(image, kCVImageBufferMasteringDisplayColorVolumeKey, nil) != nil
+                    let light = CVBufferCopyAttachment(image, kCVImageBufferContentLightLevelInfoKey, nil) != nil
+                    print("decoder: first frame \(CVPixelBufferGetWidth(image))x\(CVPixelBufferGetHeight(image)) format '\(code)' transfer \(tf) primaries \(prim) matrix \(matrix) mastering \(mastering) contentLight \(light)")
                 }
                 self.onFrame?(image, decodedAt, receivedAt)
             } else if status != noErr {

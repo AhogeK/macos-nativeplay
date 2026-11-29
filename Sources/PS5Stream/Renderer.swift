@@ -16,7 +16,7 @@ private let shaderSource = """
 #include <metal_stdlib>
 using namespace metal;
 struct VOut { float4 pos [[position]]; float2 uv; };
-struct Uniforms { float3x3 m; float3 offset; float4 chroma; };  // chroma.x: siting shift, in chroma texels
+struct Uniforms { float3x3 m; float3 offset; float4 chroma; float scale; };
 
 vertex VOut vmain(uint vid [[vertex_id]]) {
     float2 p = float2((vid << 1) & 2, vid & 2);
@@ -34,7 +34,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     // blur on colour edges: the faithful reconstruction of a 4:2:0 source. H.264/HEVC 4:2:0 is
     // left-sited by default; the shift lines it up with the centred luma samples.
     float2 cuv = in.uv + float2(u.chroma.x / float(chroma.get_width()), 0.0);
-    float3 ycc = float3(luma.sample(s, in.uv).r, chroma.sample(s, cuv).rg) - u.offset;
+    float3 ycc = float3(luma.sample(s, in.uv).r, chroma.sample(s, cuv).rg) * u.scale - u.offset;
     float3 rgb = saturate(u.m * ycc);
     return float4(rgb, 1.0);
 }
@@ -49,6 +49,8 @@ static float4 catmullWeights(float t) {
                   0.5 * t + 2.0 * t2 - 1.5 * t3,
                   -0.5 * t2 + 0.5 * t3);
 }
+// Resample in PQ, not linear light: a -7.4% Catmull-Rom lobe on a 10->1000 nit
+// edge would subtract ~73 nits in linear light and produce a black halo.
 fragment float4 pfrag(VOut in [[stage_in]],
                       texture2d<float> src [[texture(0)]]) {
     constexpr sampler s(filter::nearest, address::clamp_to_edge);
@@ -77,6 +79,7 @@ private struct Uniforms {
     var m: simd_float3x3
     var offset: simd_float3
     var chroma = simd_float4(0, 0, 0, 0)
+    var scale: Float = 1
 }
 
 final class RenderView: NSView {
@@ -118,6 +121,8 @@ final class RenderView: NSView {
     private var cachedDrawableSize: (width: Int, height: Int) = (0, 0)
     private var warnedFormat = false
     private var warnedCleaner = false
+    private var edrConfigured: Bool?
+    private var hdrActive = false
     private let lock = NSLock()
 
     private struct QueuedFrame {
@@ -498,6 +503,21 @@ final class RenderView: NSView {
         print("render: low latency \(on ? "on" : "off")")
         onSettingsChanged?()
     }
+    // `maxLuminance` is the content mastering peak, not the panel peak. PS5 strips
+    // static HDR10 SEI and relies on its Adjust HDR wizard; 1000 nits matches the
+    // XDR sustained full-screen luminance. Raising it to 4000 would make macOS
+    // compress 0-4000 nits into the panel's range and flatten the picture.
+    private func configureEDR(_ on: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.metalLayer.wantsExtendedDynamicRangeContent = on
+            self.metalLayer.colorspace = CGColorSpace(name: on ? CGColorSpace.itur_2100_PQ : CGColorSpace.sRGB)
+            self.metalLayer.edrMetadata = on
+                ? CAEDRMetadata.hdr10(minLuminance: 0.005, maxLuminance: 1000, opticalOutputScale: 10000)
+                : nil
+            print("render: HDR EDR \(on ? "on" : "off") (\(on ? "PQ/Rec.2020, content max 1000 nits" : "SDR/sRGB"))")
+        }
+    }
 
     /// `CADisplayLink` only records the request and wakes the dedicated render queue. Drawable
     /// acquisition and Metal encoding happen on `renderQueue`, never on the main run loop.
@@ -796,21 +816,42 @@ final class RenderView: NSView {
 
     private struct FrameInfo {
         var uniforms: Uniforms
+        var isTenBit: Bool
+        var isHDR: Bool
     }
 
-    /// Only 8-bit 4:2:0 is accepted: the stream is a fixed SDR 420v transport.
+    /// Accepts 8-bit and 10-bit bi-planar 4:2:0. P010 stores code values in the high bits of
+    /// 16-bit samples; `.r16Unorm`/`.rg16Unorm` divide by 65535, so the shader scales by
+    /// 65535/65472 before applying the limited-range offsets.
     private func describe(_ pb: CVPixelBuffer) -> FrameInfo? {
         let fmt = CVPixelBufferGetPixelFormatType(pb)
         let full: Bool
+        let tenBit: Bool
         switch fmt {
-        case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange: full = false
-        case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange: full = true
-        default: return nil
+        case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
+            full = false; tenBit = false
+        case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
+            full = true; tenBit = false
+        case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
+            full = false; tenBit = true
+        case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
+            full = true; tenBit = true
+        default:
+            return nil
         }
         func attachment(_ key: CFString) -> String? {
             CVBufferCopyAttachment(pb, key, nil) as? String
         }
         let matrix = attachment(kCVImageBufferYCbCrMatrixKey)
+        let transfer = attachment(kCVImageBufferTransferFunctionKey)
+        let isPQ = transfer == (kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String)
+        if isPQ != edrConfigured {
+            edrConfigured = isPQ
+            lock.lock()
+            hdrActive = isPQ
+            lock.unlock()
+            configureEDR(isPQ)
+        }
         // H.264/HEVC 4:2:0 is left-sited by default. The shader assumes centred siting, so a
         // left-sited buffer needs a quarter-texel shift.
         let siting = attachment(kCVImageBufferChromaLocationTopFieldKey)
@@ -820,17 +861,20 @@ final class RenderView: NSView {
         let (kr, kb): (Float, Float) = is2020 ? (0.2627, 0.0593) : is601 ? (0.299, 0.114) : (0.2126, 0.0722)
         let kg = 1 - kr - kb
 
-        let maxV: Float = 255
-        let yOff = full ? 0 : 16 / maxV
-        let cOff = 128 / maxV
-        let sy = full ? 1 : maxV / 219
-        let sc = full ? 1 : maxV / 224
+        let maxV: Float = tenBit ? 1023 : 255
+        let yOff: Float = full ? 0 : (tenBit ? 64.0 : 16.0) / maxV
+        let cOff: Float = (tenBit ? 512.0 : 128.0) / maxV
+        let sy: Float = full ? 1 : maxV / (tenBit ? 876.0 : 219.0)
+        let sc: Float = full ? 1 : maxV / (tenBit ? 896.0 : 224.0)
+        let sampleScale: Float = tenBit ? 65535.0 / 65472.0 : 1
         let m = simd_float3x3(columns: (
             simd_float3(sy, sy, sy),
             simd_float3(0, -2 * (1 - kb) * kb / kg, 2 * (1 - kb)) * sc,
             simd_float3(2 * (1 - kr), -2 * (1 - kr) * kr / kg, 0) * sc))
-        return FrameInfo(uniforms: Uniforms(m: m, offset: simd_float3(yOff, cOff, cOff),
-                                            chroma: simd_float4(chromaShift, 0, 0, 0)))
+        return FrameInfo(
+            uniforms: Uniforms(m: m, offset: simd_float3(yOff, cOff, cOff),
+                               chroma: simd_float4(chromaShift, 0, 0, 0), scale: sampleScale),
+            isTenBit: tenBit, isHDR: isPQ)
     }
 
     // MARK: - Drawing
@@ -859,11 +903,14 @@ final class RenderView: NSView {
         }
 
         let srcW = CVPixelBufferGetWidth(pb), srcH = CVPixelBufferGetHeight(pb)
+        let tenBit = info.isTenBit
+        let lumaFormat: MTLPixelFormat = tenBit ? .r16Unorm : .r8Unorm
+        let chromaFormat: MTLPixelFormat = tenBit ? .rg16Unorm : .rg8Unorm
         var lumaRef: CVMetalTexture?, chromaRef: CVMetalTexture?
         CVMetalTextureCacheCreateTextureFromImage(
-            nil, textureCache, pb, nil, .r8Unorm, srcW, srcH, 0, &lumaRef)
+            nil, textureCache, pb, nil, lumaFormat, srcW, srcH, 0, &lumaRef)
         CVMetalTextureCacheCreateTextureFromImage(
-            nil, textureCache, pb, nil, .rg8Unorm, srcW / 2, srcH / 2, 1, &chromaRef)
+            nil, textureCache, pb, nil, chromaFormat, srcW / 2, srcH / 2, 1, &chromaRef)
         guard let lumaRef, let chromaRef,
               let decodedLuma = CVMetalTextureGetTexture(lumaRef),
               let decodedChroma = CVMetalTextureGetTexture(chromaRef)
@@ -883,7 +930,8 @@ final class RenderView: NSView {
 
         // Clean-up runs first, on the decoded planes, so it never works on already-converted RGB.
         var cleaned = false
-        if cleaning {
+        let useCleaner = cleaning && !info.isTenBit
+        if useCleaner {
             if let (l, c) = cleaner?.encode(cb, luma: luma, chroma: chroma, bits: 8) {
                 (luma, chroma) = (l, c)
                 cleaned = true
@@ -957,7 +1005,7 @@ final class RenderView: NSView {
         presentEncoder.endEncoding()
         let outSize = (outW, outH)
 
-        let mode = "native \(srcH)p60 SDR" + (cleaned ? " clean" : "") + " · Catmull-Rom"
+        let mode = "native \(srcH)p60 \(info.isHDR ? "HDR10" : "SDR")" + (cleaned ? " clean" : "") + " · Catmull-Rom"
         cb.addCompletedHandler { [weak self] cb in
             _ = (lumaRef, chromaRef, pb)  // keep the source frame alive until the GPU is done with it
             let gpuStart = cb.gpuStartTime
@@ -1144,6 +1192,7 @@ final class RenderView: NSView {
         let shownFPS = Double(max(0, presentCallbacksNow - lastPresentCallbacksSample)) / dt
         lastPresentCallbacksSample = presentCallbacksNow
         let modeName = lowLatency ? "Low latency" : "VSync"
+        let hdr = hdrActive
         let pacerHoldNow = pacerHolds
         let pacerHoldDelta = pacerHoldNow - lastPacerHoldSample
         lastPacerHoldSample = pacerHoldNow
@@ -1178,7 +1227,8 @@ final class RenderView: NSView {
             memoryMB: perf.memoryMB,
             frameMs: graph.last ?? (1000 / max(shownFPS, 1)),
             frameTimes: graph,
-            latencyMode: modeName)
+            latencyMode: modeName,
+            hdr: hdr)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.window?.title = line

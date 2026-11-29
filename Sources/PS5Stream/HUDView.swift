@@ -19,6 +19,7 @@ struct HUDMetrics {
     var frameGen: String = "—"
     var superRes: String = "—"
     var latencyMode: String = "VSync"
+    var hdr: Bool = false
 }
 
 final class HUDView: NSView {
@@ -79,7 +80,7 @@ final class HUDView: NSView {
 
     func update(_ metrics: HUDMetrics) {
         chip.stringValue = metrics.chip
-        stream.stringValue = "Stream \(metrics.resolution) · SDR"
+        stream.stringValue = "Stream \(metrics.resolution) · \(metrics.hdr ? "HDR10" : "SDR")"
         fps.stringValue = String(format: "%.2f FPS", metrics.fps)
         display.stringValue = "Display \(metrics.refreshHz) Hz"
         let gpu = metrics.gpuPercent.map {
