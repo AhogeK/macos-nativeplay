@@ -641,5 +641,6 @@ final class StreamClient {
         while activeCalls > 0 { sessionLock.wait() }
         sessionLock.unlock()
         if let s { ps_session_stop(s) }
+        audio.shutdown()
     }
 }
