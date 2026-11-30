@@ -306,9 +306,12 @@ final class RenderView: NSView {
         }
         frameInterpolator.onRealOnly = { [weak self] pixelBuffer, pts, receivedAt in
             guard let self else { return }
+            self.lock.lock()
+            let generationActive = self.isFrameGenerationActive
+            self.lock.unlock()
             let trace = FrameTrace(receivedAt: receivedAt, decodedAt: pts.seconds)
             let count = FrameGenerationPlan.realOnlyOutputCount(
-                frameGenerationActive: self.isFrameGenerationActive)
+                frameGenerationActive: generationActive)
             for _ in 0..<count {
                 self.enqueue(pixelBuffer, decodeAt: pts.seconds, trace: trace)
             }
@@ -527,8 +530,9 @@ final class RenderView: NSView {
                     self.lock.lock()
                     let readyDepth = self.ready.count
                     let tooMany = self.preRenderInFlight >= 2
+                    let generationActive = self.isFrameGenerationActive
                     self.lock.unlock()
-                    let maxReadyDepth = self.isFrameGenerationActive ? 2 : 1
+                    let maxReadyDepth = generationActive ? 2 : 1
                     guard readyDepth < maxReadyDepth, !tooMany else { return }
                     let poolFormat: MTLPixelFormat = .rgba16Float
                     guard self.readyPool.ensure(width: out.width, height: out.height,
@@ -581,8 +585,9 @@ final class RenderView: NSView {
                     if self.renderStop { self.lock.unlock(); stop = true; return }
                     let low = self.lowLatency
                     let paused = self.renderingPaused
+                    let generationActive = self.isFrameGenerationActive
                     self.lock.unlock()
-                    guard low, !paused, !self.isFrameGenerationActive else { return }
+                    guard low, !paused, !generationActive else { return }
                     self.presentReadyLoop()
                 }
                 if stop { return }
