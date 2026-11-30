@@ -8,7 +8,7 @@ import Foundation
 /// testable without an ANE.
 public struct FrameGenerationPlan {
     public static let minimumRefreshHz = 100.0
-    public static let maximumInputGap: CFTimeInterval = 0.025
+    public static let maximumInputGap: CFTimeInterval = 0.035
     public static let sceneCutThreshold = 0.15
 
     /// ProMotion's display-link target interval jitters by microseconds. Accepting 85% of a
@@ -16,8 +16,22 @@ public struct FrameGenerationPlan {
     /// at the same target timestamp (0 ms).
     public static let frameGenerationBeatAllowance = 0.85
 
+    /// Default 60 fps VSync uses the same jitter allowance as frame generation. A raw
+    /// 16.6667 ms floor drops a whole beat when the display link target is microseconds short.
+    public static let normalVSyncInterval: CFTimeInterval = frameGenerationBeatAllowance / 60.0
+
     public static func isActive(enabled: Bool, refreshHz: Double) -> Bool {
         enabled && refreshHz >= minimumRefreshHz - 0.5
+    }
+
+    /// A real-only source frame must fill every display beat of its source interval.
+    public static func realOnlyOutputCount(frameGenerationActive: Bool) -> Int {
+        frameGenerationActive ? 2 : 1
+    }
+
+    /// The double-beat pipeline needs room for generated pairs without dropping them.
+    public static func queueLimit(frameGenerationActive: Bool) -> Int {
+        frameGenerationActive ? 8 : 3
     }
 
     public static func midpoint(previous: CFTimeInterval, current: CFTimeInterval) -> CFTimeInterval {

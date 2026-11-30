@@ -180,7 +180,9 @@ final class RenderView: NSView {
     private var isFrameGenerationActive: Bool {
         FrameGenerationPlan.isActive(enabled: frameGeneration, refreshHz: cachedMaxFPS)
     }
-    private var queueLimit: Int { isFrameGenerationActive ? 6 : 3 }
+    private var queueLimit: Int {
+        FrameGenerationPlan.queueLimit(frameGenerationActive: isFrameGenerationActive)
+    }
     private var ready: [ReadyFrame] = []
     private let readyPool: ReadyTexturePool
     private let preRenderWake = DispatchSemaphore(value: 0)
@@ -303,8 +305,13 @@ final class RenderView: NSView {
             self?.enqueueInterpolated(output)
         }
         frameInterpolator.onRealOnly = { [weak self] pixelBuffer, pts, receivedAt in
+            guard let self else { return }
             let trace = FrameTrace(receivedAt: receivedAt, decodedAt: pts.seconds)
-            self?.enqueue(pixelBuffer, decodeAt: pts.seconds, trace: trace)
+            let count = FrameGenerationPlan.realOnlyOutputCount(
+                frameGenerationActive: self.isFrameGenerationActive)
+            for _ in 0..<count {
+                self.enqueue(pixelBuffer, decodeAt: pts.seconds, trace: trace)
+            }
         }
         if frameGeneration { _ = frameInterpolator.start() }
         let cacheAttributes: [CFString: Any] = [
@@ -797,7 +804,7 @@ final class RenderView: NSView {
         // no longer steal the next beat.
         let interval = isFrameGenerationActive
             ? FrameGenerationPlan.frameGenerationInterval(refreshHz: cachedMaxFPS)
-            : max(1.0 / 60.0, duration)
+            : FrameGenerationPlan.normalVSyncInterval
         if !presentationGate.canPresent(targetAt: targetAt, minFrameInterval: interval) {
             if nativeDrainBeats > 0 {
                 nativeDrainBeats -= 1
@@ -1092,18 +1099,19 @@ final class RenderView: NSView {
         frameGapSince = now
         realAgeSamples.append((now - decodeAt) * 1000)
         if realAgeSamples.count > 240 { realAgeSamples.removeFirst() }
-        pending.append(QueuedFrame(buffer: pixelBuffer, decodeAt: decodeAt, trace: trace, emittedAt: now))
-        while pending.count + ready.count > (isFrameGenerationActive ? 6 : 3) {
-            if pending.count > 1 {
+        while pending.count + ready.count >= queueLimit {
+            if !pending.isEmpty {
                 pending.removeFirst()
                 dropped += 1
-            } else if let old = ready.first {
-                ready.removeFirst()
-                releaseSlot(old.slot)
-                dropped += 1
             } else {
+                // Every pool slot is already generated; drop this new source frame rather than
+                // deleting work that is ready to present.
+                dropped += 1
                 break
             }
+        }
+        if pending.count + ready.count < queueLimit {
+            pending.append(QueuedFrame(buffer: pixelBuffer, decodeAt: decodeAt, trace: trace, emittedAt: now))
         }
         queuePeak = max(queuePeak, pending.count + ready.count)
         preRenderWake.signal()

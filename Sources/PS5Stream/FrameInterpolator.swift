@@ -135,8 +135,7 @@ final class FrameInterpolator {
                 lastDecodeAt = old.decodedAt
                 queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt)
                 lock.unlock()
-                // Emit the displaced source twice so its two downstream beats are not lost.
-                onRealOnly?(old.buffer, old.pts, old.receivedAt)
+                // Renderer expands this real frame to every display beat it owes.
                 onRealOnly?(old.buffer, old.pts, old.receivedAt)
                 return
             }

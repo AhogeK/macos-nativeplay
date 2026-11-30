@@ -24,17 +24,35 @@ final class FrameGenerationPlanTests: XCTestCase {
                           FrameGenerationPlan.outputInterval(refreshHz: 120))
     }
 
+    func testNormalVSyncIntervalAllowsSixtyHertzJitter() {
+        XCTAssertEqual(FrameGenerationPlan.normalVSyncInterval,
+                       0.85 / 60.0, accuracy: 1e-12)
+    }
+
     func testNormalStaticGapInterpolates() {
         XCTAssertTrue(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
                                                             current: 1.016,
                                                             sad: 0.01))
     }
 
-    func testSingleDroppedFrameBypassesInterpolation() {
+    func testNormalJitterWithin35msStillInterpolates() {
+        XCTAssertTrue(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
+                                                            current: 1.0333,
+                                                            sad: 0.01))
+    }
+
+    func testFortyMsGapBypassesInterpolation() {
         XCTAssertFalse(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
-                                                             current: 1.0333,
+                                                             current: 1.040,
                                                              sad: 0.01))
     }
+    func testRealOnlyFramesKeepTheDisplayBeat() {
+        XCTAssertEqual(FrameGenerationPlan.realOnlyOutputCount(frameGenerationActive: true), 2)
+        XCTAssertEqual(FrameGenerationPlan.realOnlyOutputCount(frameGenerationActive: false), 1)
+        XCTAssertEqual(FrameGenerationPlan.queueLimit(frameGenerationActive: true), 8)
+        XCTAssertEqual(FrameGenerationPlan.queueLimit(frameGenerationActive: false), 3)
+    }
+
 
     func testPacketLossBypassesInterpolation() {
         XCTAssertFalse(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
