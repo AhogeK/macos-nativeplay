@@ -262,7 +262,7 @@ PSSession *ps_session_start(const PSConfig *config)
 	info.video_profile.max_fps = config->fps;
 	info.video_profile.bitrate = config->bitrate_kbps;
 	info.video_profile.codec = config->hdr ? CHIAKI_CODEC_H265_HDR : CHIAKI_CODEC_H265;
-	info.video_profile_auto_downgrade = true;
+	info.video_profile_auto_downgrade = false;
 	info.enable_keyboard = true;
 	info.enable_dualsense = config->dualsense;
 	info.enable_idr_on_fec_failure = true;

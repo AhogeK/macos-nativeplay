@@ -1,13 +1,11 @@
 // PS5Stream: native PS5 Remote Play for Apple silicon. The stream is a fixed 1080p60 SDR
 // transport, rendered natively into a 1920×1080 drawable and aspect-fit to the window.
 //
-//   PS5Stream --host 192.168.1.20 [--bitrate 100000] [--no-dualsense] [--windowed] [--screen builtin] [--on-quit ask|rest|keep] [--hud|--no-hud] [--hud-opacity 0.35] [--verbose] [--capture-frames DIR] [--capture-count 120]
+//   PS5Stream --host 192.168.1.20 [--bitrate 100000] [--no-dualsense] [--windowed] [--screen builtin] [--on-quit ask|rest|keep] [--hud|--no-hud] [--hud-opacity 0.35] [--verbose]
 //   PS5Stream --file clip.mov          (offline test of the render pipeline)
-//   --capture-frames writes that many decoded frames (raw bi-planar YCbCr + meta.json) before
-//   any colour conversion, so SDR/HDR probes can use the native stream instead of screen capture.
 //
 // Keys: D toggles artifact clean-up, V dumps the next decoded frame, M toggles the microphone,
-// R starts the armed 120-frame capture, S or Cmd-, shows settings, Cmd-Q quits, Cmd-Ctrl-F full screen.
+// S or Cmd-, shows settings, Cmd-Q quits, Cmd-Ctrl-F full screen.
 // Without a controller: arrows = d-pad, Return = cross, Esc = circle, P = PS, O = options, T = touchpad.
 
 import AVFoundation
@@ -45,10 +43,6 @@ struct Options {
     var builtinScreen = false
     var testOverlayScreen: Int?
     var dumpFrame = false
-    var captureFrames: String?
-    var captureCount = 120
-    var captureDelay: Double = 0
-    var captureExit = false
     var hudEnabled = (UserDefaults.standard.object(forKey: "hudEnabled") as? NSNumber)?.boolValue ?? true
     var hudOpacity = (UserDefaults.standard.object(forKey: "hudOpacity") as? NSNumber)?.doubleValue ?? 0.35
 
@@ -68,10 +62,6 @@ struct Options {
             case "--seconds": seconds = it.next().flatMap { Double($0) }
             case "--test-feedback": testFeedback = true
             case "--dump-frame": dumpFrame = true
-            case "--capture-frames": captureFrames = it.next()
-            case "--capture-count": captureCount = it.next().flatMap(Int.init) ?? captureCount
-            case "--capture-delay": captureDelay = it.next().flatMap(Double.init) ?? captureDelay
-            case "--capture-exit": captureExit = true
             case "--hdr": hdr = true
             case "--no-hdr": hdr = false
             case "--hdr-switch-after": hdrSwitchAfter = it.next().flatMap(Double.init)
@@ -172,19 +162,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.setHUDEnabled(options.hudEnabled)
         view.setHUDOpacity(options.hudOpacity)
         if options.dumpFrame { view.armFrameDump() }
-        let exitAfterCapture = options.captureExit
-        if let path = options.captureFrames {
-            FrameCaptureRecorder.shared.start(directory: URL(fileURLWithPath: path),
-                                              limit: options.captureCount,
-                                              delay: options.captureDelay) {
-                if exitAfterCapture {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { NSApp.terminate(nil) }
-                }
-            }
-        }
-        view.onCapture = {
-            FrameCaptureRecorder.shared.trigger()
-        }
         view.onMemoryPressure = { [weak self] in
             guard let self else { return }
             self.streaming = false
