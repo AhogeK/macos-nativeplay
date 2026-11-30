@@ -73,7 +73,6 @@ private struct RcasUniforms {
 private struct FitUniforms {
     var sharpness: Float
     var hdr: Float
-    var hasHistory: UInt32
 }
 
 final class RenderView: NSView {
@@ -181,8 +180,6 @@ final class RenderView: NSView {
     private let queueLimit = 3
     private var ready: [ReadyFrame] = []
     private let readyPool: ReadyTexturePool
-    private var historyTexture: MTLTexture?
-    private var historyValid = false
     private let preRenderWake = DispatchSemaphore(value: 0)
     private let presentWake = DispatchSemaphore(value: 0)
     private lazy var presentQueue = DispatchQueue(label: "ps5stream.present", qos: .userInteractive)
@@ -708,8 +705,6 @@ final class RenderView: NSView {
         pending.removeAll(keepingCapacity: true)
         lowLatencyPacer.reset()
         easuTexture = nil
-        historyTexture = nil
-        historyValid = false
         spatialScaler = nil
         spatialKey = ""
         lock.unlock()
@@ -1560,22 +1555,6 @@ final class RenderView: NSView {
                           view: (x: originX, y: originY, width: viewW, height: viewH), mode: mode)
     }
 
-    private func historyTarget(width: Int, height: Int) -> MTLTexture? {
-        lock.lock()
-        defer { lock.unlock() }
-        if let texture = historyTexture,
-           texture.width == width, texture.height == height {
-            return texture
-        }
-        let desc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
-        desc.usage = [.shaderRead, .shaderWrite]
-        desc.storageMode = .private
-        historyTexture = device.makeTexture(descriptor: desc)
-        historyValid = false
-        return historyTexture
-    }
-
     private func presentReady(_ ready: ReadyFrame, drawable: CAMetalDrawable) -> Bool {
         // An Off frame is already letterboxed into the drawable size captured at encode time.
         // If geometry changed while it waited, drop it rather than fitting the old bars into the
@@ -1621,41 +1600,18 @@ final class RenderView: NSView {
             znear: 0, zfar: 1))
         let exactCopy = viewW == ready.out.width && viewH == ready.out.height
         let hdrDrawable = drawable.texture.pixelFormat == .rgba16Float
-        let history = exactCopy ? nil : historyTarget(width: ready.out.width, height: ready.out.height)
-        var useHistory = false
-        if history != nil {
-            lock.lock()
-            useHistory = historyValid
-            lock.unlock()
-        }
         encoder.setRenderPipelineState(exactCopy
             ? (hdrDrawable ? copyPipelineHDR : copyPipeline)
             : (hdrDrawable ? fitPipelineHDR : fitPipeline))
         if !exactCopy {
             var fitUniforms = FitUniforms(
                 sharpness: ready.mode == .clear ? Float(sharpness) : 0,
-                hdr: hdrDrawable ? 1 : 0,
-                hasHistory: useHistory ? 1 : 0)
+                hdr: hdrDrawable ? 1 : 0)
             encoder.setFragmentBytes(&fitUniforms, length: MemoryLayout<FitUniforms>.stride, index: 0)
         }
         encoder.setFragmentTexture(ready.slot.texture, index: 0)
-        if !exactCopy {
-            encoder.setFragmentTexture(useHistory ? history : ready.slot.texture, index: 1)
-        }
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
-        if !exactCopy, let history {
-            let blit = cb.makeBlitCommandEncoder()
-            blit?.copy(from: ready.slot.texture, sourceSlice: 0, sourceLevel: 0,
-                       sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                       sourceSize: MTLSize(width: ready.out.width, height: ready.out.height, depth: 1),
-                       to: history, destinationSlice: 0, destinationLevel: 0,
-                       destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
-            blit?.endEncoding()
-            lock.lock()
-            historyValid = true
-            lock.unlock()
-        }
         let frame = ready.frame
         lock.lock()
         let targetHz = cachedMaxFPS
@@ -1871,8 +1827,7 @@ final class RenderView: NSView {
             frameTimes: graph,
             latencyMode: modeName,
             hdr: hdr,
-            upscale: upscaleName,
-            )
+            upscale: upscaleName)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.window?.title = line
