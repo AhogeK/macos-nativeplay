@@ -24,7 +24,7 @@ final class SettingsPanel: NSVisualEffectView {
     private let stream = NSTextField(labelWithString: "1080p60 · SDR")
     private let upscaling = NSPopUpButton(frame: .zero, pullsDown: false)
     private let targetResolution = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let sharpness = NSSlider(value: 0.45, minValue: 0, maxValue: 0.85, target: nil, action: nil)
+    private let sharpness = NSSlider(value: 0.50, minValue: 0, maxValue: 0.85, target: nil, action: nil)
     private let sharpnessNote = NSTextField(labelWithString: "")
 
     init(renderView: RenderView) {

@@ -275,7 +275,7 @@ fragment float4 ewaLanczos(VOut in [[stage_in]],
         }
     }
     c /= max(wsum, 0.0001);
-    c = mix(c, clamp(c, lo2, hi2), 0.45);
+    c = mix(c, clamp(c, lo2, hi2), 0.65);
     if (u.hdr > 0.5) {
         float y = dot(c, float3(0.2126, 0.7152, 0.0722));
         if (pqFromLinear(float3(y, y, y)).r > 0.65) { c = clamp(c, lo2, hi2); }

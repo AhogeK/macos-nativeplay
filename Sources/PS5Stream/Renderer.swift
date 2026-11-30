@@ -125,7 +125,7 @@ final class RenderView: NSView {
     private(set) var targetResolution: TargetResolution = TargetResolution(
         rawValue: UserDefaults.standard.string(forKey: "targetResolution") ?? "") ?? .p2160
     private(set) var sharpness: Double = {
-        guard let n = UserDefaults.standard.object(forKey: "rcasSharpness") as? NSNumber else { return 0.45 }
+        guard let n = UserDefaults.standard.object(forKey: "rcasSharpness") as? NSNumber else { return 0.50 }
         return min(max(n.doubleValue, 0), 1)
     }()
     private var settingsGeneration = 0
@@ -1850,7 +1850,7 @@ final class RenderView: NSView {
     private static func makeJincLut(_ device: MTLDevice) -> MTLBuffer {
         let count = 128
         let radius = 2.1912
-        let blur = 0.96
+        let blur = 0.92
         var values = [Float16](repeating: 0, count: count)
         for i in 0..<count {
             let u = Double(i) / Double(count - 1)

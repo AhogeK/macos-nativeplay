@@ -183,8 +183,9 @@ fragment float4 fitfrag(VOut in [[stage_in]], texture2d<float> src [[texture(0)]
         float sharp2 = (lobe2 * (b2 + d2 + f2 + h2) + e) / (4.0 * lobe2 + 1.0);
         float delta2 = sharp2 - e;
         delta += 0.25 * clamp(delta2, min(mn2, e) - e, max(mx2, e) - e);
+        float endGate = smoothstep(0.0, 0.08, e) * (1.0 - smoothstep(0.92, 1.0, e));
         if (u.hdr > 0.5) { delta = delta > 0.0 ? delta * (1.0 - smoothstep(0.65, 0.80, e)) : delta; }
-        float outY = clamp(e + delta, min(mn1, e), max(mx1, e));
+        float outY = clamp(e + delta * endGate, min(mn1, e), max(mx1, e));
         outColor = base + (outY - e);
     }
     outColor = clamp(outColor + finalDither(in.pos.xy) * (0.5 / 255.0), 0.0, 1.0);
