@@ -31,3 +31,10 @@
 | 2026-11-30 | HDR idle 压测前收尾 Round 4：遥测恢复、遮挡复查、compressor watchdog | `.omp/report/2026-11-30/hdr-idle-memory-leak-expert-fixes-round4.md` |
 | 2026-11-30 | HDR 内存事故最终 Review：30 分钟后台 HDR、完整代码与提交前问题 | `.omp/report/2026-11-30/hdr-idle-memory-final-review-expert.md` |
 | 2026-11-30 | HDR 内存修复：专家 Review 结论与两处收尾落地 | `.omp/report/2026-11-30/hdr-idle-memory-expert-review-applied.md` |
+| 2026-11-30 | Mac 1080p60 SDR/HDR 超分与画质增强：完整研究整合与实现建议 | `.omp/report/2026-11-30/mac-video-enhancement-complete-research.md` |
+| 2026-11-30 | Stage 0 EnhancementProbe：SDR 实测 Catmull 0.53/1.15 ms，Spatial 0.93/2.13 ms；HDR Spatial 暂不可用 | `.omp/report/2026-11-30/enhancement-probe-stage0.md` |
+| 2026-11-30 | Stage 0 CNN：FSRCNNX luma 6.1/7.6 ms、HDR -15%，未进 Renderer；HDR 100-nit 标尺修正 | `.omp/report/2026-11-30/enhancement-probe-cnn-first.md` |
+| 2026-11-30 | Stage 0 修正：源 1080p HDR 峰值 312 nits；Fast/HQ preset 此前未切换；RCAS 0.47 ms | `.omp/report/2026-11-30/enhancement-probe-source-peak-rcas.md` |
+| 2026-11-30 | EASU+RCAS 探针：1440p 0.88 ms / 4K 1.90 ms，HDR 306.3 vs 312 nits；动态未测，未接 Renderer | `.omp/report/2026-11-30/enhancement-probe-easu-rcas.md` |
+| 2026-11-30 | EASU+RCAS 动态门禁 mean 1.19；接入 Renderer，默认 Crisp 4K，本地 60 fps GPU 2.1–2.7 ms | `.omp/report/2026-11-30/easu-rcas-renderer-integration.md` |
+| 2026-11-30 | EASU+RCAS 发糊修复：4K 输出 4112×2313 做 1:1、RCAS strength 0.7、HDR 阈值 0.65 | `.omp/report/2026-11-30/easu-rcas-blur-fix.md` |
