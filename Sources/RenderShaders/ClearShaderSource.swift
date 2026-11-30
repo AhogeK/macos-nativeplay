@@ -240,22 +240,38 @@ fragment float4 ewaLanczos(VOut in [[stage_in]],
     float3 c = float3(0.0);
     float wsum = 0.0;
     float3 lo2 = float3(1.0), hi2 = float3(0.0);
-    for (int y = -2; y <= 2; ++y) {
-        for (int x = -2; x <= 2; ++x) {
+    const float invR2 = 1.0 / R2;
+    const float4 taps[13] = {
+        float4( 0.0,  0.0, 0.0 * invR2, 0.0),
+        float4( 0.0,  1.0, 1.0 * invR2, 0.0),
+        float4( 1.0,  0.0, 1.0 * invR2, 0.0),
+        float4( 0.0, -1.0, 1.0 * invR2, 0.0),
+        float4(-1.0,  0.0, 1.0 * invR2, 0.0),
+        float4( 1.0,  1.0, 2.0 * invR2, 0.0),
+        float4(-1.0,  1.0, 2.0 * invR2, 0.0),
+        float4( 1.0, -1.0, 2.0 * invR2, 0.0),
+        float4(-1.0, -1.0, 2.0 * invR2, 0.0),
+        float4( 0.0,  2.0, 4.0 * invR2, 0.0),
+        float4( 2.0,  0.0, 4.0 * invR2, 0.0),
+        float4( 0.0, -2.0, 4.0 * invR2, 0.0),
+        float4(-2.0,  0.0, 4.0 * invR2, 0.0)
+    };
+    for (uint i = 0; i < 13; ++i) {
+        float2 samplePos = base + taps[i].xy + 0.5;
+        float r2 = taps[i].z;
+        float idx = clamp(r2, 0.0, 1.0) * 127.0;
+        uint li = min(uint(idx), 126u);
+        float w = mix(float(lut[li]), float(lut[li + 1]), idx - float(li));
+        float2 uv = samplePos * invSize;
+        float4 sample = src.sample(s, uv);
+        c += sample.rgb * w;
+        wsum += w;
+    }
+    for (int y = 0; y <= 1; ++y) {
+        for (int x = 0; x <= 1; ++x) {
             float2 samplePos = base + float2(float(x), float(y)) + 0.5;
-            float2 d = samplePos - srcPos;
-            float r2 = dot(d, d) / R2;
-            if (r2 >= 1.0) { continue; }
-            float idx = clamp(r2, 0.0, 1.0) * 127.0;
-            int i = min(int(idx), 126);
-            float w = mix(float(lut[i]), float(lut[i + 1]), idx - float(i));
-            float2 uv = samplePos * invSize;
-            float4 sample = src.sample(s, uv);
-            c += sample.rgb * w;
-            wsum += w;
-            if (x >= 0 && x <= 1 && y >= 0 && y <= 1) {
-                lo2 = min(lo2, sample.rgb); hi2 = max(hi2, sample.rgb);
-            }
+            float4 sample = src.sample(s, samplePos * invSize);
+            lo2 = min(lo2, sample.rgb); hi2 = max(hi2, sample.rgb);
         }
     }
     c /= max(wsum, 0.0001);

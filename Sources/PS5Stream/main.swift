@@ -309,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let c = self?.client else { return "" }
             let i = c.takeInterval()
             let seconds = max(elapsed, 0.001)
-            var s = String(format: "net %.1f Mbit/s (%.1f Mbit/%.2fs), biggest frame %d KB | lost %d, decode errors %d | decode %.1f ms",
+            var s = String(format: "RX %.1f Mbit/s (%.1f Mbit/%.2fs), biggest frame %d KB | lost %d, decode errors %d | decode %.1f ms",
                            i.mbits / seconds, i.mbits, seconds, i.largestKB, i.lost, i.errors, c.decoder.lastDecodeMs)
             s += String(format: " | cb in %d, cb p95/max %.3f/%.3f ms, inbox drop %d, dec out %d, fec lost/rec %d/%d, log drop %d",
                         i.callbacks, i.callbackP95Ms, i.callbackMaxMs, i.inboxDropped,
