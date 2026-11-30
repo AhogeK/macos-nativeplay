@@ -1,0 +1,44 @@
+import XCTest
+@testable import FramePlanning
+
+final class FrameGenerationPlanTests: XCTestCase {
+    func testActiveOnlyOnHighRefreshPanel() {
+        XCTAssertFalse(FrameGenerationPlan.isActive(enabled: true, refreshHz: 60))
+        XCTAssertTrue(FrameGenerationPlan.isActive(enabled: true, refreshHz: 120))
+        XCTAssertFalse(FrameGenerationPlan.isActive(enabled: false, refreshHz: 120))
+    }
+
+    func testMidpointIsHalfwayBetweenSourceFrames() {
+        XCTAssertEqual(FrameGenerationPlan.midpoint(previous: 100, current: 116.67),
+                       108.335, accuracy: 1e-9)
+    }
+
+    func testOutputBeatAt120Hz() {
+        XCTAssertEqual(FrameGenerationPlan.outputInterval(refreshHz: 120), 1.0 / 120.0, accuracy: 1e-9)
+    }
+
+    func testFrameGenerationIntervalAllowsProMotionJitter() {
+        XCTAssertEqual(FrameGenerationPlan.frameGenerationInterval(refreshHz: 120),
+                       0.85 / 120.0, accuracy: 1e-12)
+        XCTAssertLessThan(FrameGenerationPlan.frameGenerationInterval(refreshHz: 120),
+                          FrameGenerationPlan.outputInterval(refreshHz: 120))
+    }
+
+    func testNormalStaticGapInterpolates() {
+        XCTAssertTrue(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
+                                                            current: 1.016,
+                                                            sad: 0.01))
+    }
+
+    func testPacketLossBypassesInterpolation() {
+        XCTAssertFalse(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
+                                                             current: 1.080,
+                                                             sad: 0.01))
+    }
+
+    func testSceneCutBypassesInterpolation() {
+        XCTAssertFalse(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
+                                                             current: 1.016,
+                                                             sad: 0.30))
+    }
+}

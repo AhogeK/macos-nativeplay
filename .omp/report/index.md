@@ -39,3 +39,6 @@
 | 2026-11-30 | EASU+RCAS 动态门禁 mean 1.19；接入 Renderer，默认 Crisp 4K，本地 60 fps GPU 2.1–2.7 ms | `.omp/report/2026-11-30/easu-rcas-renderer-integration.md` |
 | 2026-11-30 | EASU+RCAS 发糊修复：4K 输出 4112×2313 做 1:1、RCAS strength 0.7、HDR 阈值 0.65 | `.omp/report/2026-11-30/easu-rcas-blur-fix.md` |
 | 2026-11-30 | Motion-adaptive luma fit、3×3 双频段锐化、历史纹理、协议 auto-downgrade 关闭与采集清理 | `.omp/report/2026-11-30/temporal-luma-fit-and-capture-cleanup.md` |
+| 2026-11-30 | CuNNy-4x16 Core ML ANE 探针：1080p→4K 中位 16.45 ms，GPU 14.70 ms，4 ms 门禁失败；保持 d25cda2 | `.omp/report/2026-11-30/ane-probe/report.md` |
+| 2026-11-30 | VTLowLatencyFrameInterpolation Phase 0：1080p 支持，但 async 13.75 ms / Metal 13.82 ms，4 ms 门禁失败 | `.omp/report/2026-11-30/vt-fi-probe/report.md` |
+| 2026-11-30 | 60→120 fps VT 插帧集成：实机 119–121 fps、GPU 1.77–2.37ms、FI 14.7–17.0ms；关闭后 60fps/P50 2ms | `.omp/report/2026-11-30/frame-generation/report.md` |

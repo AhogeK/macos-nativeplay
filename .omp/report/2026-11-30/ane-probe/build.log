@@ -1,0 +1,43 @@
+Failed to load _MLModelProxy: No module named 'coremltools.libcoremlpython'
+Failed to load _MLCPUComputeDeviceProxy: No module named 'coremltools.libcoremlpython'
+Failed to load _MLGPUComputeDeviceProxy: No module named 'coremltools.libcoremlpython'
+Failed to load _MLNeuralEngineComputeDeviceProxy: No module named 'coremltools.libcoremlpython'
+Failed to load _MLModelProxy: No module named 'coremltools.libcoremlpython'
+Failed to load _MLComputePlanProxy: No module named 'coremltools.libcoremlpython'
+Fail to import BlobReader from libmilstoragepython. No module named 'coremltools.libmilstoragepython'
+Failed to load _MLModelProxy: No module named 'coremltools.libcoremlpython'
+Failed to load _MLModelAssetProxy: No module named 'coremltools.libcoremlpython'
+Fail to import BlobWriter from libmilstoragepython. No module named 'coremltools.libmilstoragepython'
+Failed to load _MLComputePlanProxy: No module named 'coremltools.libcoremlpython'
+Failed to load _MLCPUComputeDeviceProxy: No module named 'coremltools.libcoremlpython'
+Failed to load _MLGPUComputeDeviceProxy: No module named 'coremltools.libcoremlpython'
+Failed to load _MLNeuralEngineComputeDeviceProxy: No module named 'coremltools.libcoremlpython'
+Failed to load '_MLCPUComputeDeviceRemoteProxy'. Remote device functionality for retrieving the compute plan is unavailable.
+Failed to load '_MLGPUComputeDeviceRemoteProxy'. Remote device functionality for retrieving the compute plan is unavailable.
+Failed to load '_MLNeuralEngineComputeDeviceRemoteProxy'. Remote device functionality for retrieving the compute plan is unavailable.
+Failed to load '_MLComputePlanRemoteProxy'. Remote device functionality for retrieving the compute plan is unavailable.
+saved input {
+  name: "input"
+  type {
+    multiArrayType {
+      shape: 1
+      shape: 3
+      shape: 1080
+      shape: 1920
+      dataType: FLOAT16
+    }
+  }
+}
+output {
+  name: "output"
+  type {
+    multiArrayType {
+      shape: 1
+      shape: 3
+      shape: 2160
+      shape: 3840
+      dataType: FLOAT16
+    }
+  }
+}
+

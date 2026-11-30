@@ -23,6 +23,9 @@ struct HUDMetrics {
     var latencyMode: String = "VSync"
     var hdr: Bool = false
     var upscale: String = "Off"
+    var frameGeneration: Bool = false
+    var sourceFPS: Double = 0
+    var fiMs: Double = 0
 }
 
 final class HUDView: NSView {
@@ -76,7 +79,7 @@ final class HUDView: NSView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-            widthAnchor.constraint(equalToConstant: 340),
+            widthAnchor.constraint(equalToConstant: 364),
             graph.widthAnchor.constraint(equalTo: stack.widthAnchor),
             graph.heightAnchor.constraint(equalToConstant: 38),
         ])
@@ -87,13 +90,17 @@ final class HUDView: NSView {
 
     func update(_ metrics: HUDMetrics) {
         chip.stringValue = metrics.chip
-        stream.stringValue = "Stream \(metrics.resolution) · \(metrics.hdr ? "HDR10" : "SDR")"
+        let cadence = metrics.frameGeneration
+            ? String(format: "%.0f → %.0f FPS", metrics.sourceFPS, metrics.fps)
+            : String(format: "%.0f FPS", metrics.fps)
+        stream.stringValue = "Stream \(metrics.resolution) · \(metrics.hdr ? "HDR10" : "SDR") · \(cadence)"
         fps.stringValue = String(format: "%.2f FPS", metrics.fps)
         display.stringValue = "Display \(metrics.refreshHz) Hz"
         let gpu = metrics.gpuPercent.map {
             String(format: "GPU %.2f ms · %.0f%%", metrics.gpuMs, $0)
         } ?? String(format: "GPU %.2f ms · —", metrics.gpuMs)
-        detail.stringValue = String(format: "%@ · CPU %.0f%%", gpu, metrics.cpuPercent)
+        let fi = metrics.fiMs > 0 ? String(format: " · FI %.1f ms", metrics.fiMs) : ""
+        detail.stringValue = String(format: "%@ · CPU %.0f%%", gpu, metrics.cpuPercent) + fi
         memory.stringValue = String(format: "MEM %.0f MB · SYS %.1f GB free · SWAP %.1f GB",
                                     metrics.memoryMB, metrics.systemFreeMB / 1024,
                                     metrics.swapUsedMB / 1024)

@@ -177,7 +177,7 @@ final class RenderView: NSView {
     /// only the newest one threw away the first of every pair; a short queue shows both on
     /// successive refreshes instead. Capped so a slow display can't build up latency.
     private var pending: [QueuedFrame] = []
-    private let queueLimit = 3
+    private var queueLimit: Int { frameGeneration ? 6 : 3 }
     private var ready: [ReadyFrame] = []
     private let readyPool: ReadyTexturePool
     private let preRenderWake = DispatchSemaphore(value: 0)
@@ -243,6 +243,9 @@ final class RenderView: NSView {
     private var nativeDrainState = NativeDrainPolicy.State()
     /// Beats the drain rule lets past the presentation gate.
     private var nativeDrainBeats = 0
+    private let frameInterpolator = FrameInterpolator()
+    private(set) var frameGeneration = ProcessInfo.processInfo.environment["PS5STREAM_FRAME_GENERATION"] == "1"
+        || UserDefaults.standard.bool(forKey: "frameGeneration")
     private var memoryGuardTripped = false
 
     /// Bounded rings keep a long run flat in memory; capacity covers about a minute at 60 fps.
@@ -291,8 +294,16 @@ final class RenderView: NSView {
     private(set) var ticks = 0, taken = 0, noDrawable = 0
 
     override init(frame: NSRect) {
-        readyPool = ReadyTexturePool(device: device, capacity: 2)
+        readyPool = ReadyTexturePool(device: device, capacity: 3)
         super.init(frame: frame)
+        frameInterpolator.onOutput = { [weak self] output in
+            self?.enqueueInterpolated(output)
+        }
+        frameInterpolator.onRealOnly = { [weak self] pixelBuffer, pts, receivedAt in
+            let trace = FrameTrace(receivedAt: receivedAt, decodedAt: pts.seconds)
+            self?.enqueue(pixelBuffer, decodeAt: pts.seconds, trace: trace)
+        }
+        if frameGeneration { _ = frameInterpolator.start() }
         let cacheAttributes: [CFString: Any] = [
             kCVMetalTextureCacheMaximumTextureAgeKey: 0.5
         ]
@@ -507,7 +518,7 @@ final class RenderView: NSView {
                     let readyDepth = self.ready.count
                     let tooMany = self.preRenderInFlight >= 2
                     self.lock.unlock()
-                    guard readyDepth == 0, !tooMany else { return }
+                    guard readyDepth < 2, !tooMany else { return }
                     let poolFormat: MTLPixelFormat = .rgba16Float
                     guard self.readyPool.ensure(width: out.width, height: out.height,
                                                 format: poolFormat),
@@ -560,7 +571,7 @@ final class RenderView: NSView {
                     let low = self.lowLatency
                     let paused = self.renderingPaused
                     self.lock.unlock()
-                    guard low, !paused else { return }
+                    guard low, !paused, !self.frameGeneration else { return }
                     self.presentReadyLoop()
                 }
                 if stop { return }
@@ -573,7 +584,7 @@ final class RenderView: NSView {
             var finished = false
             autoreleasepool {
                 lock.lock()
-                guard lowLatency, !renderingPaused, !ready.isEmpty else {
+                guard lowLatency, !renderingPaused, !frameGeneration, !ready.isEmpty else {
                     lock.unlock()
                     finished = true
                     return
@@ -654,6 +665,27 @@ final class RenderView: NSView {
         lock.unlock()
         if on { presentWake.signal() }
         print("render: low latency \(on ? "on" : "off")")
+        onSettingsChanged?()
+    }
+
+    func setFrameGeneration(_ on: Bool) {
+        lock.lock()
+        guard on != frameGeneration else { lock.unlock(); return }
+        lock.unlock()
+        if on {
+            guard frameInterpolator.start() else {
+                DispatchQueue.main.async { [weak self] in self?.onSettingsChanged?() }
+                return
+            }
+        } else {
+            frameInterpolator.stop()
+        }
+        lock.lock()
+        frameGeneration = on
+        lock.unlock()
+        UserDefaults.standard.set(on, forKey: "frameGeneration")
+        resetPipelineState()
+        print("render: frame generation \(on ? "on · 60→120 FPS" : "off")")
         onSettingsChanged?()
     }
     func setUpscaling(_ on: Bool) {
@@ -755,11 +787,13 @@ final class RenderView: NSView {
                                        duration: CFTimeInterval) {
         lock.lock()
         guard !renderStop, !renderingPaused, cachedHasWindow else { lock.unlock(); return }
-        guard !lowLatency else { lock.unlock(); return }
+        guard !lowLatency || frameGeneration else { lock.unlock(); return }
         // Native playback shows one picture per 60 Hz source interval, even on a 120 Hz panel.
         // Pacing reads only the display link's target clock: the present blit after the fact can
         // no longer steal the next beat.
-        let interval = max(1.0 / 60.0, duration)
+        let interval = frameGeneration
+            ? FrameGenerationPlan.frameGenerationInterval(refreshHz: cachedMaxFPS)
+            : max(1.0 / 60.0, duration)
         if !presentationGate.canPresent(targetAt: targetAt, minFrameInterval: interval) {
             if nativeDrainBeats > 0 {
                 nativeDrainBeats -= 1
@@ -1008,7 +1042,25 @@ final class RenderView: NSView {
         let trace = FrameTrace(receivedAt: receivedAt > 0 ? receivedAt : decodeAt,
                                decodedAt: decodeAt)
         Stage0Trace.shared.received(trace.receivedAt)
+        lock.lock()
+        let useInterpolation = frameGeneration && cachedMaxFPS >= FrameGenerationPlan.minimumRefreshHz - 0.5
+        lock.unlock()
+        if useInterpolation, frameInterpolator.canAccept(pixelBuffer) {
+            frameInterpolator.submit(pixelBuffer, decodedAt: decodeAt,
+                                     receivedAt: receivedAt > 0 ? receivedAt : decodeAt)
+            return
+        }
         enqueue(pixelBuffer, decodeAt: decodeAt, trace: trace)
+    }
+
+    private func enqueueInterpolated(_ output: FrameInterpolator.Output) {
+        let receivedAt = output.realReceivedAt
+        let interpolatedTrace = FrameTrace(receivedAt: receivedAt,
+                                           decodedAt: output.interpolatedPTS.seconds)
+        enqueue(output.interpolated, decodeAt: output.interpolatedPTS.seconds,
+                trace: interpolatedTrace)
+        let realTrace = FrameTrace(receivedAt: receivedAt, decodedAt: output.realPTS.seconds)
+        enqueue(output.real, decodeAt: output.realPTS.seconds, trace: realTrace)
     }
 
     private func enqueue(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval, trace: FrameTrace) {
@@ -1037,7 +1089,7 @@ final class RenderView: NSView {
         realAgeSamples.append((now - decodeAt) * 1000)
         if realAgeSamples.count > 240 { realAgeSamples.removeFirst() }
         pending.append(QueuedFrame(buffer: pixelBuffer, decodeAt: decodeAt, trace: trace, emittedAt: now))
-        while pending.count + ready.count > queueLimit {
+        while pending.count + ready.count > (frameGeneration ? 6 : 3) {
             if pending.count > 1 {
                 pending.removeFirst()
                 dropped += 1
@@ -1789,6 +1841,10 @@ final class RenderView: NSView {
             upscaleName = "Off · Catmull \(out.0)×\(out.1)"
         }
         let hdr = hdrActive
+        let frameGenActive = frameGeneration
+            && cachedMaxFPS >= FrameGenerationPlan.minimumRefreshHz - 0.5
+            && !hdrActive
+        let fiMs = frameGenActive ? frameInterpolator.currentLatencyMs() : 0
         let pacerHoldNow = pacerHolds
         let pacerHoldDelta = pacerHoldNow - lastPacerHoldSample
         lastPacerHoldSample = pacerHoldNow
@@ -1827,7 +1883,10 @@ final class RenderView: NSView {
             frameTimes: graph,
             latencyMode: modeName,
             hdr: hdr,
-            upscale: upscaleName)
+            upscale: upscaleName,
+            frameGeneration: frameGenActive,
+            sourceFPS: frameGenActive ? 60 : shownFPS,
+            fiMs: fiMs)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.window?.title = line
