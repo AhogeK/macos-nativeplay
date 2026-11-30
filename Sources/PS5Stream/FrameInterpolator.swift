@@ -39,6 +39,7 @@ final class FrameInterpolator {
     private var lastPairLogAt: CFTimeInterval = 0
     private(set) var lastLatencyMs: Double = 0
     private var queuedFrame: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval, receivedAt: CFTimeInterval)?
+    private var queuedPrevious: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval)?
 
     private let width = 1920
     private let height = 1080
@@ -127,6 +128,18 @@ final class FrameInterpolator {
             return
         }
         if busy {
+            if let old = queuedFrame {
+                queuedPrevious = (old.buffer, old.pts, old.decodedAt)
+                previousBuffer = old.buffer
+                previousPTS = old.pts
+                lastDecodeAt = old.decodedAt
+                queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt)
+                lock.unlock()
+                // Emit the displaced source twice so its two downstream beats are not lost.
+                onRealOnly?(old.buffer, old.pts, old.receivedAt)
+                onRealOnly?(old.buffer, old.pts, old.receivedAt)
+                return
+            }
             queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt)
             lock.unlock()
             return
@@ -147,6 +160,7 @@ final class FrameInterpolator {
         active = false
         busy = false
         queuedFrame = nil
+        queuedPrevious = nil
         generation += 1
         previousBuffer = nil
         previousPTS = nil
@@ -272,6 +286,12 @@ final class FrameInterpolator {
         if generation == self.generation {
             busy = false
             if let queuedFrame {
+                if let queuedPrevious {
+                    previousBuffer = queuedPrevious.buffer
+                    previousPTS = queuedPrevious.pts
+                    lastDecodeAt = queuedPrevious.decodedAt
+                    self.queuedPrevious = nil
+                }
                 next = queuedFrame
                 self.queuedFrame = nil
                 busy = true
@@ -400,7 +420,7 @@ final class FrameInterpolator {
               let pb = CVPixelBufferGetBaseAddressOfPlane(b, 0) else { return 1 }
         let strideA = CVPixelBufferGetBytesPerRowOfPlane(a, 0)
         let strideB = CVPixelBufferGetBytesPerRowOfPlane(b, 0)
-        let grid = 12
+        let grid = 6
         var sum = 0
         for gy in 0..<grid {
             let y = min(height - 1, gy * height / grid)

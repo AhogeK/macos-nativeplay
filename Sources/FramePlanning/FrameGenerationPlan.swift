@@ -8,7 +8,7 @@ import Foundation
 /// testable without an ANE.
 public struct FrameGenerationPlan {
     public static let minimumRefreshHz = 100.0
-    public static let maximumInputGap: CFTimeInterval = 0.050
+    public static let maximumInputGap: CFTimeInterval = 0.025
     public static let sceneCutThreshold = 0.15
 
     /// ProMotion's display-link target interval jitters by microseconds. Accepting 85% of a

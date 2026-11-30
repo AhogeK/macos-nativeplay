@@ -177,7 +177,10 @@ final class RenderView: NSView {
     /// only the newest one threw away the first of every pair; a short queue shows both on
     /// successive refreshes instead. Capped so a slow display can't build up latency.
     private var pending: [QueuedFrame] = []
-    private var queueLimit: Int { frameGeneration ? 6 : 3 }
+    private var isFrameGenerationActive: Bool {
+        FrameGenerationPlan.isActive(enabled: frameGeneration, refreshHz: cachedMaxFPS)
+    }
+    private var queueLimit: Int { isFrameGenerationActive ? 6 : 3 }
     private var ready: [ReadyFrame] = []
     private let readyPool: ReadyTexturePool
     private let preRenderWake = DispatchSemaphore(value: 0)
@@ -518,7 +521,8 @@ final class RenderView: NSView {
                     let readyDepth = self.ready.count
                     let tooMany = self.preRenderInFlight >= 2
                     self.lock.unlock()
-                    guard readyDepth < 2, !tooMany else { return }
+                    let maxReadyDepth = self.isFrameGenerationActive ? 2 : 1
+                    guard readyDepth < maxReadyDepth, !tooMany else { return }
                     let poolFormat: MTLPixelFormat = .rgba16Float
                     guard self.readyPool.ensure(width: out.width, height: out.height,
                                                 format: poolFormat),
@@ -571,7 +575,7 @@ final class RenderView: NSView {
                     let low = self.lowLatency
                     let paused = self.renderingPaused
                     self.lock.unlock()
-                    guard low, !paused, !self.frameGeneration else { return }
+                    guard low, !paused, !self.isFrameGenerationActive else { return }
                     self.presentReadyLoop()
                 }
                 if stop { return }
@@ -584,7 +588,7 @@ final class RenderView: NSView {
             var finished = false
             autoreleasepool {
                 lock.lock()
-                guard lowLatency, !renderingPaused, !frameGeneration, !ready.isEmpty else {
+                guard lowLatency, !renderingPaused, !isFrameGenerationActive, !ready.isEmpty else {
                     lock.unlock()
                     finished = true
                     return
@@ -787,11 +791,11 @@ final class RenderView: NSView {
                                        duration: CFTimeInterval) {
         lock.lock()
         guard !renderStop, !renderingPaused, cachedHasWindow else { lock.unlock(); return }
-        guard !lowLatency || frameGeneration else { lock.unlock(); return }
+        guard !lowLatency || isFrameGenerationActive else { lock.unlock(); return }
         // Native playback shows one picture per 60 Hz source interval, even on a 120 Hz panel.
         // Pacing reads only the display link's target clock: the present blit after the fact can
         // no longer steal the next beat.
-        let interval = frameGeneration
+        let interval = isFrameGenerationActive
             ? FrameGenerationPlan.frameGenerationInterval(refreshHz: cachedMaxFPS)
             : max(1.0 / 60.0, duration)
         if !presentationGate.canPresent(targetAt: targetAt, minFrameInterval: interval) {
@@ -1043,7 +1047,7 @@ final class RenderView: NSView {
                                decodedAt: decodeAt)
         Stage0Trace.shared.received(trace.receivedAt)
         lock.lock()
-        let useInterpolation = frameGeneration && cachedMaxFPS >= FrameGenerationPlan.minimumRefreshHz - 0.5
+        let useInterpolation = isFrameGenerationActive
         lock.unlock()
         if useInterpolation, frameInterpolator.canAccept(pixelBuffer) {
             frameInterpolator.submit(pixelBuffer, decodedAt: decodeAt,
@@ -1089,7 +1093,7 @@ final class RenderView: NSView {
         realAgeSamples.append((now - decodeAt) * 1000)
         if realAgeSamples.count > 240 { realAgeSamples.removeFirst() }
         pending.append(QueuedFrame(buffer: pixelBuffer, decodeAt: decodeAt, trace: trace, emittedAt: now))
-        while pending.count + ready.count > (frameGeneration ? 6 : 3) {
+        while pending.count + ready.count > (isFrameGenerationActive ? 6 : 3) {
             if pending.count > 1 {
                 pending.removeFirst()
                 dropped += 1
@@ -1841,9 +1845,7 @@ final class RenderView: NSView {
             upscaleName = "Off · Catmull \(out.0)×\(out.1)"
         }
         let hdr = hdrActive
-        let frameGenActive = frameGeneration
-            && cachedMaxFPS >= FrameGenerationPlan.minimumRefreshHz - 0.5
-            && !hdrActive
+        let frameGenActive = isFrameGenerationActive && !hdrActive
         let fiMs = frameGenActive ? frameInterpolator.currentLatencyMs() : 0
         let pacerHoldNow = pacerHolds
         let pacerHoldDelta = pacerHoldNow - lastPacerHoldSample

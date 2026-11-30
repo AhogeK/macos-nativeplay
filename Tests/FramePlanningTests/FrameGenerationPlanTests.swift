@@ -30,6 +30,12 @@ final class FrameGenerationPlanTests: XCTestCase {
                                                             sad: 0.01))
     }
 
+    func testSingleDroppedFrameBypassesInterpolation() {
+        XCTAssertFalse(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
+                                                             current: 1.0333,
+                                                             sad: 0.01))
+    }
+
     func testPacketLossBypassesInterpolation() {
         XCTAssertFalse(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
                                                              current: 1.080,
