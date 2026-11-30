@@ -1,6 +1,5 @@
-// The whole settings surface: native stream readout, Artifact clean-up, the in-app
-// performance HUD, stream audio/microphone and controller vibration. No other controls
-// belong here while the renderer is a fixed 1080p60 SDR passthrough.
+// The whole settings surface: native stream readout, upscaling/target resolution, Artifact
+// clean-up, latency, the in-app performance HUD, audio/microphone and controller vibration.
 
 import AppKit
 
@@ -13,7 +12,7 @@ final class SettingsPanel: NSVisualEffectView {
 
     private let cleanup = NSButton(checkboxWithTitle: "Artifact clean-up", target: nil, action: nil)
     private let hud = NSButton(checkboxWithTitle: "Performance HUD", target: nil, action: nil)
-    private let hudOpacity = NSSlider(value: 0.35, minValue: 0.1, maxValue: 1, target: nil, action: nil)
+    private let hudOpacity = NSSlider(value: 0.45, minValue: 0.1, maxValue: 1, target: nil, action: nil)
     private let hudNote = NSTextField(labelWithString: "")
     private let volume = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let volumeNote = NSTextField(labelWithString: "")
@@ -23,6 +22,10 @@ final class SettingsPanel: NSVisualEffectView {
     private let lowLatency = NSButton(checkboxWithTitle: "Low latency (tearing)", target: nil, action: nil)
     private let lowLatencyNote = NSTextField(labelWithString: "")
     private let stream = NSTextField(labelWithString: "1080p60 · SDR")
+    private let upscaling = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let targetResolution = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let sharpness = NSSlider(value: 0.45, minValue: 0, maxValue: 0.85, target: nil, action: nil)
+    private let sharpnessNote = NSTextField(labelWithString: "")
 
     init(renderView: RenderView) {
         self.renderView = renderView
@@ -46,7 +49,7 @@ final class SettingsPanel: NSVisualEffectView {
         let header = NSStackView(views: [title, hint, NSView(), close])
         header.alignment = .firstBaseline
 
-        for note in [hudNote, volumeNote, vibrationNote, lowLatencyNote] {
+        for note in [hudNote, volumeNote, vibrationNote, lowLatencyNote, sharpnessNote] {
             note.font = .systemFont(ofSize: 11)
             note.textColor = .secondaryLabelColor
             note.maximumNumberOfLines = 2
@@ -56,6 +59,17 @@ final class SettingsPanel: NSVisualEffectView {
         }
         stream.textColor = .secondaryLabelColor
         stream.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        upscaling.addItems(withTitles: ["Off (Catmull)", "Crisp (EASU + RCAS)", "Clear (Lanczos 4K)"])
+        targetResolution.addItems(withTitles: ["1440p (1.33×)", "2160p (2.0×)"])
+        upscaling.target = self
+        upscaling.action = #selector(upscalingChanged)
+        targetResolution.target = self
+        targetResolution.action = #selector(targetResolutionChanged)
+
+        sharpness.target = self
+        sharpness.action = #selector(sharpnessChanged)
+        sharpness.isContinuous = true
+        sharpness.widthAnchor.constraint(equalToConstant: 200).isActive = true
 
         cleanup.target = self; cleanup.action = #selector(toggled(_:))
         hud.target = self; hud.action = #selector(toggled(_:))
@@ -97,6 +111,9 @@ final class SettingsPanel: NSVisualEffectView {
             row("Stream", stream),
             row("Clean-up", cleanup),
             row("Latency", lowLatency, lowLatencyNote),
+            row("Upscale", upscaling),
+            row("Target", targetResolution),
+            row("Sharpness", sharpness, sharpnessNote),
             row("Monitor", hud, hudOpacity, hudNote),
             row("Audio", volume, volumeNote, mic),
             row("Controller", vibration, vibrationNote),
@@ -129,6 +146,18 @@ final class SettingsPanel: NSVisualEffectView {
         hudNote.stringValue = String(format: "Opacity %.0f%% · applies live", v.hudOpacity * 100)
         lowLatency.state = v.lowLatency ? .on : .off
         lowLatencyNote.stringValue = v.lowLatency ? "On · may tear" : "Default off · VSync"
+        switch v.upscalingMode {
+        case .off: upscaling.selectItem(at: 0)
+        case .crisp: upscaling.selectItem(at: 1)
+        case .clear: upscaling.selectItem(at: 2)
+        }
+        targetResolution.selectItem(at: v.targetResolution == .p1440 ? 0 : 1)
+        sharpness.floatValue = Float(v.sharpness)
+        if v.upscalingMode == .clear {
+            sharpnessNote.stringValue = String(format: "Luma RCAS %.2f · Clear", v.sharpness)
+        } else {
+            sharpnessNote.stringValue = String(format: "RCAS %.2f · 0 = off", v.sharpness)
+        }
 
         let level = audioVolume?() ?? 1
         volume.floatValue = level
@@ -145,6 +174,27 @@ final class SettingsPanel: NSVisualEffectView {
         let gain = (UserDefaults.standard.object(forKey: "vibration") as? NSNumber)?.floatValue ?? 0.2
         vibration.floatValue = min(max(gain, 0), 1)
         vibrationNote.stringValue = String(format: "Haptics %.0f%%", vibration.floatValue * 100)
+    }
+
+    @objc private func upscalingChanged() {
+        switch upscaling.indexOfSelectedItem {
+        case 1: renderView?.setUpscalingMode(.crisp)
+        case 2: renderView?.setUpscalingMode(.clear)
+        default: renderView?.setUpscalingMode(.off)
+        }
+        done()
+    }
+
+    @objc private func targetResolutionChanged() {
+        renderView?.setTargetResolution(targetResolution.indexOfSelectedItem == 0 ? .p1440 : .p2160)
+        done()
+    }
+
+    @objc private func sharpnessChanged() {
+        renderView?.setSharpness(Double(sharpness.floatValue))
+        sharpnessNote.stringValue = renderView?.upscalingMode == .clear
+            ? String(format: "Luma RCAS %.2f · Clear", sharpness.floatValue)
+            : String(format: "RCAS %.2f · 0 = off", sharpness.floatValue)
     }
 
     @objc private func toggled(_ b: NSButton) {

@@ -22,6 +22,8 @@ struct HUDMetrics {
     var superRes: String = "—"
     var latencyMode: String = "VSync"
     var hdr: Bool = false
+    var upscale: String = "Off"
+    var capture: String = ""
 }
 
 final class HUDView: NSView {
@@ -32,7 +34,9 @@ final class HUDView: NSView {
     private let detail = NSTextField(labelWithString: "")
     private let memory = NSTextField(labelWithString: "")
     private let frameLine = NSTextField(labelWithString: "")
+    private let upscaleLine = NSTextField(labelWithString: "")
     private let future = NSTextField(labelWithString: "")
+    private let captureLine = NSTextField(labelWithString: "")
     private let graph = FrameGraphView(frame: .zero)
 
     override init(frame: NSRect) {
@@ -42,7 +46,7 @@ final class HUDView: NSView {
         layer?.cornerRadius = 8
         layer?.masksToBounds = true
 
-        for label in [chip, stream, display, fps, detail, memory, frameLine, future] {
+        for label in [chip, stream, display, fps, detail, memory, frameLine, upscaleLine, future, captureLine] {
             label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
             label.textColor = .white
             label.lineBreakMode = .byClipping
@@ -53,6 +57,9 @@ final class HUDView: NSView {
         stream.textColor = NSColor(calibratedWhite: 0.72, alpha: 1)
         display.textColor = NSColor(calibratedWhite: 0.72, alpha: 1)
         future.textColor = NSColor(calibratedWhite: 0.55, alpha: 1)
+        upscaleLine.textColor = .systemGreen
+        upscaleLine.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        captureLine.textColor = NSColor.systemYellow
 
         let top = NSStackView(views: [chip, NSView(), stream])
         top.orientation = .horizontal
@@ -60,7 +67,7 @@ final class HUDView: NSView {
         let displayRow = NSStackView(views: [fps, NSView(), display])
         displayRow.orientation = .horizontal
         displayRow.spacing = 8
-        let stack = NSStackView(views: [top, displayRow, detail, memory, frameLine, future, graph])
+        let stack = NSStackView(views: [top, displayRow, detail, memory, frameLine, upscaleLine, future, captureLine, graph])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 4
@@ -98,8 +105,11 @@ final class HUDView: NSView {
             : "—/—"
         frameLine.stringValue = String(format: "Frame %.1f ms · Latency (Dec→Screen) P50/P95 %@ ms",
                                        metrics.frameMs, latency)
-        future.stringValue = "Latency: \(metrics.latencyMode)"
+        future.stringValue = metrics.latencyMode
+        upscaleLine.stringValue = "Upscale  \(metrics.upscale)"
         graph.values = metrics.frameTimes
+        captureLine.stringValue = metrics.capture
+        captureLine.isHidden = metrics.capture.isEmpty
     }
 
     func apply(enabled: Bool, opacity: Double) {

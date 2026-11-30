@@ -11,6 +11,10 @@ let package = Package(
     platforms: [.macOS("26.0")],
     targets: [
         .target(
+            name: "RenderShaders",
+            path: "Sources/RenderShaders"
+        ),
+        .target(
             name: "FramePlanning",
             path: "Sources/FramePlanning"
         ),
@@ -28,7 +32,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "PS5Stream",
-            dependencies: ["CPS5", "FramePlanning"],
+            dependencies: ["CPS5", "FramePlanning", "RenderShaders"],
             path: "Sources/PS5Stream",
             linkerSettings: [
                 .unsafeFlags([
@@ -52,8 +56,13 @@ let package = Package(
         ),
         .testTarget(
             name: "FramePlanningTests",
-            dependencies: ["FramePlanning"],
+            dependencies: ["FramePlanning", "RenderShaders"],
             path: "Tests/FramePlanningTests"
+        ),
+        .executableTarget(
+            name: "EnhancementProbe",
+            dependencies: ["RenderShaders"],
+            path: "Sources/EnhancementProbe"
         ),
     ]
 )

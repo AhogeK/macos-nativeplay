@@ -7,7 +7,7 @@
 // Method (deband, as in mpv / libplacebo, with stricter edge guards): four samples are taken at a
 // random direction and distance around each pixel. The average deviation and the symmetric midpoint
 // test decide whether this is a smooth ramp. A 3x3 range mask rejects text, 1 px UI edges and real
-// detail, and the final result is clamped to ±2 codes of the original decode. Two passes run at
+// detail, and the final result is clamped to the threshold in code values of the original decode. Two passes run at
 // 16 px and 32 px with the same threshold; the second samples the first result. Everything after
 // the decode stays in half floats, so the reconstructed gradient isn't re-quantised.
 
@@ -71,11 +71,11 @@ kernel void deband(texture2d<float, access::sample> src [[texture(0)]],
     float4 rec = mix(orig, avg, w);
     // Clamp against the original decoded frame, not the previous ping-pong result.
     float4 truth = anchor.read(gid);
-    rec = clamp(rec, truth - 2.0 / 255.0, truth + 2.0 / 255.0);
+    rec = clamp(rec, truth - p.threshold, truth + p.threshold);
     // Light static grain only on the final luma pass; zero on chroma, edges and video-range black.
     float4 grainGate = step(16.5 / 255.0, truth);
     float4 g = (hash(gid, p.seed * 2u + 2u) - 0.5) * 2.0 * p.grain * w * grainGate;
-    float4 outv = clamp(rec + g, truth - 2.0 / 255.0, truth + 2.0 / 255.0);
+    float4 outv = clamp(rec + g, truth - p.threshold, truth + p.threshold);
     dst.write(clamp(outv, 0.0, 1.0), gid);
 }
 """
@@ -97,10 +97,10 @@ final class ArtifactCleaner {
         var chroma: UInt32
     }
 
-    /// Video-range code values: 3 covers the measured 2-code steps, 6 rejects text/UI edges.
-    var codes: Float = 3
-    var edgeCodes: Float = 6
-    var grainCodes: Float = 0.5
+    /// libplacebo pl_deband_default_params: threshold 3/1000, radius 16, grain 4/1000.
+    var codes: Float = 0.765
+    var edgeCodes: Float = 4
+    var grainCodes: Float = 1.02
     /// Reach of the first pass in source pixels (the second doubles it).
     var radius: Float = 16
 

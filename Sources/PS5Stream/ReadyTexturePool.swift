@@ -37,7 +37,7 @@ final class ReadyTexturePool {
         }
         let desc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: format, width: width, height: height, mipmapped: false)
-        desc.usage = [.renderTarget, .shaderRead]
+        desc.usage = [.renderTarget, .shaderRead, .shaderWrite]
         desc.storageMode = .private
         var fresh: [MTLTexture] = []
         fresh.reserveCapacity(ring.capacity)
