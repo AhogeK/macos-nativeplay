@@ -38,3 +38,4 @@
 | 2026-11-30 | EASU+RCAS 探针：1440p 0.88 ms / 4K 1.90 ms，HDR 306.3 vs 312 nits；动态未测，未接 Renderer | `.omp/report/2026-11-30/enhancement-probe-easu-rcas.md` |
 | 2026-11-30 | EASU+RCAS 动态门禁 mean 1.19；接入 Renderer，默认 Crisp 4K，本地 60 fps GPU 2.1–2.7 ms | `.omp/report/2026-11-30/easu-rcas-renderer-integration.md` |
 | 2026-11-30 | EASU+RCAS 发糊修复：4K 输出 4112×2313 做 1:1、RCAS strength 0.7、HDR 阈值 0.65 | `.omp/report/2026-11-30/easu-rcas-blur-fix.md` |
+| 2026-11-30 | Motion-adaptive luma fit、3×3 双频段锐化、历史纹理、协议 auto-downgrade 关闭与采集清理 | `.omp/report/2026-11-30/temporal-luma-fit-and-capture-cleanup.md` |
