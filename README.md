@@ -225,7 +225,15 @@ swift test
 
 ## Releasing
 
-GitHub Actions builds on pushes to `master` or `develop`, pull requests, manual dispatch, and `v*` tags. Tag builds publish a zipped app and SHA-256 checksum.
+CI runs only on milestone tags (`vMAJOR.MINOR.PATCH`) and manual dispatch. Branch pushes and pull requests do not trigger builds. A milestone tag publishes a zipped app and SHA-256 checksum through GitHub Release.
+
+Version policy:
+
+- `v0.2.0` — first stable milestone for the current SDR/HDR10, three-mode, 1440p/4K, and frame-generation feature set. `v0.2.0-fg-baseline` remains a historical baseline tag.
+- `v0.3.0` — Phase 1 queue and latency work.
+- `v0.4.0` — Phase 2 GPU compute conversion work.
+- `v1.0.0` — reserved for after real-console validation across modes and latency targets.
+- Patch versions are for fixes that do not change user-visible behavior.
 
 ## Contributing
 
