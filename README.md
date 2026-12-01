@@ -199,7 +199,6 @@ swift test --filter FramePlanningTests
 | `ArtifactCleaner.swift` | Deband/deblock on the decoded planes |
 | `HUDView.swift`, `SettingsPanel.swift` | Live performance overlay and the five-row settings panel |
 | `AudioPlayer.swift`, `Microphone.swift`, `Input.swift`, `DualSenseFeedback.swift` | Audio, input and controller feedback |
-| `docs/`, `plans/` | Design notes and measurement history |
 
 ## Project direction
 
@@ -209,7 +208,7 @@ The product is one native path. Frame generation, upscalers, colour grades, spli
 
 ## Releasing
 
-GitHub Actions builds the app on macOS 26 for every push to `main` and pull request. Tagging a version attaches a zipped app and checksum to a GitHub Release.
+GitHub Actions builds the app on macOS 26 for every push to `master` or `develop` and pull request. Tagging a version attaches a zipped app and checksum to a GitHub Release.
 
 ## Contributing
 
