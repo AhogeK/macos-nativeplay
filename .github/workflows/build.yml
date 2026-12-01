@@ -1,21 +1,20 @@
-# Builds the app on every push and pull request. Pushing a tag like v1.2.0 also publishes a GitHub
-# Release with the zipped app attached:
-#   git tag v1.2.0 && git push origin v1.2.0
-name: Build and release
+# Milestone builds run only for tagged releases or explicit manual dispatch.
+# Tag format: vMAJOR.MINOR.PATCH, e.g. v0.2.0. Branch pushes and pull requests do not trigger CI.
+name: Milestone build and release
+
 
 on:
   push:
-    branches: [master, develop]
     tags: ["v*"]
-  pull_request:
   workflow_dispatch:
+
 
 permissions:
   contents: write  # to create releases
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -31,10 +30,14 @@ jobs:
         id: version
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::milestone tags must be vMAJOR.MINOR.PATCH (got $GITHUB_REF_NAME)"
+              exit 1
+            fi
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            LAST=$(git describe --tags --match 'v*' --abbrev=0 2>/dev/null | sed 's/^v//' || true)
-            VERSION="${LAST:-0.0.0}-dev.$(git rev-list --count HEAD)"
+            LAST=$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --abbrev=0 2>/dev/null | sed 's/^v//' || true)
+            VERSION="${LAST:-0.0.0}-manual.${GITHUB_RUN_NUMBER}"
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Building version $VERSION"
