@@ -1,7 +1,7 @@
 # PS5Stream
 
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="PS5Stream: native PS5 Remote Play for Mac at a fixed 1080p60 SDR">
+  <img src="./assets/readme/hero.svg" width="100%" alt="PS5Stream: native PS5 Remote Play for Apple silicon with HDR10, selectable presentation modes, and up to 4K output">
 </p>
 
 <p align="center">
@@ -11,57 +11,58 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 license"></a>
 </p>
 
-**PS5Stream is a native macOS PS5 Remote Play client for Apple silicon.** It decodes the PS5's 1080p60 HEVC stream in hardware, runs Artifact clean-up on the decoded planes, converts 4:2:0 to RGB, and scales that picture once with Catmull-Rom into the window's native pixel size. There is one picture path: 1080p60, 8-bit SDR, no interpolation, no upscaler, no HDR.
+PS5Stream is a native macOS PS5 Remote Play client for Apple silicon. It decodes the console's 1080p60 HEVC stream in hardware, renders SDR or HDR10 through Metal, and gives you three explicit presentation modes: stable VSync, low-latency direct presentation, or VideoToolbox 60→120 frame generation.
 
-> **Project status:** native 1080p60 passthrough with a single Catmull-Rom output scale. The compositor no longer stretches a fixed 1920×1080 drawable, so a fullscreen 16:10 display gets one sharp upscale and black bars instead of a second blur. Deterministic playback holds `shown 60 fps, skipped 0` even with Wi-Fi-style pair delivery. Real-console validation under Wi-Fi/FEC loss remains open. Dark-gradient separation is mitigated by **Artifact clean-up**, on by default.
+The stream stays at 1080p60. Output can be native 1080p, 1440p, or 4K with EWA Lanczos scaling and RCAS sharpness.
 
 > Not affiliated with or endorsed by Sony Interactive Entertainment. “PlayStation” and “PS5” are trademarks of Sony Interactive Entertainment Inc.
 
-## Why PS5Stream
+## Choose a presentation mode
 
-Remote Play hides three expensive boundaries: an 8-bit stream, a compositor that can obscure frame-timing problems, and a console that grades for a display it does not have. PS5Stream keeps the native baseline and makes those boundaries visible:
+The three modes are mutually exclusive and persist across launches.
 
-- **One picture path.** Decoded 1080p60 planes → Artifact clean-up → colour conversion → one Catmull-Rom scale into the drawable's pixel size. No frame generation, no neural upscaler, no colour grade.
-- **Colour with a fixed contract.** The decoder requests 8-bit `420v`; the shader applies the stream's own YCbCr matrix (BT.709 by default, BT.601/2020 when the stream says so) with the correct video-range offsets. SDR output decodes to linear with Gamma 2.2 and is tagged `extendedLinearSRGB`; `T` cycles Gamma 2.2 → BT.1886 → sRGB for A/B comparison.
-- **Artifact clean-up, not sharpening.** A two-scale, edge-protected deband runs on the decoded planes before conversion; it is clamped to the source and on by default.
-- **A HUD that works while streaming.** The in-app overlay shows chip, stream resolution, display Hz, FPS, GPU ms, process CPU, memory, frame time, a rolling frametime graph, and placeholders for the future frame-generation/super-resolution stages. Toggle and opacity apply immediately; nothing waits for a relaunch.
-- **Telemetry that names the stage.** Network rate, FEC loss, decode errors, callback durations, queue depth, emit gaps, GPU time and presentation cadence are in the window title, the log and the HUD.
+| Mode | Behavior | Use it when |
+|---|---|---|
+| **VSync 60** | Default. 60 FPS with VSync and fixed display cadence. | You want the normal, predictable path. |
+| **Low latency** | Direct presentation; may tear; frame generation is disabled. | Input latency matters more than cadence. |
+| **Frame generation 60→120** | VideoToolbox interpolation emits a generated midpoint before each real frame. Fixed cadence; roughly 1–2 frames of extra latency. Requires a ≥100 Hz display and interpolation support. | You prefer smoother motion and accept the added latency. |
 
-## Architecture
+Low latency and frame generation are intentionally not combinable. Frame generation needs a previous/source pair and must present the midpoint after the current frame arrives; direct low-latency presentation removes that queue.
 
-Transport, decode, frame planning, rendering and presentation stay separate boundaries:
+## What it does
+
+- **Hardware decode.** VideoToolbox decodes 1080p60 HEVC from chiaki-ng: 8-bit `420v` for SDR, 10-bit `x420` PQ for HDR10.
+- **HDR through macOS.** PQ frames use `extendedLinearITUR_2020` and HDR10 EDR metadata. macOS owns tone mapping; the app does not apply a custom Rec.2020→sRGB rolloff.
+- **Clean output scaling.** The Clear shader converts YCbCr to RGB, then EWA Lanczos scales native 1080p into 1440p or 4K. RCAS sharpness is adjustable for non-native output.
+- **Artifact clean-up.** An edge-protected RGB-domain deband reduces SDR banding. It is on by default and disabled for 10-bit HDR.
+- **Real telemetry.** The HUD shows chip, source cadence, FPS, display Hz, GPU time, CPU, memory, frame time, Dec→Screen latency p50/p95, upscale label, HDR/SDR state, and frame-generation status. The window title and log add network rate, FEC, decode errors, callback timing, and queue fields.
+- **Offline research probe.** A separate `EnhancementProbe` executable experiments with FSRCNNX and temporal super-resolution. It is not part of the runtime app.
+
+## Pipeline
 
 ```mermaid
-flowchart LR
-    A[PS5 or test clip] --> B[chiaki-ng transport<br/>FEC / input]
-    B --> C[Decode inbox<br/>bounded, keyframe-aware]
-    C --> D[VideoToolbox HEVC decode<br/>8-bit 420v]
-    D --> E[Artifact clean-up<br/>decoded planes]
-    E --> F[Metal 4:2:0 to RGB<br/>into 1080p RGBA16F]
-    F --> G[Catmull-Rom scale<br/>into native-pixel drawable]
-    G --> H[WindowServer presentation]
+flowchart TD
+    A[PS5 / local test clip] --> B[chiaki-ng transport<br/>FEC + input]
+    B --> C[Bounded decode inbox<br/>keyframe-aware recovery]
+    C --> D[VideoToolbox HEVC decode<br/>SDR 8-bit 420v<br/>HDR10 10-bit x420]
+    D --> E[Clear shader<br/>YCbCr → RGB · SDR clean-up]
+    E --> F[EWA Lanczos scale<br/>Native / 1440p / 4K]
+    F --> G[RCAS fit<br/>sRGB / HDR10 EDR]
+    G --> H[Presentation mode<br/>VSync 60 · Low latency<br/>Frame generation 60→120]
+    H --> I[Metal drawable]
 ```
 
-The runtime contract is deliberately small:
-
-- **The decode inbox never silently drops a picture.** A compressed H.265 access unit cannot be dropped mid-GOP without breaking the reference chain, so overflow drops the newest unit and asks the console for an IDR. Keyframes always get through.
-- **Native pacing is one picture per 60 Hz source interval.** `PresentationGate` decides from the display link's target timestamp, so a 120 Hz panel shows every other beat, and `NativeDrainPolicy` lets a stuck backlog spend one free beat. `nextDrawable`/encode jitter cannot steal the next beat.
-- **Recovery is local.** FEC loss and decode failure request a keyframe; the receive, decode and present paths do not reset each other.
+The decode inbox preserves the reference chain: a compressed H.265 access unit is not dropped mid-GOP. Overflow asks the console for an IDR. FEC loss and decode failure request a keyframe without resetting unrelated paths.
 
 ## Requirements
 
-- Apple silicon Mac (M1 or later)
+- Apple silicon Mac, M1 or later
 - macOS 26 or later
-- PS5 on the same local network with Remote Play enabled (only a standard PS5 has been tested)
+- PS5 on the same local network with Remote Play enabled
 - [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) for initial console pairing
+- A ≥100 Hz display for frame generation; a compatible HDR display for HDR10
 
-The PS5 sends 1080p60. GPU cost is one 1080p colour conversion plus the clean-up pass; measured around 1–3 ms per frame on an M5 Pro, so every Apple silicon Mac runs the same path.
-
-| Mac | Notes |
-|---|---|
-| M1 and later | The same fixed 1080p60 SDR path; no preset to choose. |
-
-Ethernet on the PS5 and 5/6 GHz Wi-Fi or Ethernet on the Mac are strongly recommended. The default bitrate is 100 Mbit/s; lower it to 30 or 20 Mbit/s if `lost` rises.
+The default bitrate is 100 Mbit/s. Ethernet on the PS5 and 5/6 GHz Wi-Fi or Ethernet on the Mac are recommended. If `lost` rises, lower the bitrate to 30 or 20 Mbit/s.
 
 ## Quick start
 
@@ -84,34 +85,40 @@ shasum -a 256 -c macos-nativeplay-<version>.zip.sha256
 ### 2. Pair the PS5
 
 1. On the PS5, enable **Settings → System → Remote Play → Enable Remote Play**.
-2. For wake-from-rest, enable **Stay Connected to the Internet** and **Enable Turning On PS5 from Network** in **Settings → System → Power Saving → Features Available in Rest Mode**.
-3. Note the PS5's IPv4 address from **Settings → Network → Connection Status → View Connection Status**. A DHCP reservation is recommended.
+2. For wake-from-rest, enable **Stay Connected to the Internet** and **Enable Turning On PS5 from Network** under **Settings → System → Power Saving → Features Available in Rest Mode**.
+3. Note the PS5 IPv4 address from **Settings → Network → Connection Status → View Connection Status**. A DHCP reservation is recommended.
 4. Install chiaki-ng and register the console with it. Use the 8-digit PIN from **Settings → System → Remote Play → Link Device**.
-5. Write down the IP address chiaki-ng shows for the console. PS5Stream reads chiaki-ng's pairing data; chiaki-ng does not need to stay open.
+5. PS5Stream reads chiaki-ng's pairing data; chiaki-ng does not need to stay open.
 
-On first launch, enter that IP address and allow macOS Local Network access. To switch consoles later:
+On first launch, enter the console IP and allow macOS Local Network access. To switch consoles:
 
 ```bash
 open -a PS5Stream --args --host 10.0.0.42
 ```
 
+To request HDR10:
+
+```bash
+open -a PS5Stream --args --hdr
+```
+
 ### 3. Settings
 
-Press **S** or **⌘,** to show settings. The panel has exactly five rows:
+Press **S** or **⌘,** to open settings.
 
 | Row | Control |
 |---|---|
-| **Stream** | static `1080p60 · SDR` readout |
-| **Clean-up** | Artifact clean-up checkbox; applies on the next frame |
-| **Monitor** | in-app performance HUD checkbox and opacity slider; both apply live |
-| **Audio** | stream volume (0–100% of the app's mixer) and the microphone checkbox |
-| **Controller** | DualSense vibration strength, 0–100% |
+| **Stream** | Read-only source cadence readout |
+| **Clean-up** | Artifact clean-up checkbox |
+| **Mode** | `VSync 60`, `Low latency`, or `Frame generation 60→120` |
+| **Resolution** | `Native`, `1440p`, or `4K` |
+| **Sharpness** | RCAS sharpness, 0…1; hidden for `Native` |
+| **Monitor** | Performance HUD checkbox and opacity slider |
+| **Audio** | Stream volume and microphone checkbox |
+| **Controller** | DualSense vibration strength |
+| **Reset** | Restore defaults |
 
-The stream volume changes only PS5Stream's own mixer; macOS system volume is untouched. The microphone starts muted and enables only during a live session.
-
-The window title reports effective mode, stream/output size, frames received and shown, GPU ms, latency p50/p95, present gap, queue depth, bitrate, loss and decode time. Latency is a decoder-to-GPU lower bound; it excludes network, game render, encode and scanout.
-
-An end-to-end estimate on a wired 30 fps game is roughly 85–150 ms. This is not competitive-shooter latency; PS5 input sampling and frame pacing dominate.
+Defaults: VSync, 4K output, sharpness 0.50, HUD on at 0.35 opacity, volume 1.0, vibration 0.2.
 
 ### Keyboard and controller
 
@@ -119,61 +126,68 @@ An end-to-end estimate on a wired 30 fps game is roughly 85–150 ms. This is no
 |---|---|
 | `S` / `⌘,` | Show or hide settings |
 | `D` | Toggle Artifact clean-up |
-| `V` | Dump the next decoded frame's planes (diagnostic) |
+| `V` | Arm the next decoded frame dump |
 | `M` | Toggle microphone |
-| `⌃⌘F` | Full screen |
-| `⌘Q` | Quit, with a choice to put the PS5 in rest mode |
+| `⌃⌘F` | Toggle full screen |
+| `⌘Q` | Quit, unless `--on-quit`, `--seconds`, or a saved choice skips the prompt |
 
-Without a controller: arrows are the d-pad, `Return` is Cross, `Esc` is Circle, `P` is PS, `O` is Options and `T` is touchpad click. A connected DualSense is forwarded with haptics, adaptive triggers, lightbar and player LEDs.
+Without a controller: arrows are the d-pad, `Return` is Cross, `Esc` is Circle, `P` is PS, `O` is Options, and `T` is touchpad click. A connected DualSense is forwarded with haptics, adaptive triggers, lightbar, and player LEDs.
 
 ## Command-line options
 
-Pass options with `open -a PS5Stream --args <options>`, or run `/Applications/PS5Stream.app/Contents/MacOS/PS5Stream <options>` to see the log in Terminal.
+Pass options with `open -a PS5Stream --args <options>`, or run the executable directly to see logs in Terminal.
 
 | Option | Meaning |
 |---|---|
 | `--host <address>` | PS5 IP address |
-| `--bitrate <kbps>` | Stream bitrate, default `100000` |
-| `--file clip.mov` | Play a local file through the renderer instead of the console |
-| `--windowed` | Start in a normal window instead of full screen |
+| `--bitrate <kbps>` | Stream bitrate; default `100000` |
+| `--file <clip.mov>` | Render a local file instead of connecting to a console |
+| `--windowed` | Start in a window instead of full screen |
 | `--screen builtin` | Place the test window on the built-in display |
-| `--no-dualsense` | Do not request DualSense features |
-| `--seconds <s>` | Quit after this many seconds |
-| `--on-quit ask\|rest\|keep` | What to do with the PS5 on quit |
-| `--hud`, `--no-hud` | Start with the in-app HUD on or off |
-| `--hud-opacity <0…1>` | Start opacity of the in-app HUD |
-| `--dump-frame` | Dump the first decoded frame's planes to `/tmp` |
+| `--hdr` / `--no-hdr` | Request or disable HDR10 |
+| `--hdr-switch-after <seconds>` | Test-only HDR reconnect after N seconds |
+| `--on-quit ask\|rest\|keep` | PS5 behavior on quit |
+| `--seconds <s>` | Quit after N seconds |
+| `--hud` / `--no-hud` | Start with the HUD on or off |
+| `--hud-opacity <0…1>` | Initial HUD opacity |
+| `--dump-frame` | Dump the first decoded frame |
 | `--verbose` | Detailed chiaki and render logging |
-| `--test-feedback` | Controller self-test: lightbar, motors, L2/R2 |
+| `--test-feedback` | Controller self-test |
+| `--test-overlay` | Test overlay path |
+| `--no-dualsense` | Do not request DualSense features |
+
+Environment defaults: `PS5STREAM_HDR`, `PS5STREAM_HDR_SWITCH_AFTER`, `PS5STREAM_SYNC_OFF`, `PS5STREAM_FRAME_GENERATION`, and `PS5STREAM_IGNORE_OCCLUSION`.
 
 ## Troubleshooting
 
-The Finder log is at `~/Library/Logs/PS5Stream.log`. It prints a stats line every second.
+The log is at `~/Library/Logs/PS5Stream.log`. It prints a stats line every second.
 
 | Problem | Fix |
 |---|---|
 | Cannot connect | Check Local Network permission and the PS5 IP address. |
 | No paired console | Pair the PS5 in chiaki-ng first. |
 | Remote Play already in use | Close the other session; the app retries while the console releases it. |
-| Stutter or blocky picture | Use Ethernet or lower `--bitrate`; check `lost`, `decode errors` and emit gap in the title. |
-| Dark gradients show hard steps | Confirm **Artifact clean-up** is on and compare with `D`; the 8-bit source is the limit. |
-| Picture is letterboxed | The shader keeps 16:9 and letterboxes into the drawable; a non-16:9 window shows bars instead of stretching. |
+| Stutter or blocky picture | Use Ethernet or lower `--bitrate`; check `lost`, decode errors, and emit gap in the title. |
+| Dark gradients show steps | Confirm Artifact clean-up is on. The SDR source is 8-bit; HDR disables this clean-up. |
+| HDR looks wrong | Confirm the Mac display supports HDR and launch with `--hdr`. HDR tone mapping is handled by macOS. |
+| Frame generation unavailable | Use a ≥100 Hz display and select `Frame generation 60→120`; it is disabled in Low latency mode. |
+| Picture is letterboxed | Native 1080p and 16:9 content are aspect-fitted; non-16:9 windows show bars instead of stretching. |
 | macOS says the app is damaged | Run the `xattr` command from Install. |
 | PS button opens Launchpad | Disable the Home button shortcut in **System Settings → Game Controllers**. |
 
 ## Build from source
 
-You need Xcode 26 or later, [Homebrew](https://brew.sh) and Python 3.
+You need Xcode 26 or later, Homebrew, Python 3, and Git submodules.
 
 ```bash
-git clone https://github.com/AhogeK/macos-nativeplay.git
+git clone --recurse-submodules https://github.com/AhogeK/macos-nativeplay.git
 cd macos-nativeplay
 Tools/build-chiaki.sh --deps
 Tools/make-app.sh
 open build/PS5Stream.app
 ```
 
-`Tools/build-chiaki.sh --deps` installs Homebrew dependencies and builds `libchiaki`. `Tools/make-app.sh` builds and bundles `build/PS5Stream.app`. It signs with an Apple Development certificate when available, otherwise ad hoc.
+`Tools/build-chiaki.sh --deps` installs `cmake`, `protobuf`, `opus`, `json-c`, `miniupnpc`, `libevent`, `openssl@3`, `libnghttp2`, and `pkgconf`; it also initializes submodules and prepares the Python environment used by the chiaki build. `Tools/make-app.sh` builds, signs, and bundles the app with an Apple Development certificate when available, otherwise ad hoc.
 
 Renderer-only testing:
 
@@ -182,44 +196,52 @@ swift Tools/make-sample.swift samples/test-1080p.mov
 open build/PS5Stream.app --args --file samples/test-1080p.mov --windowed
 ```
 
-Focused unit tests (`PresentationGate` is exercised through playback; the decode-inbox and drain policies have direct tests):
+Unit tests:
 
 ```bash
-swift test --filter FramePlanningTests
+swift test
 ```
 
-### Source layout
+## Source layout
 
 | Area | Role |
 |---|---|
-| `StreamClient.swift` | Session, wake/rest, audio and video callbacks |
-| `HEVCDecoder.swift` | VideoToolbox 8-bit HEVC decode |
-| `Renderer.swift` | Metal pipeline, colour handling, native pacing and telemetry |
-| `FramePlanning` | `PresentationGate`, `DecodeInboxPolicy`, `NativeDrainPolicy` |
-| `ArtifactCleaner.swift` | Deband/deblock on the decoded planes |
-| `HUDView.swift`, `SettingsPanel.swift` | Live performance overlay and the five-row settings panel |
-| `AudioPlayer.swift`, `Microphone.swift`, `Input.swift`, `DualSenseFeedback.swift` | Audio, input and controller feedback |
+| `Sources/PS5Stream` | Session, decode, renderer, HUD, settings, audio, input, and controller feedback |
+| `Sources/FramePlanning` | Stream modes, frame planning, HDR color, output resolution, and presentation policies |
+| `Sources/RenderShaders` | Clear shader, SDR clean-up, EWA Lanczos, RCAS, and HDR/SDR transfer |
+| `Sources/CPS5` | chiaki-ng bridge |
+| `Sources/EnhancementProbe` | Offline super-resolution research executable; not part of the app |
+| `Tools` | Build, packaging, and offline experiment scripts |
+| `vendor` | Vendored static libraries and the chiaki-ng submodule |
+| `Tests` | Frame-planning and policy tests |
 
-## Project direction
+## Known limits
 
-PS5Stream is a standalone project forked from [`rajatonit/macos-nativeplay`](https://github.com/rajatonit/macos-nativeplay). It has left the GitHub fork network; the upstream license and attribution are preserved in [LICENSE](LICENSE) and below.
-
-The product is one native path. Frame generation, upscalers, colour grades, split-screen compare, recording and HDR were removed rather than hidden; future work is validation under real Wi-Fi/FEC loss and SDR colour calibration, both of which need a console and a reference display.
+- The settings `Stream` row still reads `1080p60 · SDR` even during an HDR session.
+- Artifact clean-up is SDR-only. HDR relies on the 10-bit source and macOS EDR tone mapping.
+- Frame generation is interpolation, not prediction. It adds fixed-cadence latency and requires a ≥100 Hz display.
+- Network and FEC counters are in the window title and log, not in the in-app HUD.
+- The offline neural upscaler is research tooling; the runtime path uses EWA Lanczos and RCAS only.
 
 ## Releasing
 
-GitHub Actions builds the app on macOS 26 for every push to `master` or `develop` and pull request. Tagging a version attaches a zipped app and checksum to a GitHub Release.
+GitHub Actions builds on pushes to `master` or `develop`, pull requests, manual dispatch, and `v*` tags. Tag builds publish a zipped app and SHA-256 checksum.
 
 ## Contributing
 
 Issues and pull requests are welcome. For bug reports, include:
 
-- macOS version, Mac model and display
+- macOS version, Mac model, and display refresh rate
 - PS5Stream version or commit
-- whether the problem reproduces with `--file` and with a real PS5
+- selected mode, resolution, and HDR state
+- whether the issue reproduces with `--file` and with a real PS5
 - the relevant `~/Library/Logs/PS5Stream.log` excerpt
 
-Keep reports reproducible and avoid posting pairing data, personal IP addresses or credentials.
+Keep reports reproducible. Do not post pairing data, personal IP addresses, or credentials.
+
+## Project origin
+
+PS5Stream is a standalone project forked from [`rajatonit/macos-nativeplay`](https://github.com/rajatonit/macos-nativeplay). It has left the GitHub fork network; upstream license and attribution are preserved in [LICENSE](LICENSE).
 
 ## License
 
