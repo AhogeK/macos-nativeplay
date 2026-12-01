@@ -35,13 +35,13 @@ final class FrameGenerationPlanTests: XCTestCase {
                                                             sad: 0.01))
     }
 
-    func testStaticFrameBypassesInterpolation() {
-        XCTAssertFalse(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
-                                                             current: 1.016,
-                                                             sad: 0.0005))
+    func testLowSadFramesStillInterpolateToAvoidCadenceJitter() {
         XCTAssertTrue(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
                                                             current: 1.016,
-                                                            sad: FrameGenerationPlan.minimumMotionThreshold))
+                                                            sad: 0.0005))
+        XCTAssertTrue(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
+                                                            current: 1.016,
+                                                            sad: 0.0))
     }
 
     func testNormalJitterWithin35msStillInterpolates() {
@@ -73,5 +73,44 @@ final class FrameGenerationPlanTests: XCTestCase {
         XCTAssertFalse(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
                                                              current: 1.016,
                                                              sad: 0.30))
+    }
+
+    func testStaticHDRBypassEntersAtLowerThreshold() {
+        XCTAssertTrue(FrameGenerationPlan.shouldBypassStaticHDR(
+            currentlyBypassed: false, sad: 0.0010))
+        XCTAssertTrue(FrameGenerationPlan.shouldBypassStaticHDR(
+            currentlyBypassed: false, sad: 0.0015))
+        XCTAssertFalse(FrameGenerationPlan.shouldBypassStaticHDR(
+            currentlyBypassed: false, sad: 0.0016))
+    }
+
+    func testStaticHDRBypassRemainsActiveInsideHysteresisBand() {
+        XCTAssertTrue(FrameGenerationPlan.shouldBypassStaticHDR(
+            currentlyBypassed: true, sad: 0.0020))
+        XCTAssertTrue(FrameGenerationPlan.shouldBypassStaticHDR(
+            currentlyBypassed: true, sad: 0.0021))
+    }
+
+    func testStaticHDRBypassExitsAtUpperThreshold() {
+        XCTAssertFalse(FrameGenerationPlan.shouldBypassStaticHDR(
+            currentlyBypassed: true, sad: 0.0025))
+        XCTAssertFalse(FrameGenerationPlan.shouldBypassStaticHDR(
+            currentlyBypassed: false, sad: 0.0030))
+    }
+
+    func testLowLatencySuppressesEffectiveFrameGeneration() {
+        XCTAssertTrue(FrameGenerationPlan.isEffectivelyActive(
+            frameGeneration: true, lowLatency: false))
+        XCTAssertFalse(FrameGenerationPlan.isEffectivelyActive(
+            frameGeneration: true, lowLatency: true))
+        XCTAssertFalse(FrameGenerationPlan.isEffectivelyActive(
+            frameGeneration: false, lowLatency: false))
+    }
+
+    func testHUDHidesFrameGenerationSuppressedByLowLatency() {
+        XCTAssertFalse(FrameGenerationPlan.isHUDActive(
+            frameGeneration: true, lowLatency: true, refreshHz: 120, hdr: false))
+        XCTAssertTrue(FrameGenerationPlan.isHUDActive(
+            frameGeneration: true, lowLatency: false, refreshHz: 120, hdr: false))
     }
 }

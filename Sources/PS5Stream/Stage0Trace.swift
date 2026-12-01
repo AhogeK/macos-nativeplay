@@ -224,8 +224,6 @@ final class Stage0Trace {
         let dispatch = s.tickAt > 0 && s.renderStartedAt > 0
             ? max(0, (s.renderStartedAt - s.tickAt) * 1000) : 0
         let encode = max(0, (s.committedAt - s.renderStartedAt) * 1000)
-        let preEncode = timing.preRenderEncode ?? encode
-        let presentEncode = timing.presentEncode ?? 0
         let gpu = max(0, (s.gpuEnd - s.gpuStart) * 1000)
         let gpuToPresent = max(0, (s.presentedAt - s.gpuEnd) * 1000)
         let commitToPresent = max(0, (s.presentedAt - s.committedAt) * 1000)
@@ -320,7 +318,6 @@ final class Stage0Trace {
         let wake = percentilePair(wakeSamples)
         let dispatch = percentilePair(dispatchSamples)
         let callbackLag = percentilePair(callbackLagSamples)
-        let encode = percentilePair(encodeSamples)
         let preEncode = percentilePair(preEncodeSamples)
         let presentEncode = percentilePair(presentEncodeSamples)
         let gpu = percentilePair(gpuSamples)

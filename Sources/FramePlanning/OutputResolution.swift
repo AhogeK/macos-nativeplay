@@ -26,6 +26,7 @@ public enum SettingsDefaults {
     public static let cleanup = true
     public static let lowLatency = false
     public static let frameGeneration = false
+    public static let streamMode: StreamMode = .vsync
     public static let outputResolution: OutputResolution = .p2160
     public static let sharpness = 0.50
     public static let hudEnabled = true

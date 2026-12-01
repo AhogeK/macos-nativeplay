@@ -38,6 +38,17 @@ public enum SettingsMigration {
         return SettingsDefaults.sharpness
     }
 
+    public static func streamMode(from values: [String: Any]) -> StreamMode {
+        StreamMode(lowLatency: boolValue(values["lowLatency"]),
+                   frameGeneration: boolValue(values["frameGeneration"]))
+    }
+
+    private static func boolValue(_ value: Any?) -> Bool {
+        if let value = value as? Bool { return value }
+        if let number = value as? NSNumber { return number.boolValue }
+        return false
+    }
+
     private static func finiteDouble(_ value: Any?) -> Double? {
         guard let value else { return nil }
         let candidate: Double?

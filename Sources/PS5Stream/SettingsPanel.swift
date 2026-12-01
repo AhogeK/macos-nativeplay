@@ -20,10 +20,8 @@ final class SettingsPanel: NSVisualEffectView {
     private let mic = NSButton(checkboxWithTitle: "Microphone", target: nil, action: nil)
     private let vibration = NSSlider(value: 0.2, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let vibrationNote = NSTextField(labelWithString: "")
-    private let lowLatency = NSButton(checkboxWithTitle: "Low latency (tearing)", target: nil, action: nil)
-    private let lowLatencyNote = NSTextField(labelWithString: "")
-    private let frameGeneration = NSButton(checkboxWithTitle: "Frame generation (60→120)", target: nil, action: nil)
-    private let frameGenerationNote = NSTextField(labelWithString: "")
+    private let mode = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let modeNote = NSTextField(labelWithString: "")
     private let stream = NSTextField(labelWithString: "1080p60 · SDR")
     private let outputResolution = NSPopUpButton(frame: .zero, pullsDown: false)
     private let sharpness = NSSlider(value: 0.50, minValue: 0, maxValue: 1, target: nil, action: nil)
@@ -53,7 +51,7 @@ final class SettingsPanel: NSVisualEffectView {
         let header = NSStackView(views: [title, hint, NSView(), close])
         header.alignment = .firstBaseline
 
-        for note in [hudNote, volumeNote, vibrationNote, lowLatencyNote, frameGenerationNote, sharpnessNote] {
+        for note in [hudNote, volumeNote, vibrationNote, modeNote, sharpnessNote] {
             note.font = .systemFont(ofSize: 11)
             note.textColor = .secondaryLabelColor
             note.maximumNumberOfLines = 2
@@ -66,6 +64,9 @@ final class SettingsPanel: NSVisualEffectView {
         outputResolution.addItems(withTitles: OutputResolution.allCases.map(\.label))
         outputResolution.target = self
         outputResolution.action = #selector(outputResolutionChanged)
+        mode.addItems(withTitles: StreamMode.allCases.map(\.label))
+        mode.target = self
+        mode.action = #selector(modeChanged)
 
         sharpness.target = self
         sharpness.action = #selector(sharpnessChanged)
@@ -80,9 +81,6 @@ final class SettingsPanel: NSVisualEffectView {
         cleanup.target = self; cleanup.action = #selector(toggled(_:))
         hud.target = self; hud.action = #selector(toggled(_:))
         mic.target = self; mic.action = #selector(toggled(_:))
-        lowLatency.target = self; lowLatency.action = #selector(toggled(_:))
-        frameGeneration.target = self
-        frameGeneration.action = #selector(toggled(_:))
 
         hudOpacity.target = self; hudOpacity.action = #selector(hudOpacityChanged)
         hudOpacity.isContinuous = true
@@ -120,8 +118,7 @@ final class SettingsPanel: NSVisualEffectView {
             header,
             row("Stream", stream),
             row("Clean-up", cleanup),
-            row("Latency", lowLatency, lowLatencyNote),
-            row("Frame Gen", frameGeneration, frameGenerationNote),
+            row("Mode", mode, modeNote),
             row("Resolution", outputResolution),
             sharpnessRow,
             row("Monitor", hud, hudOpacity, hudNote),
@@ -155,12 +152,10 @@ final class SettingsPanel: NSVisualEffectView {
         hud.state = v.hudEnabled ? .on : .off
         hudOpacity.floatValue = Float(v.hudOpacity)
         hudNote.stringValue = String(format: "Opacity %.0f%% · applies live", v.hudOpacity * 100)
-        lowLatency.state = v.lowLatency ? .on : .off
-        lowLatencyNote.stringValue = v.lowLatency ? "On · may tear" : "Default off · VSync"
-        frameGeneration.state = v.frameGeneration ? .on : .off
-        frameGenerationNote.stringValue = v.frameGeneration
-            ? "On · 118–120 FPS (SDR/HDR)"
-            : "Off · 60 FPS (SDR/HDR)"
+        if let index = StreamMode.allCases.firstIndex(of: v.streamMode) {
+            mode.selectItem(at: index)
+        }
+        modeNote.stringValue = v.streamMode.note
         if let index = OutputResolution.allCases.firstIndex(of: v.outputResolution) {
             outputResolution.selectItem(at: index)
         }
@@ -191,6 +186,12 @@ final class SettingsPanel: NSVisualEffectView {
         done()
     }
 
+    @objc private func modeChanged() {
+        let index = min(max(mode.indexOfSelectedItem, 0), StreamMode.allCases.count - 1)
+        renderView?.setStreamMode(StreamMode.allCases[index])
+        done()
+    }
+
     @objc private func sharpnessChanged() {
         renderView?.setSharpness(Double(sharpness.floatValue))
         sharpnessNote.stringValue = String(format: "Luma RCAS %.2f · Clear", sharpness.floatValue)
@@ -207,8 +208,6 @@ final class SettingsPanel: NSVisualEffectView {
         guard let v = renderView else { return }
         switch b {
         case cleanup: v.setCleanup(b.state == .on)
-        case lowLatency: v.setLowLatency(b.state == .on)
-        case frameGeneration: v.setFrameGeneration(b.state == .on)
         case hud: v.setHUDEnabled(b.state == .on)
         case mic: toggleMic?()
         default: break

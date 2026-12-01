@@ -136,8 +136,12 @@ final class RenderView: NSView {
     /// only the newest one threw away the first of every pair; a short queue shows both on
     /// successive refreshes instead. Capped so a slow display can't build up latency.
     private var pending: [QueuedFrame] = []
+    var effectiveFrameGeneration: Bool {
+        FrameGenerationPlan.isEffectivelyActive(
+            frameGeneration: frameGeneration, lowLatency: lowLatency)
+    }
     private var isFrameGenerationActive: Bool {
-        FrameGenerationPlan.isActive(enabled: frameGeneration, refreshHz: cachedMaxFPS)
+        FrameGenerationPlan.isActive(enabled: effectiveFrameGeneration, refreshHz: cachedMaxFPS)
     }
     private var queueLimit: Int {
         FrameGenerationPlan.queueLimit(frameGenerationActive: isFrameGenerationActive)
@@ -148,8 +152,13 @@ final class RenderView: NSView {
     private let presentWake = DispatchSemaphore(value: 0)
     private lazy var presentQueue = DispatchQueue(label: "ps5stream.present", qos: .userInteractive)
     private var lowLatencyPacer = LowLatencyPacer()
-    private(set) var lowLatency = ProcessInfo.processInfo.environment["PS5STREAM_SYNC_OFF"] == "1"
-        || UserDefaults.standard.bool(forKey: "lowLatency")
+    private(set) var streamMode: StreamMode = StreamMode(
+        lowLatency: ProcessInfo.processInfo.environment["PS5STREAM_SYNC_OFF"] == "1"
+            || UserDefaults.standard.bool(forKey: "lowLatency"),
+        frameGeneration: ProcessInfo.processInfo.environment["PS5STREAM_FRAME_GENERATION"] == "1"
+            || UserDefaults.standard.bool(forKey: "frameGeneration"))
+    var lowLatency: Bool { streamMode.lowLatency }
+    var frameGeneration: Bool { streamMode.frameGeneration }
     private lazy var preRenderQueue = DispatchQueue(label: "ps5stream.prerender", qos: .userInteractive)
     private var queuePeak = 0
     private var frameGapSince: CFTimeInterval = 0
@@ -208,8 +217,6 @@ final class RenderView: NSView {
     /// Beats the drain rule lets past the presentation gate.
     private var nativeDrainBeats = 0
     private let frameInterpolator = FrameInterpolator()
-    private(set) var frameGeneration = ProcessInfo.processInfo.environment["PS5STREAM_FRAME_GENERATION"] == "1"
-        || UserDefaults.standard.bool(forKey: "frameGeneration")
     private var memoryGuardTripped = false
 
     /// Bounded rings keep a long run flat in memory; capacity covers about a minute at 60 fps.
@@ -266,6 +273,8 @@ final class RenderView: NSView {
         defaults.removeObject(forKey: "upscalingMode")
         defaults.removeObject(forKey: "targetResolution")
         defaults.removeObject(forKey: "rcasSharpness")
+        defaults.set(streamMode.lowLatency, forKey: "lowLatency")
+        defaults.set(streamMode.frameGeneration, forKey: "frameGeneration")
         frameInterpolator.onOutput = { [weak self] output in
             self?.enqueueInterpolated(output)
         }
@@ -281,7 +290,7 @@ final class RenderView: NSView {
                 self.enqueue(pixelBuffer, decodeAt: pts.seconds, trace: trace, isInterpolated: false)
             }
         }
-        if frameGeneration { _ = frameInterpolator.start() }
+        if effectiveFrameGeneration { _ = frameInterpolator.start() }
         let cacheAttributes: [CFString: Any] = [
             kCVMetalTextureCacheMaximumTextureAgeKey: 0.5
         ]
@@ -459,7 +468,6 @@ final class RenderView: NSView {
                     let hasPending = !self.pending.isEmpty
                     let resolution = self.outputResolution
                     let out = resolution.size
-                    let hdr = self.hdrActive
                     let generation = self.settingsGeneration
                     let can = self.cachedHasWindow
                     let paused = self.renderingPaused
@@ -601,13 +609,25 @@ final class RenderView: NSView {
     }
 
 
-    func setLowLatency(_ on: Bool) {
+    func setStreamMode(_ mode: StreamMode) {
         lock.lock()
-        guard on != lowLatency else { lock.unlock(); return }
-        lowLatency = on
+        guard mode != streamMode else { lock.unlock(); return }
         lock.unlock()
-        UserDefaults.standard.set(on, forKey: "lowLatency")
-        metalLayer.displaySyncEnabled = !on
+
+        if mode == .frameGeneration, !frameInterpolator.isActive {
+            guard frameInterpolator.start() else {
+                DispatchQueue.main.async { [weak self] in self?.onSettingsChanged?() }
+                return
+            }
+        }
+        lock.lock()
+        streamMode = mode
+        lock.unlock()
+        if mode != .frameGeneration { frameInterpolator.stop() }
+
+        UserDefaults.standard.set(mode.lowLatency, forKey: "lowLatency")
+        UserDefaults.standard.set(mode.frameGeneration, forKey: "frameGeneration")
+        metalLayer.displaySyncEnabled = !mode.lowLatency
         lock.lock()
         presentationGate.reset()
         nativeDrainState = NativeDrainPolicy.State()
@@ -617,29 +637,9 @@ final class RenderView: NSView {
         pending.removeAll(keepingCapacity: true)
         lowLatencyPacer.reset()
         lock.unlock()
-        if on { presentWake.signal() }
-        print("render: low latency \(on ? "on" : "off")")
-        onSettingsChanged?()
-    }
-
-    func setFrameGeneration(_ on: Bool) {
-        lock.lock()
-        guard on != frameGeneration else { lock.unlock(); return }
-        lock.unlock()
-        if on {
-            guard frameInterpolator.start() else {
-                DispatchQueue.main.async { [weak self] in self?.onSettingsChanged?() }
-                return
-            }
-        } else {
-            frameInterpolator.stop()
-        }
-        lock.lock()
-        frameGeneration = on
-        lock.unlock()
-        UserDefaults.standard.set(on, forKey: "frameGeneration")
         resetPipelineState()
-        print("render: frame generation \(on ? "on · 60→120 FPS" : "off")")
+        if mode == .lowLatency { presentWake.signal() }
+        print("render: mode \(mode.label)")
         onSettingsChanged?()
     }
     func setOutputResolution(_ resolution: OutputResolution) {
@@ -671,8 +671,7 @@ final class RenderView: NSView {
 
     func resetSettings() {
         setCleanup(SettingsDefaults.cleanup)
-        setLowLatency(SettingsDefaults.lowLatency)
-        setFrameGeneration(SettingsDefaults.frameGeneration)
+        setStreamMode(SettingsDefaults.streamMode)
         setOutputResolution(SettingsDefaults.outputResolution)
         setSharpness(SettingsDefaults.sharpness)
         setHUDEnabled(SettingsDefaults.hudEnabled)
@@ -747,10 +746,10 @@ final class RenderView: NSView {
             self.refreshEDRHeadroom(forceLog: on)
             print("render: HDR EDR \(on ? "on (extendedLinearITUR_2020, HDR10 metadata min=0.005 max=1000 opticalOutputScale=100)" : "off (SDR/sRGB)")")
             if on {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self = self] in
                     self?.refreshEDRHeadroom()
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self = self] in
                     self?.refreshEDRHeadroom()
                 }
             }
@@ -1715,7 +1714,8 @@ final class RenderView: NSView {
             : "Clear \(outputResolution.label) \(out.0)×\(out.1)"
         let hdr = hdrActive
         let frameGenActive = FrameGenerationPlan.isHUDActive(
-            enabled: frameGeneration, refreshHz: cachedMaxFPS, hdr: hdrActive)
+            frameGeneration: frameGeneration, lowLatency: lowLatency,
+            refreshHz: cachedMaxFPS, hdr: hdrActive)
         let fiMs = frameGenActive ? frameInterpolator.currentLatencyMs() : 0
         let pacerHoldNow = pacerHolds
         let pacerHoldDelta = pacerHoldNow - lastPacerHoldSample

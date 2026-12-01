@@ -41,11 +41,11 @@ let package = Package(
                     "\(chiaki)/build/third-party/libgf_complete.a",
                     "\(chiaki)/build/third-party/nanopb/libprotobuf-nanopb.a",
                     "\(chiaki)/build/third-party/curl/lib/libcurl.a",
-                    // Homebrew libraries are linked statically, so the app runs on Macs without Homebrew.
-                    "\(brew)/opt/openssl@3/lib/libssl.a", "\(brew)/opt/openssl@3/lib/libcrypto.a",
+                    // Static libraries are vendored or come from Homebrew, so the app runs on Macs without Homebrew.
+                    "\(root)/vendor/openssl/lib/libssl.a", "\(root)/vendor/openssl/lib/libcrypto.a",
                     "\(brew)/opt/opus/lib/libopus.a", "\(brew)/opt/json-c/lib/libjson-c.a",
-                    "\(brew)/opt/miniupnpc/lib/libminiupnpc.a", "\(brew)/opt/libevent/lib/libevent.a",
-                    "\(brew)/opt/libevent/lib/libevent_pthreads.a", "\(brew)/opt/libnghttp2/lib/libnghttp2.a",
+                    "\(root)/vendor/miniupnpc/lib/libminiupnpc.a", "\(root)/vendor/libevent/lib/libevent.a",
+                    "\(root)/vendor/libevent/lib/libevent_pthreads.a", "\(root)/vendor/libnghttp2/lib/libnghttp2.a",
                     "-lz",
                 ]),
                 .linkedFramework("SystemConfiguration"),

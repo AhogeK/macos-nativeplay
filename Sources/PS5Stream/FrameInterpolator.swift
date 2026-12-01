@@ -34,20 +34,18 @@ final class FrameInterpolator {
     private var destinationPool: CVPixelBufferPool?
     private var hdrOutputPool: CVPixelBufferPool?
     private var previousBuffer: CVPixelBuffer?
-    private var previousRawBuffer: CVPixelBuffer?
     private var previousPTS: CMTime?
     private var lastDecodeAt: CFTimeInterval = 0
+    private var hdrStaticBypass = false
     private var busy = false
     private var generation = 0
     private var active = false
     private var lastPairLogAt: CFTimeInterval = 0
     private(set) var lastLatencyMs: Double = 0
 
-    private var staticBypass = 0
-    private var lastStaticLogAt: CFTimeInterval = 0
     private var lastAttachmentLogAt: CFTimeInterval = 0
     private var queuedFrame: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval, receivedAt: CFTimeInterval)?
-    private var queuedPrevious: (buffer: CVPixelBuffer, raw: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval)?
+    private var queuedPrevious: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval)?
 
     private let width = 1920
     private let height = 1080
@@ -113,9 +111,9 @@ final class FrameInterpolator {
         self.sourcePool = sourcePool
         self.destinationPool = destinationPool
         self.previousBuffer = nil
-        self.previousRawBuffer = nil
         self.previousPTS = nil
         self.lastDecodeAt = 0
+        self.hdrStaticBypass = false
         self.busy = false
         self.generation += 1
         self.active = true
@@ -137,10 +135,8 @@ final class FrameInterpolator {
         }
         if busy {
             if let old = queuedFrame {
-                let previousProxy = adaptSourceLocked(old.buffer) ?? old.buffer
-                queuedPrevious = (previousProxy, old.buffer, old.pts, old.decodedAt)
-                previousBuffer = previousProxy
-                previousRawBuffer = old.buffer
+                queuedPrevious = (old.buffer, old.pts, old.decodedAt)
+                previousBuffer = old.buffer
                 previousPTS = old.pts
                 lastDecodeAt = old.decodedAt
                 queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt)
@@ -172,9 +168,9 @@ final class FrameInterpolator {
         queuedPrevious = nil
         generation += 1
         previousBuffer = nil
-        previousRawBuffer = nil
         previousPTS = nil
         lastDecodeAt = 0
+        hdrStaticBypass = false
         let processor = self.processor
         self.processor = nil
         self.config = nil
@@ -189,9 +185,9 @@ final class FrameInterpolator {
     func reset() {
         lock.lock()
         previousBuffer = nil
-        previousRawBuffer = nil
         previousPTS = nil
         lastDecodeAt = 0
+        hdrStaticBypass = false
         queuedFrame = nil
         queuedPrevious = nil
         busy = false
@@ -210,15 +206,16 @@ final class FrameInterpolator {
                          generation: Int) {
         lock.lock()
         let isCurrent = active && generation == self.generation
-        let previous = previousBuffer
-        let previousRawForUpshift = previousRawBuffer
+        let previousSnapshot = previousBuffer
         let previousPTS = self.previousPTS
         let gap = lastDecodeAt > 0 ? decodedAt - lastDecodeAt : 0
+        let wasStaticBypass = self.hdrStaticBypass
         lock.unlock()
         guard isCurrent else {
             finish(generation: generation)
             return
         }
+        let previous = previousSnapshot.flatMap { adaptSource($0) } ?? previousSnapshot
 
         let source = adaptSource(pixelBuffer)
         let sourceForCompare = source ?? pixelBuffer
@@ -226,9 +223,9 @@ final class FrameInterpolator {
         guard let previous else {
             lock.lock()
             previousBuffer = sourceForCompare
-            previousRawBuffer = pixelBuffer
             self.previousPTS = pts
             lastDecodeAt = decodedAt
+            self.hdrStaticBypass = false
             lock.unlock()
             onRealOnly?(pixelBuffer, pts, receivedAt)
             finish(generation: generation)
@@ -240,28 +237,18 @@ final class FrameInterpolator {
             previous: previousPTS?.seconds ?? decodedAt - gap,
             current: decodedAt,
             sad: sad)
+        let staticBypass = isHDRSource && FrameGenerationPlan.shouldBypassStaticHDR(
+            currentlyBypassed: wasStaticBypass, sad: sad)
+        lock.lock()
+        self.hdrStaticBypass = staticBypass
+        lock.unlock()
 
-        guard shouldInterpolate else {
+        guard shouldInterpolate, !staticBypass else {
             lock.lock()
             previousBuffer = sourceForCompare
-            previousRawBuffer = pixelBuffer
             self.previousPTS = pts
             lastDecodeAt = decodedAt
-            if sad < FrameGenerationPlan.minimumMotionThreshold {
-                staticBypass += 1
-            }
-            let staticBypassCount = staticBypass
-            let now = CACurrentMediaTime()
-            var logStaticBypass = false
-            if now - lastStaticLogAt > 5 {
-                lastStaticLogAt = now
-                staticBypass = 0
-                logStaticBypass = true
-            }
             lock.unlock()
-            if logStaticBypass {
-                print(String(format: "fi: static bypass %d (sad %.3f)", staticBypassCount, sad))
-            }
             onRealOnly?(pixelBuffer, pts, receivedAt)
             finish(generation: generation)
             return
@@ -269,7 +256,6 @@ final class FrameInterpolator {
 
         lock.lock()
         previousBuffer = sourceForCompare
-        previousRawBuffer = pixelBuffer
         self.previousPTS = pts
         lastDecodeAt = decodedAt
         lock.unlock()
@@ -307,8 +293,6 @@ final class FrameInterpolator {
             self.lock.lock()
             self.lastLatencyMs = ms
             let stillCurrent = self.active && generation == self.generation
-            let staticBypassCount = self.staticBypass
-            self.staticBypass = 0
             self.lock.unlock()
             self.onTiming?(ms)
             if error == nil, stillCurrent {
@@ -318,8 +302,7 @@ final class FrameInterpolator {
                 if isHDRSource {
                     if let hdrDestination = self.hdrOutputBuffer(),
                        FrameGenerationSource.upshiftPerceptualProxyToP010(
-                        src: destination, previousRaw: previousRawForUpshift,
-                        currentRaw: pixelBuffer, to: hdrDestination) {
+                        src: destination, to: hdrDestination) {
                         interpolated = hdrDestination
                         attachmentSource = pixelBuffer
                     } else {
@@ -339,8 +322,8 @@ final class FrameInterpolator {
                     let now = CACurrentMediaTime()
                     if now - self.lastPairLogAt > 5 {
                         self.lastPairLogAt = now
-                        print(String(format: "fi: interpolated %.2f ms (sad %.3f, attachments %@, staticBypass %d, hdr %d)",
-                                     ms, sad, attachmentsValid ? "ok" : "mismatch", staticBypassCount, isHDRSource ? 1 : 0))
+                        print(String(format: "fi: interpolated %.2f ms (sad %.3f, attachments %@, hdr %d)",
+                                     ms, sad, attachmentsValid ? "ok" : "mismatch", isHDRSource ? 1 : 0))
                     }
                     if attachmentsValid {
                         self.onOutput?(Output(interpolated: interpolated, real: pixelBuffer,
@@ -366,15 +349,16 @@ final class FrameInterpolator {
 
     private func finish(generation: Int) {
         var next: (CVPixelBuffer, CMTime, CFTimeInterval, CFTimeInterval)?
+        var previousToAdapt: CVPixelBuffer?
         lock.lock()
         if generation == self.generation {
             busy = false
             if let queuedFrame {
                 if let queuedPrevious {
                     previousBuffer = queuedPrevious.buffer
-                    previousRawBuffer = queuedPrevious.raw
                     previousPTS = queuedPrevious.pts
                     lastDecodeAt = queuedPrevious.decodedAt
+                    previousToAdapt = queuedPrevious.buffer
                     self.queuedPrevious = nil
                 }
                 next = queuedFrame
@@ -383,6 +367,16 @@ final class FrameInterpolator {
             }
         }
         lock.unlock()
+        if let previousToAdapt {
+            let adapted = adaptSource(previousToAdapt) ?? previousToAdapt
+            lock.lock()
+            // adaptSource may allocate/copy. The identity check prevents an older
+            // conversion from overwriting a newer previous frame installed by submit().
+            if generation == self.generation, previousBuffer === previousToAdapt {
+                previousBuffer = adapted
+            }
+            lock.unlock()
+        }
         if let next {
             queue.async { [weak self] in
                 self?.process(next.0, pts: next.1, decodedAt: next.2,
@@ -452,17 +446,10 @@ final class FrameInterpolator {
         return pixelBuffer
     }
 
-    /// The decoder already produces an IOSurface-backed 1920×1080 420v/x420 buffer. Copying
-    /// a matching 420v buffer through the source pool costs a full-frame memcpy on every submit,
-    /// so use it directly. HDR x420 frames are converted to the 8-bit perceptual proxy once,
-    /// while the original 10-bit buffer is retained separately for static restoration.
+    /// The decoder already produces an IOSurface-backed 1920×1080 420v/x420 buffer. A matching
+    /// 420v buffer is used directly; only HDR x420 needs conversion to the 8-bit perceptual proxy.
+    /// The `sourcePool` reference is snapshotted under the lock; allocation and conversion follow.
     private func adaptSource(_ source: CVPixelBuffer) -> CVPixelBuffer? {
-        lock.lock()
-        defer { lock.unlock() }
-        return adaptSourceLocked(source)
-    }
-
-    private func adaptSourceLocked(_ source: CVPixelBuffer) -> CVPixelBuffer? {
         let sourceFormat = UInt32(CVPixelBufferGetPixelFormatType(source))
         if sourceFormat == FrameGenerationSource.eightBit420v,
            CVPixelBufferGetWidth(source) == width,
@@ -470,10 +457,13 @@ final class FrameInterpolator {
            CVPixelBufferGetBytesPerRowOfPlane(source, 0) >= width {
             return source
         }
+        lock.lock()
+        let pool = sourcePool
+        lock.unlock()
         guard FrameGenerationSource.isSupported(sourceFormat),
               CVPixelBufferGetWidth(source) == width,
               CVPixelBufferGetHeight(source) == height,
-              let pool = sourcePool else { return nil }
+              let pool else { return nil }
         var pixelBuffer: CVPixelBuffer?
         let aux: [String: Any] = [
             kCVPixelBufferPoolAllocationThresholdKey as String: 8,

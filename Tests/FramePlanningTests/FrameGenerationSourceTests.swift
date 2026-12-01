@@ -110,8 +110,10 @@ final class FrameGenerationSourceTests: XCTestCase {
     }
 
     func testHUDDoesNotHideFrameGenerationInHDR() {
-        XCTAssertTrue(FrameGenerationPlan.isHUDActive(enabled: true, refreshHz: 120, hdr: true))
-        XCTAssertFalse(FrameGenerationPlan.isHUDActive(enabled: true, refreshHz: 60, hdr: true))
+        XCTAssertTrue(FrameGenerationPlan.isHUDActive(
+            frameGeneration: true, lowLatency: false, refreshHz: 120, hdr: true))
+        XCTAssertFalse(FrameGenerationPlan.isHUDActive(
+            frameGeneration: true, lowLatency: false, refreshHz: 60, hdr: true))
     }
 
     func testPerceptualProxyForwardTableIsMonotonicAndClamped() {
@@ -205,7 +207,7 @@ final class FrameGenerationSourceTests: XCTestCase {
         CVPixelBufferUnlockBaseAddress(proxy, [])
 
         XCTAssertTrue(FrameGenerationSource.upshiftPerceptualProxyToP010(
-            src: proxy, previousRaw: nil, currentRaw: nil, to: destination))
+            src: proxy, to: destination))
 
         let inverse = FrameGenerationSource.perceptualProxyToPQ10BitTable()
         CVPixelBufferLockBaseAddress(destination, .readOnly)
@@ -220,6 +222,56 @@ final class FrameGenerationSourceTests: XCTestCase {
         XCTAssertEqual(chroma?[0], UInt16(128) << 8)
     }
 
+    func testPureProxyUpshiftAppliesInverseLUTPerPixel() {
+        let width = 4
+        let height = 4
+        let forward = FrameGenerationSource.pq10BitToPerceptualProxyTable()
+        let inverse = FrameGenerationSource.perceptualProxyToPQ10BitTable()
+        guard let proxy = makePixelBuffer(width: width, height: height,
+                                          format: FrameGenerationSource.eightBit420v),
+              let destination = makePixelBuffer(width: width, height: height,
+                                                format: FrameGenerationSource.tenBit420v) else {
+            XCTFail("pixel buffer allocation failed")
+            return
+        }
+        fillUInt8Plane(proxy, plane: 0, samplesPerRow: width, rows: height) { x, _ in
+            x == 1 ? forward[700] : forward[100]
+        }
+        fillUInt8Plane(proxy, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 128 }
+
+        XCTAssertTrue(FrameGenerationSource.upshiftPerceptualProxyToP010(
+            src: proxy, to: destination))
+
+        let luma = readUInt16Plane(destination, plane: 0, samplesPerRow: width, rows: height)
+        XCTAssertEqual(luma[1], inverse[Int(forward[700])])
+        XCTAssertNotEqual(luma[1], inverse[Int(forward[100])])
+    }
+
+    func testPureProxyUpshiftKeepsInterleavedChromaSamplesIndependent() {
+        let width = 6
+        let height = 4
+        let samples: [UInt8] = [132, 134, 131, 128, 129, 133]
+        guard let proxy = makePixelBuffer(width: width, height: height,
+                                          format: FrameGenerationSource.eightBit420v),
+              let destination = makePixelBuffer(width: width, height: height,
+                                                format: FrameGenerationSource.tenBit420v) else {
+            XCTFail("pixel buffer allocation failed")
+            return
+        }
+        fillUInt8Plane(proxy, plane: 0, samplesPerRow: width, rows: height) { _, _ in 176 }
+        fillUInt8Plane(proxy, plane: 1, samplesPerRow: width, rows: height / 2) { x, _ in
+            samples[x % samples.count]
+        }
+
+        XCTAssertTrue(FrameGenerationSource.upshiftPerceptualProxyToP010(
+            src: proxy, to: destination))
+
+        let chroma = readUInt16Plane(destination, plane: 1,
+                                     samplesPerRow: width, rows: height / 2)
+        for x in 0..<width {
+            XCTAssertEqual(chroma[x], UInt16(samples[x]) << 8)
+        }
+    }
 
     private func makePixelBuffer(width: Int, height: Int, format: UInt32) -> CVPixelBuffer? {
         var buffer: CVPixelBuffer?
@@ -245,23 +297,6 @@ final class FrameGenerationSourceTests: XCTestCase {
         }
     }
 
-    private func fillUInt16Plane(_ buffer: CVPixelBuffer, plane: Int,
-                                 samplesPerRow: Int, rows: Int,
-                                 value: (Int, Int) -> UInt16) {
-        CVPixelBufferLockBaseAddress(buffer, [])
-        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-        guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, plane) else {
-            XCTFail("missing plane \(plane)")
-            return
-        }
-        let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane) / MemoryLayout<UInt16>.stride
-        let row = base.assumingMemoryBound(to: UInt16.self)
-        for y in 0..<rows {
-            let samples = row.advanced(by: y * stride)
-            for x in 0..<samplesPerRow { samples[x] = value(x, y) }
-        }
-    }
-
     private func readUInt16Plane(_ buffer: CVPixelBuffer, plane: Int,
                                  samplesPerRow: Int, rows: Int) -> [UInt16] {
         var result = [UInt16](repeating: 0, count: samplesPerRow * rows)
@@ -280,183 +315,4 @@ final class FrameGenerationSourceTests: XCTestCase {
         return result
     }
 
-    func testNativeRawStaticPixelsUseExactTenBitMean() {
-        let width = 32
-        let height = 8
-        guard let proxy = makePixelBuffer(width: width, height: height,
-                                          format: FrameGenerationSource.eightBit420v),
-              let previous = makePixelBuffer(width: width, height: height,
-                                             format: FrameGenerationSource.tenBit420v),
-              let current = makePixelBuffer(width: width, height: height,
-                                            format: FrameGenerationSource.tenBit420v),
-              let destination = makePixelBuffer(width: width, height: height,
-                                                format: FrameGenerationSource.tenBit420v) else {
-            XCTFail("pixel buffer allocation failed")
-            return
-        }
-        fillUInt8Plane(proxy, plane: 0, samplesPerRow: width, rows: height) { _, _ in 176 }
-        fillUInt8Plane(proxy, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 128 }
-        fillUInt16Plane(previous, plane: 0, samplesPerRow: width, rows: height) { _, _ in 600 << 6 }
-        fillUInt16Plane(current, plane: 0, samplesPerRow: width, rows: height) { _, _ in 604 << 6 }
-        fillUInt16Plane(previous, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 512 << 6 }
-        fillUInt16Plane(current, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 514 << 6 }
-
-        XCTAssertTrue(FrameGenerationSource.upshiftPerceptualProxyToP010(
-            src: proxy, previousRaw: previous, currentRaw: current, to: destination))
-
-        let luma = readUInt16Plane(destination, plane: 0, samplesPerRow: width, rows: height)
-        XCTAssertEqual(luma[0], 602 << 6)
-        XCTAssertEqual(luma[width - 1], 602 << 6)
-        let chroma = readUInt16Plane(destination, plane: 1, samplesPerRow: width, rows: height / 2)
-        XCTAssertEqual(chroma[0], 513 << 6)
-    }
-
-    func testNativeRawMotionPixelsSmoothQuantizationJitterButPreserveSharpEdges() {
-        let width = 32
-        let height = 16
-        let centerX = 16
-        let centerY = 8
-        let forward = FrameGenerationSource.pq10BitToPerceptualProxyTable()
-        let inverse = FrameGenerationSource.perceptualProxyToPQ10BitTable()
-        func proxyCode(_ code: Int) -> UInt8 { forward[code] }
-        func restoredCode(_ code: Int) -> Int { Int(inverse[Int(forward[code])] >> 6) }
-        guard let proxy = makePixelBuffer(width: width, height: height,
-                                          format: FrameGenerationSource.eightBit420v),
-              let previous = makePixelBuffer(width: width, height: height,
-                                             format: FrameGenerationSource.tenBit420v),
-              let current = makePixelBuffer(width: width, height: height,
-                                            format: FrameGenerationSource.tenBit420v),
-              let destination = makePixelBuffer(width: width, height: height,
-                                                format: FrameGenerationSource.tenBit420v) else {
-            XCTFail("pixel buffer allocation failed")
-            return
-        }
-
-        let proxyCenter = proxyCode(600)
-        let proxyJitter = proxyCode(604)
-        let proxyEdge = proxyCode(700)
-        fillUInt8Plane(proxy, plane: 0, samplesPerRow: width, rows: height) { x, y in
-            if x == centerX, y == centerY { return proxyCenter }
-            if y == centerY, x == centerX - 1 || x == centerX + 1 { return proxyJitter }
-            if x == centerX, y == centerY - 1 { return proxyJitter }
-            if x == centerX, y == centerY + 1 { return proxyEdge }
-            return proxyCenter
-        }
-        fillUInt8Plane(proxy, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 128 }
-        fillUInt16Plane(previous, plane: 0, samplesPerRow: width, rows: height) { _, _ in 500 << 6 }
-        fillUInt16Plane(current, plane: 0, samplesPerRow: width, rows: height) { _, _ in 700 << 6 }
-        fillUInt16Plane(previous, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 512 << 6 }
-        fillUInt16Plane(current, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 512 << 6 }
-
-        XCTAssertTrue(FrameGenerationSource.upshiftPerceptualProxyToP010(
-            src: proxy, previousRaw: previous, currentRaw: current, to: destination))
-
-        let luma = readUInt16Plane(destination, plane: 0, samplesPerRow: width, rows: height)
-        let center = Int(luma[centerY * width + centerX] >> 6)
-        let border = Int(luma[centerY * width] >> 6)
-        let jitter = restoredCode(604)
-        let expected = (restoredCode(600) + jitter + jitter + jitter + 2) / 4
-        XCTAssertEqual(center, expected)
-        XCTAssertEqual(border, restoredCode(600))
-        XCTAssertLessThan(center, restoredCode(700) - 30)
-    }
-
-    func testNativeRawFallbackUsesInverseLUTWithoutRawFrames() {
-        let width = 2
-        let height = 2
-        guard let proxy = makePixelBuffer(width: width, height: height,
-                                          format: FrameGenerationSource.eightBit420v),
-              let destination = makePixelBuffer(width: width, height: height,
-                                                format: FrameGenerationSource.tenBit420v) else {
-            XCTFail("pixel buffer allocation failed")
-            return
-        }
-        fillUInt8Plane(proxy, plane: 0, samplesPerRow: width, rows: height) { _, _ in 176 }
-        fillUInt8Plane(proxy, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 128 }
-
-        XCTAssertTrue(FrameGenerationSource.upshiftPerceptualProxyToP010(
-            src: proxy, previousRaw: nil, currentRaw: nil, to: destination))
-
-        let inverse = FrameGenerationSource.perceptualProxyToPQ10BitTable()
-        let luma = readUInt16Plane(destination, plane: 0, samplesPerRow: width, rows: height)
-        XCTAssertEqual(luma[0], inverse[176])
-    }
-
-    func testNativeRawBlendAtDeltaTwelveUsesFiftyPercentMix() {
-        let width = 32
-        let height = 8
-        let centerX = 16
-        let centerY = 4
-        let forward = FrameGenerationSource.pq10BitToPerceptualProxyTable()
-        let inverse = FrameGenerationSource.perceptualProxyToPQ10BitTable()
-        let proxyByte = forward[620]
-        let vtCode = Int(inverse[Int(proxyByte)] >> 6)
-        guard let proxy = makePixelBuffer(width: width, height: height,
-                                          format: FrameGenerationSource.eightBit420v),
-              let previous = makePixelBuffer(width: width, height: height,
-                                             format: FrameGenerationSource.tenBit420v),
-              let current = makePixelBuffer(width: width, height: height,
-                                            format: FrameGenerationSource.tenBit420v),
-              let destination = makePixelBuffer(width: width, height: height,
-                                                format: FrameGenerationSource.tenBit420v) else {
-            XCTFail("pixel buffer allocation failed")
-            return
-        }
-        fillUInt8Plane(proxy, plane: 0, samplesPerRow: width, rows: height) { _, _ in proxyByte }
-        fillUInt8Plane(proxy, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 128 }
-        fillUInt16Plane(previous, plane: 0, samplesPerRow: width, rows: height) { _, _ in 600 << 6 }
-        fillUInt16Plane(current, plane: 0, samplesPerRow: width, rows: height) { _, _ in 612 << 6 }
-        fillUInt16Plane(previous, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 512 << 6 }
-        fillUInt16Plane(current, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 512 << 6 }
-
-        XCTAssertTrue(FrameGenerationSource.upshiftPerceptualProxyToP010(
-            src: proxy, previousRaw: previous, currentRaw: current, to: destination))
-
-        let nativeMean = (600 + 612 + 1) >> 1
-        let weight = 12 - 4
-        let expected = ((nativeMean * (16 - weight) + vtCode * weight + 8) >> 4) << 6
-        let luma = readUInt16Plane(destination, plane: 0, samplesPerRow: width, rows: height)
-        XCTAssertEqual(luma[centerY * width + centerX], UInt16(expected))
-        XCTAssertEqual(luma[0], UInt16(expected))
-    }
-
-    func testNativeRawChromaMotionDequantizesAndSmoothsEightBitSteps() {
-        let width = 32
-        let height = 16
-        let centerX = 16
-        let centerY = 4
-        let center: UInt8 = 132
-        let forward = FrameGenerationSource.pq10BitToPerceptualProxyTable()
-        guard let proxy = makePixelBuffer(width: width, height: height,
-                                          format: FrameGenerationSource.eightBit420v),
-              let previous = makePixelBuffer(width: width, height: height,
-                                             format: FrameGenerationSource.tenBit420v),
-              let current = makePixelBuffer(width: width, height: height,
-                                            format: FrameGenerationSource.tenBit420v),
-              let destination = makePixelBuffer(width: width, height: height,
-                                                format: FrameGenerationSource.tenBit420v) else {
-            XCTFail("pixel buffer allocation failed")
-            return
-        }
-        fillUInt8Plane(proxy, plane: 0, samplesPerRow: width, rows: height) { _, _ in forward[600] }
-        fillUInt8Plane(proxy, plane: 1, samplesPerRow: width, rows: height / 2) { x, y in
-            if x == centerX, y == centerY { return center }
-            if x == centerX - 1 || x == centerX + 1 { return 134 }
-            if x == centerX, y == centerY - 1 || y == centerY + 1 { return 131 }
-            return center
-        }
-        fillUInt16Plane(previous, plane: 0, samplesPerRow: width, rows: height) { _, _ in 600 << 6 }
-        fillUInt16Plane(current, plane: 0, samplesPerRow: width, rows: height) { _, _ in 600 << 6 }
-        fillUInt16Plane(previous, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 500 << 6 }
-        fillUInt16Plane(current, plane: 1, samplesPerRow: width, rows: height / 2) { _, _ in 524 << 6 }
-
-        XCTAssertTrue(FrameGenerationSource.upshiftPerceptualProxyToP010(
-            src: proxy, previousRaw: previous, currentRaw: current, to: destination))
-
-        let centerCode = Int(center) << 2
-        let expected = (centerCode + 536 + 536 + 524 + 524 + 2) / 5
-        let chroma = readUInt16Plane(destination, plane: 1, samplesPerRow: width, rows: height / 2)
-        XCTAssertEqual(chroma[centerY * width + centerX], UInt16(expected << 6))
-        XCTAssertNotEqual(chroma[centerY * width + centerX], UInt16(center) << 8)
-    }
 }
