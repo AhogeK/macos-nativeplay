@@ -10,11 +10,3 @@ samples/
 
 .DS_Store
 
-# Neural grade training environment, data and model cache (Tools/relight)
-Tools/relight/.venv/
-Tools/relight/data/
-# Local historical review archives, not part of the tracked report index
-.omp/report/local/
-
-# Large report screenshots; keep the markdown and regenerate images locally
-.omp/report/**/clear-metal/
