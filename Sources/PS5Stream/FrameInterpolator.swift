@@ -7,10 +7,11 @@ import QuartzCore
 
 /// Optional 60→120 Hz frame generation through VideoToolbox's low-latency frame interpolator.
 ///
-/// Input is one 1080p NV12 frame every 16.67 ms. The interpolator produces the missing
-/// `T(n-0.5)` picture and the renderer presents `[T(n-0.5), T(n)]` on successive display beats.
-/// The class owns the VideoToolbox session and the aligned pools; the renderer only sees an
-/// `Output` pair and never touches VideoToolbox on the decode thread.
+/// Input is one 1080p 8-bit NV12 or 10-bit x420 frame every 16.67 ms. The interpolator
+/// produces the missing `T(n-0.5)` picture and the renderer presents `[T(n-0.5), T(n)]`
+/// on successive display beats. The class owns the VideoToolbox session and the aligned
+/// pools; the renderer only sees an `Output` pair and never touches VideoToolbox on the
+/// decode thread.
 final class FrameInterpolator {
     struct Output {
         let interpolated: CVPixelBuffer
@@ -18,6 +19,7 @@ final class FrameInterpolator {
         let interpolatedPTS: CMTime
         let realPTS: CMTime
         let realReceivedAt: CFTimeInterval
+        let isInterpolated: Bool
     }
 
     var onOutput: ((Output) -> Void)?
@@ -30,7 +32,9 @@ final class FrameInterpolator {
     private var config: VTLowLatencyFrameInterpolationConfiguration?
     private var sourcePool: CVPixelBufferPool?
     private var destinationPool: CVPixelBufferPool?
+    private var hdrOutputPool: CVPixelBufferPool?
     private var previousBuffer: CVPixelBuffer?
+    private var previousRawBuffer: CVPixelBuffer?
     private var previousPTS: CMTime?
     private var lastDecodeAt: CFTimeInterval = 0
     private var busy = false
@@ -38,12 +42,15 @@ final class FrameInterpolator {
     private var active = false
     private var lastPairLogAt: CFTimeInterval = 0
     private(set) var lastLatencyMs: Double = 0
+
+    private var staticBypass = 0
+    private var lastStaticLogAt: CFTimeInterval = 0
+    private var lastAttachmentLogAt: CFTimeInterval = 0
     private var queuedFrame: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval, receivedAt: CFTimeInterval)?
-    private var queuedPrevious: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval)?
+    private var queuedPrevious: (buffer: CVPixelBuffer, raw: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval)?
 
     private let width = 1920
     private let height = 1080
-    private let format = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
 
     var isActive: Bool {
         lock.lock()
@@ -61,7 +68,7 @@ final class FrameInterpolator {
         isActive
             && CVPixelBufferGetWidth(pixelBuffer) == width
             && CVPixelBufferGetHeight(pixelBuffer) == height
-            && CVPixelBufferGetPixelFormatType(pixelBuffer) == format
+            && FrameGenerationSource.isSupported(UInt32(CVPixelBufferGetPixelFormatType(pixelBuffer)))
     }
 
     @discardableResult
@@ -106,6 +113,7 @@ final class FrameInterpolator {
         self.sourcePool = sourcePool
         self.destinationPool = destinationPool
         self.previousBuffer = nil
+        self.previousRawBuffer = nil
         self.previousPTS = nil
         self.lastDecodeAt = 0
         self.busy = false
@@ -129,8 +137,10 @@ final class FrameInterpolator {
         }
         if busy {
             if let old = queuedFrame {
-                queuedPrevious = (old.buffer, old.pts, old.decodedAt)
-                previousBuffer = old.buffer
+                let previousProxy = adaptSourceLocked(old.buffer) ?? old.buffer
+                queuedPrevious = (previousProxy, old.buffer, old.pts, old.decodedAt)
+                previousBuffer = previousProxy
+                previousRawBuffer = old.buffer
                 previousPTS = old.pts
                 lastDecodeAt = old.decodedAt
                 queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt)
@@ -162,22 +172,37 @@ final class FrameInterpolator {
         queuedPrevious = nil
         generation += 1
         previousBuffer = nil
+        previousRawBuffer = nil
         previousPTS = nil
         lastDecodeAt = 0
         let processor = self.processor
         self.processor = nil
         self.config = nil
         self.sourcePool = nil
+        self.hdrOutputPool = nil
         self.destinationPool = nil
         lock.unlock()
         processor?.endSession()
         print("fi: session stopped")
     }
 
+    func reset() {
+        lock.lock()
+        previousBuffer = nil
+        previousRawBuffer = nil
+        previousPTS = nil
+        lastDecodeAt = 0
+        queuedFrame = nil
+        queuedPrevious = nil
+        busy = false
+        generation += 1
+        lock.unlock()
+    }
+
     private func canAcceptLocked(_ pixelBuffer: CVPixelBuffer) -> Bool {
         CVPixelBufferGetWidth(pixelBuffer) == width
             && CVPixelBufferGetHeight(pixelBuffer) == height
-            && CVPixelBufferGetPixelFormatType(pixelBuffer) == format
+            && FrameGenerationSource.isSupported(UInt32(CVPixelBufferGetPixelFormatType(pixelBuffer)))
     }
 
     private func process(_ pixelBuffer: CVPixelBuffer, pts: CMTime,
@@ -186,6 +211,7 @@ final class FrameInterpolator {
         lock.lock()
         let isCurrent = active && generation == self.generation
         let previous = previousBuffer
+        let previousRawForUpshift = previousRawBuffer
         let previousPTS = self.previousPTS
         let gap = lastDecodeAt > 0 ? decodedAt - lastDecodeAt : 0
         lock.unlock()
@@ -196,33 +222,61 @@ final class FrameInterpolator {
 
         let source = adaptSource(pixelBuffer)
         let sourceForCompare = source ?? pixelBuffer
+        let isHDRSource = UInt32(CVPixelBufferGetPixelFormatType(pixelBuffer)) == FrameGenerationSource.tenBit420v
         guard let previous else {
             lock.lock()
             previousBuffer = sourceForCompare
+            previousRawBuffer = pixelBuffer
             self.previousPTS = pts
             lastDecodeAt = decodedAt
             lock.unlock()
-            onRealOnly?(sourceForCompare, pts, receivedAt)
+            onRealOnly?(pixelBuffer, pts, receivedAt)
+            finish(generation: generation)
+            return
+        }
+
+        let sad = lumaSAD(previous, sourceForCompare)
+        let shouldInterpolate = FrameGenerationPlan.shouldInterpolate(
+            previous: previousPTS?.seconds ?? decodedAt - gap,
+            current: decodedAt,
+            sad: sad)
+
+        guard shouldInterpolate else {
+            lock.lock()
+            previousBuffer = sourceForCompare
+            previousRawBuffer = pixelBuffer
+            self.previousPTS = pts
+            lastDecodeAt = decodedAt
+            if sad < FrameGenerationPlan.minimumMotionThreshold {
+                staticBypass += 1
+            }
+            let staticBypassCount = staticBypass
+            let now = CACurrentMediaTime()
+            var logStaticBypass = false
+            if now - lastStaticLogAt > 5 {
+                lastStaticLogAt = now
+                staticBypass = 0
+                logStaticBypass = true
+            }
+            lock.unlock()
+            if logStaticBypass {
+                print(String(format: "fi: static bypass %d (sad %.3f)", staticBypassCount, sad))
+            }
+            onRealOnly?(pixelBuffer, pts, receivedAt)
             finish(generation: generation)
             return
         }
 
         lock.lock()
         previousBuffer = sourceForCompare
+        previousRawBuffer = pixelBuffer
         self.previousPTS = pts
         lastDecodeAt = decodedAt
         lock.unlock()
 
-        let sad = lumaSAD(previous, sourceForCompare)
-        guard FrameGenerationPlan.shouldInterpolate(previous: previousPTS?.seconds ?? decodedAt - gap,
-                                                     current: decodedAt,
-                                                     sad: sad) else {
-            onRealOnly?(sourceForCompare, pts, receivedAt)
-            finish(generation: generation)
-            return
-        }
+
         guard let destination = destinationBuffer() else {
-            onRealOnly?(sourceForCompare, pts, receivedAt)
+            onRealOnly?(pixelBuffer, pts, receivedAt)
             finish(generation: generation)
             return
         }
@@ -241,7 +295,7 @@ final class FrameInterpolator {
                 interpolationPhase: [0.5],
                 destinationFrames: [destinationFrame]),
               let processor = currentProcessor() else {
-            onRealOnly?(sourceForCompare, pts, receivedAt)
+            onRealOnly?(pixelBuffer, pts, receivedAt)
             finish(generation: generation)
             return
         }
@@ -253,21 +307,52 @@ final class FrameInterpolator {
             self.lock.lock()
             self.lastLatencyMs = ms
             let stillCurrent = self.active && generation == self.generation
+            let staticBypassCount = self.staticBypass
+            self.staticBypass = 0
             self.lock.unlock()
             self.onTiming?(ms)
             if error == nil, stillCurrent {
-                self.copyAttachments(from: sourceForCompare, to: destination)
-                let now = CACurrentMediaTime()
-                if now - self.lastPairLogAt > 5 {
-                    self.lastPairLogAt = now
-                    print(String(format: "fi: interpolated %.2f ms (sad %.3f)", ms, sad))
+                var interpolated = destination
+                var attachmentSource = sourceForCompare
+                var upshiftFailed = false
+                if isHDRSource {
+                    if let hdrDestination = self.hdrOutputBuffer(),
+                       FrameGenerationSource.upshiftPerceptualProxyToP010(
+                        src: destination, previousRaw: previousRawForUpshift,
+                        currentRaw: pixelBuffer, to: hdrDestination) {
+                        interpolated = hdrDestination
+                        attachmentSource = pixelBuffer
+                    } else {
+                        upshiftFailed = true
+                    }
                 }
-                self.onOutput?(Output(interpolated: destination, real: sourceForCompare,
-                                      interpolatedPTS: destinationPTS, realPTS: pts,
-                                      realReceivedAt: receivedAt))
+                if upshiftFailed {
+                    self.copyAttachments(from: sourceForCompare, to: destination)
+                    self.onRealOnly?(pixelBuffer, pts, receivedAt)
+                } else {
+                    self.copyAttachments(from: attachmentSource, to: interpolated)
+                    let attachmentsValid = self.colorAttachmentsMatch(attachmentSource, interpolated)
+                    if !attachmentsValid && CACurrentMediaTime() - self.lastAttachmentLogAt > 5 {
+                        self.lastAttachmentLogAt = CACurrentMediaTime()
+                        print("fi: warning: VT output colour attachments differ from source")
+                    }
+                    let now = CACurrentMediaTime()
+                    if now - self.lastPairLogAt > 5 {
+                        self.lastPairLogAt = now
+                        print(String(format: "fi: interpolated %.2f ms (sad %.3f, attachments %@, staticBypass %d, hdr %d)",
+                                     ms, sad, attachmentsValid ? "ok" : "mismatch", staticBypassCount, isHDRSource ? 1 : 0))
+                    }
+                    if attachmentsValid {
+                        self.onOutput?(Output(interpolated: interpolated, real: pixelBuffer,
+                                              interpolatedPTS: destinationPTS, realPTS: pts,
+                                              realReceivedAt: receivedAt, isInterpolated: true))
+                    } else {
+                        self.onRealOnly?(pixelBuffer, pts, receivedAt)
+                    }
+                }
             } else {
                 if let error { print("fi: process failed: \(error)") }
-                self.onRealOnly?(sourceForCompare, pts, receivedAt)
+                self.onRealOnly?(pixelBuffer, pts, receivedAt)
             }
             self.finish(generation: generation)
         }
@@ -287,6 +372,7 @@ final class FrameInterpolator {
             if let queuedFrame {
                 if let queuedPrevious {
                     previousBuffer = queuedPrevious.buffer
+                    previousRawBuffer = queuedPrevious.raw
                     previousPTS = queuedPrevious.pts
                     lastDecodeAt = queuedPrevious.decodedAt
                     self.queuedPrevious = nil
@@ -340,19 +426,20 @@ final class FrameInterpolator {
         return pixelBuffer
     }
 
-    /// The decoder already produces an IOSurface-backed 1920×1080 420v buffer. Copying it
-    /// through the source pool costs a full-frame memcpy on every submit, so use it directly
-    /// when it has the advertised geometry/format; the destination pool still supplies the
-    /// hardware-aligned output buffer that must be 1088-row padded.
-    private func adaptSource(_ source: CVPixelBuffer) -> CVPixelBuffer? {
-        if CVPixelBufferGetPixelFormatType(source) == format,
-           CVPixelBufferGetWidth(source) == width,
-           CVPixelBufferGetHeight(source) == height,
-           CVPixelBufferGetBytesPerRowOfPlane(source, 0) >= width {
-            return source
-        }
+    /// 10-bit `x420` output for HDR interpolation. The VT destination is an 8-bit perceptual
+    /// proxy; the interpolated picture is upshifted back to native P010 before Renderer.
+    private func hdrOutputBuffer() -> CVPixelBuffer? {
         lock.lock()
-        let pool = sourcePool
+        if hdrOutputPool == nil {
+            let attributes: [String: Any] = [
+                kCVPixelBufferWidthKey as String: width,
+                kCVPixelBufferHeightKey as String: height,
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+            ]
+            hdrOutputPool = makePool(attributes, label: "hdr output")
+        }
+        let pool = hdrOutputPool
         lock.unlock()
         guard let pool else { return nil }
         var pixelBuffer: CVPixelBuffer?
@@ -361,15 +448,88 @@ final class FrameInterpolator {
         ]
         let result = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(
             kCFAllocatorDefault, pool, aux as CFDictionary, &pixelBuffer)
+        guard result == kCVReturnSuccess else { return nil }
+        return pixelBuffer
+    }
+
+    /// The decoder already produces an IOSurface-backed 1920×1080 420v/x420 buffer. Copying
+    /// a matching 420v buffer through the source pool costs a full-frame memcpy on every submit,
+    /// so use it directly. HDR x420 frames are converted to the 8-bit perceptual proxy once,
+    /// while the original 10-bit buffer is retained separately for static restoration.
+    private func adaptSource(_ source: CVPixelBuffer) -> CVPixelBuffer? {
+        lock.lock()
+        defer { lock.unlock() }
+        return adaptSourceLocked(source)
+    }
+
+    private func adaptSourceLocked(_ source: CVPixelBuffer) -> CVPixelBuffer? {
+        let sourceFormat = UInt32(CVPixelBufferGetPixelFormatType(source))
+        if sourceFormat == FrameGenerationSource.eightBit420v,
+           CVPixelBufferGetWidth(source) == width,
+           CVPixelBufferGetHeight(source) == height,
+           CVPixelBufferGetBytesPerRowOfPlane(source, 0) >= width {
+            return source
+        }
+        guard FrameGenerationSource.isSupported(sourceFormat),
+              CVPixelBufferGetWidth(source) == width,
+              CVPixelBufferGetHeight(source) == height,
+              let pool = sourcePool else { return nil }
+        var pixelBuffer: CVPixelBuffer?
+        let aux: [String: Any] = [
+            kCVPixelBufferPoolAllocationThresholdKey as String: 8,
+        ]
+        let result = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(
+            kCFAllocatorDefault, pool, aux as CFDictionary, &pixelBuffer)
         guard result == kCVReturnSuccess, let pixelBuffer else { return nil }
-        guard copy420(source, to: pixelBuffer) else { return nil }
+        let converted: Bool
+        if FrameGenerationSource.needsDownshift(sourceFormat) {
+            converted = downshiftTenBit420v(source, to: pixelBuffer)
+        } else {
+            converted = copy420(source, to: pixelBuffer)
+        }
+        guard converted else { return nil }
         copyAttachments(from: source, to: pixelBuffer)
         return pixelBuffer
     }
 
+    private func downshiftTenBit420v(_ source: CVPixelBuffer, to destination: CVPixelBuffer) -> Bool {
+        let sourceFormat = UInt32(CVPixelBufferGetPixelFormatType(source))
+        let destinationFormat = UInt32(CVPixelBufferGetPixelFormatType(destination))
+        guard FrameGenerationSource.needsDownshift(sourceFormat),
+              destinationFormat == FrameGenerationSource.eightBit420v else { return false }
+        CVPixelBufferLockBaseAddress(source, .readOnly)
+        CVPixelBufferLockBaseAddress(destination, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(destination, [])
+            CVPixelBufferUnlockBaseAddress(source, .readOnly)
+        }
+        for plane in 0..<2 {
+            guard let src = CVPixelBufferGetBaseAddressOfPlane(source, plane),
+                  let dst = CVPixelBufferGetBaseAddressOfPlane(destination, plane) else { return false }
+            let samplesPerRow = FrameGenerationSource.p010SamplesPerRow(plane: plane, width: width)
+            let rows = FrameGenerationSource.p010Rows(plane: plane, height: height)
+            let srcStride = CVPixelBufferGetBytesPerRowOfPlane(source, plane)
+            let dstStride = CVPixelBufferGetBytesPerRowOfPlane(destination, plane)
+            // HDR luma uses the perceptual proxy so VT sees gamma-like contrast. Chroma keeps
+            // the old rounded SIMD conversion.
+            let ok = plane == 0
+                ? FrameGenerationSource.downshiftP010LumaToPerceptualProxy(
+                    src: src, srcStride: srcStride,
+                    dst: dst, dstStride: dstStride,
+                    width: samplesPerRow, height: rows)
+                : FrameGenerationSource.downshiftP010Plane(
+                    src: src, srcStride: srcStride,
+                    dst: dst, dstStride: dstStride,
+                    width: samplesPerRow, height: rows)
+            guard ok else { return false }
+        }
+        return true
+    }
+
     private func copy420(_ source: CVPixelBuffer, to destination: CVPixelBuffer) -> Bool {
-        guard CVPixelBufferGetPixelFormatType(source) == format,
-              CVPixelBufferGetPixelFormatType(destination) == format else { return false }
+        let proxyFormat = UInt32(FrameGenerationSource.eightBit420v)
+        guard CVPixelBufferGetPixelFormatType(source) == proxyFormat,
+              CVPixelBufferGetPixelFormatType(destination) == proxyFormat else { return false }
         CVPixelBufferLockBaseAddress(source, .readOnly)
         CVPixelBufferLockBaseAddress(destination, [])
         defer {
@@ -391,24 +551,37 @@ final class FrameInterpolator {
     }
 
     private func copyAttachments(from source: CVPixelBuffer, to destination: CVPixelBuffer) {
-        let keys: [CFString] = [
-            kCVImageBufferYCbCrMatrixKey,
-            kCVImageBufferTransferFunctionKey,
-            kCVImageBufferColorPrimariesKey,
-            kCVImageBufferChromaLocationTopFieldKey,
-        ]
-        for key in keys {
+        for key in Self.colorAttachmentKeys {
             if let value = CVBufferCopyAttachment(source, key, nil) {
                 CVBufferSetAttachment(destination, key, value, .shouldPropagate)
             }
         }
     }
 
+    private func colorAttachmentsMatch(_ source: CVPixelBuffer, _ destination: CVPixelBuffer) -> Bool {
+        for key in Self.colorAttachmentKeys {
+            let lhs = CVBufferCopyAttachment(source, key, nil)
+            let rhs = CVBufferCopyAttachment(destination, key, nil)
+            if (lhs == nil) != (rhs == nil) { return false }
+            if let lhs, let rhs, !CFEqual(lhs, rhs) { return false }
+        }
+        return true
+    }
+
+    private static let colorAttachmentKeys: [CFString] = [
+        kCVImageBufferYCbCrMatrixKey,
+        kCVImageBufferTransferFunctionKey,
+        kCVImageBufferColorPrimariesKey,
+        kCVImageBufferChromaLocationTopFieldKey,
+        kCVImageBufferMasteringDisplayColorVolumeKey,
+        kCVImageBufferContentLightLevelInfoKey,
+    ]
+
     private func lumaSAD(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> Double {
         guard CVPixelBufferGetWidth(a) == width, CVPixelBufferGetHeight(a) == height,
               CVPixelBufferGetWidth(b) == width, CVPixelBufferGetHeight(b) == height,
-              CVPixelBufferGetPixelFormatType(a) == format,
-              CVPixelBufferGetPixelFormatType(b) == format else { return 1 }
+              CVPixelBufferGetPixelFormatType(a) == FrameGenerationSource.eightBit420v,
+              CVPixelBufferGetPixelFormatType(b) == FrameGenerationSource.eightBit420v else { return 1 }
         CVPixelBufferLockBaseAddress(a, .readOnly)
         CVPixelBufferLockBaseAddress(b, .readOnly)
         defer {

@@ -45,3 +45,12 @@
 | 2026-12-01 | HDR 绿边修复完整代码报告：PQ 域单转换、色度局部钳位、Apple HDR10 metadata、x420 raw 诊断与全部 diff | `.omp/report/2026-12-01/hdr-green-edge-pq-domain-full-diff.md` |
 | 2026-12-01 | HDR 只读证据：回退 pqNorm、fitfrag/10-bit/exactCopy 完整源码、SDR/HDR A/B 日志与本机环境 | `.omp/report/2026-12-01/hdr-readonly-evidence.md` |
 | 2026-12-01 | HDR drawable 1× 回归修复：强制 Retina geometry、固定 HDR10 metadata 1000、R★ 区域采样与同几何 A/B | `.omp/report/2026-12-01/hdr-drawable-scale-fix-evidence.md` |
+| 2026-12-01 | HDR 帧生成首次实机失败：完整实现总结与全部未提交 diff | `.omp/report/2026-12-01/hdr-frame-generation-failure-summary.md` |
+| 2026-12-01 | HDR 帧生成色度平面修复：Plane 1 交错 CbCr 全行宽、scratch 容量、回归测试与完整 diff | `.omp/report/2026-12-01/hdr-frame-generation-chroma-plane-fix.md` |
+| 2026-12-01 | HDR 帧生成静帧旁路修复：SAD 下限 0.002、10-bit 原生双拍、staticBypass 日志与完整 diff | `.omp/report/2026-12-01/hdr-frame-generation-static-bypass-fix.md` |
+| 2026-12-01 | HDR 帧生成 SIMD 转换与旁路状态修复：去掉 128KB LUT/scratch、bypass 分支同步历史帧与完整 diff | `.omp/report/2026-12-01/hdr-frame-generation-simd-bypass-fix.md` |
+| 2026-12-01 | HDR 帧生成感知代理 LUT：10-bit PQ ↔ 8-bit Gamma proxy 全链路、测试/打包结果与完整代码 diff | `.omp/report/2026-12-01/hdr-frame-generation-perceptual-proxy-full-diff.md` |
+| 2026-12-01 | HDR 帧生成感知代理修正：有理 PQ 肩部、纸白对齐与 VT-only SIMD 微反差恢复，含完整源码 | `.omp/report/2026-12-01/hdr-frame-generation-rational-proxy-microcontrast.md` |
+| 2026-12-01 | HDR 帧生成平滑代理：移除 8-bit 微反差、k=1.1 有理肩部、纸白零误差与完整源码 | `.omp/report/2026-12-01/hdr-frame-generation-k11-smooth-proxy.md` |
+| 2026-12-01 | HDR 帧生成原生 10-bit 静态锁定与运动反量化：VT-only raw 恢复、三文件完整源码与 diff、测试/打包结果 | `.omp/report/2026-12-01/hdr-frame-generation-native-raw-fidelity-fix.md` |
+| 2026-12-01 | HDR 帧生成白字脏斑收敛：4–20 平滑混合、色度保边去量化、合成帧锐度 30%、完整源码与 diff | `.omp/report/2026-12-01/hdr-frame-generation-cleanliness-convergence.md` |

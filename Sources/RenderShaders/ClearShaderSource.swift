@@ -1,6 +1,6 @@
-/// Clear path: linear-light single-pass Lanczos reconstruction, 4-tap chroma
-/// upsampling, and a light output-grid RCAS. Kept separate from the legacy
-/// shader so Off/Crisp keep their existing color contracts.
+/// Clear path: linear-light single-pass Lanczos reconstruction and 4-tap chroma upsampling.
+/// Native mode copies the same colour-converted 1080p result unchanged; EnhancementProbe
+/// retains the legacy shaders separately for offline comparisons.
 public let clearShaderSource = """
 struct ClearUniforms {
     float3x3 m;
@@ -185,6 +185,7 @@ fragment float4 clearfrag(VOut in [[stage_in]],
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float2 cuv = in.uv + float2(u.chroma.x / float(chroma.get_width()), 0.0);
     float2 cr = chromaBicubic(chroma, luma, in.uv, cuv, u.hdr);
+    if (u.chroma.y > 0.5) { cr = float2(0.5); }
     float3 ycc = float3(luma.sample(s, in.uv).r, cr.r, cr.g) * u.scale - u.offset;
     float3 rgb = clamp(u.m * ycc, 0.0, 1.0);
     if (u.hdr > 0.5) { return float4(rgb, 1.0); }
@@ -196,33 +197,6 @@ fragment float4 clearfrag(VOut in [[stage_in]],
                         forward[clamp(uint(rgb.g * 4095.0), 0u, 4095u)],
                         forward[clamp(uint(rgb.b * 4095.0), 0u, 4095u)]);
     return float4(lin, 1.0);
-}
-// Both SDR and HDR clear outputs stay in their perceptual encoded domain
-// (BT.1886 / PQ [0, 1]) until the final fit pass.
-fragment float4 clearfragEncoded(VOut in [[stage_in]],
-                                 texture2d<float> luma [[texture(0)]],
-                                 texture2d<float> chroma [[texture(1)]],
-                                 constant ClearUniforms &u [[buffer(0)]],
-                                 constant float *forward [[buffer(1)]],
-                                 constant float *transfer [[buffer(2)]]) {
-    constexpr sampler s(filter::linear, address::clamp_to_edge);
-    float2 cuv = in.uv + float2(u.chroma.x / float(chroma.get_width()), 0.0);
-    float2 cr = chromaBicubic(chroma, luma, in.uv, cuv, u.hdr);
-    float3 ycc = float3(luma.sample(s, in.uv).r, cr.r, cr.g) * u.scale - u.offset;
-    float3 encoded = clamp(u.m * ycc, 0.0, 1.0);
-    if (u.hdr > 0.5) { return float4(encoded, 1.0); }
-    float3 rgb = clamp(encoded, 0.0, 1.0);
-    if (u.cleanup > 0.5) {
-        rgb = debandRGB(luma, chroma, in.uv, u);
-    }
-    float3 lin = float3(forward[clamp(uint(rgb.r * 4095.0), 0u, 4095u)],
-                        forward[clamp(uint(rgb.g * 4095.0), 0u, 4095u)],
-                        forward[clamp(uint(rgb.b * 4095.0), 0u, 4095u)]);
-    float3 v = float3(max(lin, 0.0));
-    float3 outColor = float3(transfer[clamp(uint(v.r * 4095.0), 0u, 4095u)],
-                             transfer[clamp(uint(v.g * 4095.0), 0u, 4095u)],
-                             transfer[clamp(uint(v.b * 4095.0), 0u, 4095u)]);
-    return float4(outColor, 1.0);
 }
 
 

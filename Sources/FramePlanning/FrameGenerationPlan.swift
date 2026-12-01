@@ -11,6 +11,10 @@ public struct FrameGenerationPlan {
     public static let maximumInputGap: CFTimeInterval = 0.035
     public static let sceneCutThreshold = 0.15
 
+    /// Mean luma SAD below 0.2% is a static or nearly static picture. Those frames must stay
+    /// on native decoded frames, especially in HDR where an 8-bit PQ proxy can flash on text.
+    public static let minimumMotionThreshold = 0.002
+
     /// ProMotion's display-link target interval jitters by microseconds. Accepting 85% of a
     /// 120 Hz beat lets an 8.31–8.34 ms tick through while still rejecting a duplicate present
     /// at the same target timestamp (0 ms).
@@ -20,6 +24,13 @@ public struct FrameGenerationPlan {
     /// 16.6667 ms floor drops a whole beat when the display link target is microseconds short.
     public static let normalVSyncInterval: CFTimeInterval = frameGenerationBeatAllowance / 60.0
 
+
+    /// Frame generation remains visible for HDR. The 10-bit source is downshifted to 8-bit
+    /// before VideoToolbox interpolation, so the HUD must no longer hide the cadence in HDR.
+    public static func isHUDActive(enabled: Bool, refreshHz: Double, hdr: Bool) -> Bool {
+        _ = hdr
+        return isActive(enabled: enabled, refreshHz: refreshHz)
+    }
     public static func isActive(enabled: Bool, refreshHz: Double) -> Bool {
         enabled && refreshHz >= minimumRefreshHz - 0.5
     }
@@ -53,6 +64,6 @@ public struct FrameGenerationPlan {
                                          sad: Double) -> Bool {
         guard current > previous else { return false }
         guard current - previous <= maximumInputGap else { return false }
-        return sad <= sceneCutThreshold
+        return sad >= minimumMotionThreshold && sad <= sceneCutThreshold
     }
 }

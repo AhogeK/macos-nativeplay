@@ -54,24 +54,25 @@ fragment float4 fmain(VOut in [[stage_in]],
     // blur on colour edges: the faithful reconstruction of a 4:2:0 source. H.264/HEVC 4:2:0 is
     // left-sited by default; the shift lines it up with the centred luma samples.
     float2 cuv = in.uv + float2(u.chroma.x / float(chroma.get_width()), 0.0);
-    float3 ycc = float3(luma.sample(s, in.uv).r, chroma.sample(s, cuv).rg) * u.scale - u.offset;
+    float2 cbcr = chroma.sample(s, cuv).rg;
+    if (u.chroma.y > 0.5) { cbcr = float2(0.5); }
+    float3 ycc = float3(luma.sample(s, in.uv).r, cbcr) * u.scale - u.offset;
     // Clamp before any transfer function: negative YUV excursions must never reach pow().
     float3 rgb = clamp(u.m * ycc, 0.0, 1.0);
     return float4(rgb, 1.0);
 }
 
-// Catmull-Rom is sharper than the compositor's bilinear stretch without Lanczos ringing.
+// Legacy reference resamplers, retained for EnhancementProbe comparisons only. The shipped
+// player uses Clear/EWA Lanczos and an exact native copy; these are not mode choices.
+
 static float4 catmullWeights(float t) {
     float t2 = t * t;
     float t3 = t2 * t;
     return float4(-0.5 * t + t2 - 0.5 * t3,
                   1.0 - 2.5 * t2 + 1.5 * t3,
-
                   0.5 * t + 2.0 * t2 - 1.5 * t3,
                   -0.5 * t2 + 0.5 * t3);
 }
-// Resample in PQ, not linear light: a -7.4% Catmull-Rom lobe on a 10->1000 nit
-// edge would subtract ~73 nits in linear light and produce a black halo.
 fragment float4 pfrag(VOut in [[stage_in]],
                       texture2d<float> src [[texture(0)]]) {
     constexpr sampler s(filter::nearest, address::clamp_to_edge);
@@ -96,68 +97,6 @@ fragment float4 pfrag(VOut in [[stage_in]],
     float3 outColor = clamp(c.rgb, lo, hi);
     outColor = clamp(outColor + finalDither(in.pos.xy) * (0.5 / 255.0), 0.0, 1.0);
     return float4(outColor, 1.0);
-}
-// Lanczos-3 is the clarity path: its six-tap kernel keeps more source frequency than
-// Catmull-Rom, so 1080p text arrives at 4K with less interpolation blur instead of
-// relying on an edge-contrast pass. Slightly more ringing; no RCAS.
-static float lanczosWeight(float x) {
-    x = abs(x);
-    if (x < 0.0001) { return 1.0; }
-    if (x >= 3.0) { return 0.0; }
-    const float pi = 3.14159265358979323846;
-    float px = pi * x;
-    return (sin(px) / px) * (sin(px / 3.0) / (px / 3.0));
-}
-static float lanczosSharpWeight(float x) {
-    return lanczosWeight(x / 0.98125058);
-}
-fragment float4 lanczosHfrag(VOut in [[stage_in]],
-                             texture2d<float> src [[texture(0)]]) {
-    constexpr sampler s(filter::nearest, address::clamp_to_edge);
-    float2 size = float2(src.get_width(), src.get_height());
-    float coord = in.uv.x * size.x - 0.5;
-    float base = floor(coord);
-    float f = coord - base;
-    float4 c = float4(0.0);
-    float wsum = 0.0;
-    for (int x = -2; x <= 3; ++x) {
-        float w = lanczosSharpWeight(f - float(x));
-        float2 uv = float2((base + float(x) + 0.5) / size.x, in.uv.y);
-        c += src.sample(s, clamp(uv, 0.0, 1.0)) * w;
-        wsum += w;
-    }
-    c /= max(wsum, 0.0001);
-    return float4(max(c.rgb, 0.0), 1.0);
-}
-fragment float4 lanczosVfrag(VOut in [[stage_in]],
-                             texture2d<float> src [[texture(0)]]) {
-    constexpr sampler s(filter::nearest, address::clamp_to_edge);
-    float2 size = float2(src.get_width(), src.get_height());
-    float coord = in.uv.y * size.y - 0.5;
-    float base = floor(coord);
-    float f = coord - base;
-    float4 c = float4(0.0);
-    float wsum = 0.0;
-    for (int y = -2; y <= 3; ++y) {
-        float w = lanczosSharpWeight(f - float(y));
-        float2 uv = float2(in.uv.x, (base + float(y) + 0.5) / size.y);
-        c += src.sample(s, clamp(uv, 0.0, 1.0)) * w;
-        wsum += w;
-    }
-    c /= max(wsum, 0.0001);
-    float lo = 1.0, hi = 0.0;
-    for (int y = 0; y < 2; ++y) {
-        for (int x = 0; x < 2; ++x) {
-            float2 uv = (base + float2(float(x), float(y)) + 0.5) / size;
-            float v = dot(src.sample(s, clamp(uv, 0.0, 1.0)).rgb, float3(0.2126, 0.7152, 0.0722));
-            lo = min(lo, v);
-            hi = max(hi, v);
-        }
-    }
-    float y = dot(c.rgb, float3(0.2126, 0.7152, 0.0722));
-    float yc = mix(clamp(y, lo, hi), y, 0.2);
-    c.rgb += (yc - y);
-    return float4(max(c.rgb, 0.0), 1.0);
 }
 fragment float4 copyfrag(VOut in [[stage_in]], texture2d<float> src [[texture(0)]]) {
     constexpr sampler s(filter::nearest, address::clamp_to_edge);
