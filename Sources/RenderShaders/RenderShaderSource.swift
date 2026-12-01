@@ -10,7 +10,33 @@ static float finalDither(float2 pos) {
     return (n1 + n2) - 1.0;
 }
 struct Uniforms { float3x3 m; float3 offset; float4 chroma; float scale; };
-struct FitUniforms { float sharpness; float hdr; };
+struct FitUniforms { float sharpness; float hdr; float headroom; };
+
+constant float3 RCAS_LUMA = float3(0.2126, 0.7152, 0.0722);
+
+
+// ST 2084 EOTF on the legal PQ code range [0, 1]. Code 1 maps to 1.0
+// (10000 nits); CAEDRMetadata opticalOutputScale 100 makes EDR 1.0 = 100 nits.
+static float3 hdrPQToLinear(float3 pq) {
+    const float m1 = 0.1593017578125;
+    const float m2 = 78.84375;
+    const float c1 = 0.8359375;
+    const float c2 = 18.8515625;
+    const float c3 = 18.6875;
+    float3 e = pow(clamp(pq, 0.0, 1.0), float3(1.0 / m2));
+    float3 num = max(e - c1, 0.0);
+    float3 den = c2 - c3 * e;
+    return pow(num / max(den, 0.000001), float3(1.0 / m1));
+}
+
+static float3 hdrLiftShadows(float3 lin, float blackLiftNits) {
+    float y = dot(lin, float3(0.2627, 0.6780, 0.0593));
+    if (y <= 1e-7 || blackLiftNits <= 0.0) { return lin; }
+    float liftScale = blackLiftNits / 100.0;
+    float fade = 1.0 - smoothstep(0.0, 0.20, y);
+    float liftedY = y + liftScale * (1.0 - exp(-y / 0.0015)) * fade;
+    return lin * (liftedY / y);
+}
 
 vertex VOut vmain(uint vid [[vertex_id]]) {
     float2 p = float2((vid << 1) & 2, vid & 2);
@@ -139,6 +165,12 @@ fragment float4 copyfrag(VOut in [[stage_in]], texture2d<float> src [[texture(0)
     outColor = clamp(outColor + finalDither(in.pos.xy) * (0.5 / 255.0), 0.0, 1.0);
     return float4(outColor, 1.0);
 }
+fragment float4 copyfragHDR(VOut in [[stage_in]], texture2d<float> src [[texture(0)]],
+                            constant FitUniforms &u [[buffer(0)]]) {
+    constexpr sampler s(filter::nearest, address::clamp_to_edge);
+    float3 pq = clamp(src.sample(s, in.uv).rgb, 0.0, 1.0);
+    return float4(hdrLiftShadows(hdrPQToLinear(pq) * 100.0, 0.45), 1.0);
+}
 fragment float4 fitfrag(VOut in [[stage_in]], texture2d<float> src [[texture(0)]],
                         constant FitUniforms &u [[buffer(0)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
@@ -146,7 +178,7 @@ fragment float4 fitfrag(VOut in [[stage_in]], texture2d<float> src [[texture(0)]
     float2 size = float2(src.get_width(), src.get_height());
     float2 t = 1.0 / size;
     float2 t2 = 2.0 / size;
-    const float3 lumaW = float3(0.2126, 0.7152, 0.0722);
+    const float3 lumaW = RCAS_LUMA;
     float b = dot(src.sample(s, in.uv + float2(0.0, -t.y)).rgb, lumaW);
     float d = dot(src.sample(s, in.uv + float2(-t.x, 0.0)).rgb, lumaW);
     float e = dot(base, lumaW);
@@ -184,9 +216,13 @@ fragment float4 fitfrag(VOut in [[stage_in]], texture2d<float> src [[texture(0)]
         float delta2 = sharp2 - e;
         delta += 0.25 * clamp(delta2, min(mn2, e) - e, max(mx2, e) - e);
         float endGate = smoothstep(0.0, 0.08, e) * (1.0 - smoothstep(0.92, 1.0, e));
-        if (u.hdr > 0.5) { delta = delta > 0.0 ? delta * (1.0 - smoothstep(0.65, 0.80, e)) : delta; }
-        float outY = clamp(e + delta * endGate, min(mn1, e), max(mx1, e));
+        float hdrBoost = u.hdr > 0.5 ? 2.2 : 1.0;
+        float outY = clamp(e + delta * hdrBoost * endGate, min(mn1, e), max(mx1, e));
         outColor = base + (outY - e);
+    }
+    if (u.hdr > 0.5) {
+        float3 pq = clamp(outColor, 0.0, 1.0);
+        return float4(hdrLiftShadows(hdrPQToLinear(pq) * 100.0, 0.45), 1.0);
     }
     outColor = clamp(outColor + finalDither(in.pos.xy) * (0.5 / 255.0), 0.0, 1.0);
     return float4(outColor, 1.0);

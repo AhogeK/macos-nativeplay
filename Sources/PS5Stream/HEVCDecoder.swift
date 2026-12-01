@@ -173,6 +173,9 @@ final class HEVCDecoder {
                     let mastering = CVBufferCopyAttachment(image, kCVImageBufferMasteringDisplayColorVolumeKey, nil) != nil
                     let light = CVBufferCopyAttachment(image, kCVImageBufferContentLightLevelInfoKey, nil) != nil
                     print("decoder: first frame \(CVPixelBufferGetWidth(image))x\(CVPixelBufferGetHeight(image)) format '\(code)' transfer \(tf) primaries \(prim) matrix \(matrix) mastering \(mastering) contentLight \(light)")
+                    if f == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange {
+                        print(self.rawPlaneSummary(image, code: code))
+                    }
                 }
                 self.onFrame?(image, decodedAt, receivedAt)
             } else if status != noErr {
@@ -196,6 +199,116 @@ final class HEVCDecoder {
         }
         if needKeyframe { onNeedsKeyframe?() }
         return status == noErr && ok
+    }
+
+    private func rawPlaneSummary(_ image: CVPixelBuffer, code: String) -> String {
+        guard CVPixelBufferIsPlanar(image) else {
+            return "decoder: raw \(code) planar=no"
+        }
+        let frameW = CVPixelBufferGetWidth(image)
+        let frameH = CVPixelBufferGetHeight(image)
+        let planes = CVPixelBufferGetPlaneCount(image)
+        var lines: [String] = []
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        for plane in 0..<planes {
+            let w = CVPixelBufferGetWidthOfPlane(image, plane)
+            let h = CVPixelBufferGetHeightOfPlane(image, plane)
+            let bpr = CVPixelBufferGetBytesPerRowOfPlane(image, plane)
+            guard let base = CVPixelBufferGetBaseAddressOfPlane(image, plane), w > 0, h > 0 else {
+                lines.append("decoder: raw \(code) plane\(plane) unavailable")
+                continue
+            }
+            let sx = Double(w) / Double(max(frameW, 1))
+            let sy = Double(h) / Double(max(frameH, 1))
+            let center = (x: Int(Double(frameW) * 0.5 * sx), y: Int(Double(frameH) * 0.5 * sy))
+            let dark = (x: Int(Double(frameW) / 6.0 * sx), y: Int(Double(frameH) * 7.0 / 8.0 * sy))
+            let centerRange = rawRange(base, bytesPerRow: bpr, width: w, height: h, at: center)
+            let darkRange = rawRange(base, bytesPerRow: bpr, width: w, height: h, at: dark)
+            let align = Int(bitPattern: base) % 16
+            lines.append(String(
+                format: "decoder: raw \(code) plane\(plane) \(w)x\(h) bpr=\(bpr) baseAlign16=\(align) center=\(centerRange.min)/0x\(String(centerRange.min, radix: 16))..\(centerRange.max)/0x\(String(centerRange.max, radix: 16)) dark=\(darkRange.min)/0x\(String(darkRange.min, radix: 16))..\(darkRange.max)/0x\(String(darkRange.max, radix: 16))",
+                locale: nil))
+            if plane == 0 {
+                let x0 = Int(Double(frameW) * 0.72 * sx)
+                let x1 = Int(Double(frameW) * 0.82 * sx)
+                let y0 = Int(Double(frameH) * 0.60 * sy)
+                let y1 = Int(Double(frameH) * 0.75 * sy)
+                let star = rawRangeRect(base, bytesPerRow: bpr, width: w, height: h,
+                                        x0: x0, y0: y0, x1: x1, y1: y1)
+                lines.append(String(
+                    format: "decoder: raw \(code) starRegion x=%d..%d y=%d..%d Y=%u/0x%04X..%u/0x%04X",
+                    locale: nil, x0, x1, y0, y1, star.min, star.min, star.max, star.max))
+            }
+            if plane == 0 {
+                func pq(_ raw: UInt16) -> Double {
+                    max(0, Double(raw) / 64.0 - 64.0) / 876.0
+                }
+                let cLo = pq(centerRange.min), cHi = pq(centerRange.max)
+                let dLo = pq(darkRange.min), dHi = pq(darkRange.max)
+                lines.append(String(format:
+                    "decoder: raw \(code) Y PQ center=%.4f..%.4f nits=%.3f..%.3f dark=%.4f..%.4f nits=%.3f..%.3f",
+                    cLo, cHi,
+                    HDRColor.pqEOTFNormalized(cLo) * HDRColor.peakNits,
+                    HDRColor.pqEOTFNormalized(cHi) * HDRColor.peakNits,
+                    dLo, dHi,
+                    HDRColor.pqEOTFNormalized(dLo) * HDRColor.peakNits,
+                    HDRColor.pqEOTFNormalized(dHi) * HDRColor.peakNits))
+                let x0 = Int(Double(frameW) * 0.72 * sx)
+                let x1 = Int(Double(frameW) * 0.82 * sx)
+                let y0 = Int(Double(frameH) * 0.60 * sy)
+                let y1 = Int(Double(frameH) * 0.75 * sy)
+                let star = rawRangeRect(base, bytesPerRow: bpr, width: w, height: h,
+                                        x0: x0, y0: y0, x1: x1, y1: y1)
+                let sLo = pq(star.min), sHi = pq(star.max)
+                lines.append(String(format:
+                    "decoder: raw \(code) star PQ=%.4f..%.4f nits=%.3f..%.3f",
+                    sLo, sHi,
+                    HDRColor.pqEOTFNormalized(sLo) * HDRColor.peakNits,
+                    HDRColor.pqEOTFNormalized(sHi) * HDRColor.peakNits))
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func rawRange(_ base: UnsafeMutableRawPointer, bytesPerRow: Int,
+                          width: Int, height: Int,
+                          at point: (x: Int, y: Int)) -> RawSampleRange {
+        var samples: [UInt16] = []
+        samples.reserveCapacity(25)
+        for dy in -2...2 {
+            for dx in -2...2 {
+                let x = min(max(point.x + dx, 0), width - 1)
+                let y = min(max(point.y + dy, 0), height - 1)
+                let address = base + y * bytesPerRow + x * MemoryLayout<UInt16>.stride
+                samples.append(address.loadUnaligned(as: UInt16.self))
+            }
+        }
+        return RawSampleRange(samples: samples)
+    }
+
+    private func rawRangeRect(_ base: UnsafeMutableRawPointer, bytesPerRow: Int,
+                              width: Int, height: Int,
+                              x0: Int, y0: Int, x1: Int, y1: Int) -> RawSampleRange {
+        let loX = min(max(x0, 0), width - 1)
+        let hiX = min(max(x1, loX), width - 1)
+        let loY = min(max(y0, 0), height - 1)
+        let hiY = min(max(y1, loY), height - 1)
+        let stepX = max(1, (hiX - loX) / 24)
+        let stepY = max(1, (hiY - loY) / 24)
+        var samples: [UInt16] = []
+        samples.reserveCapacity(625)
+        var y = loY
+        while y <= hiY {
+            var x = loX
+            while x <= hiX {
+                let address = base + y * bytesPerRow + x * MemoryLayout<UInt16>.stride
+                samples.append(address.loadUnaligned(as: UInt16.self))
+                x += stepX
+            }
+            y += stepY
+        }
+        return RawSampleRange(samples: samples)
     }
 
     private func logDecodeError(_ status: OSStatus) {

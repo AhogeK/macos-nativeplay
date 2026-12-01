@@ -73,6 +73,7 @@ private struct RcasUniforms {
 private struct FitUniforms {
     var sharpness: Float
     var hdr: Float
+    var headroom: Float = 1
 }
 
 final class RenderView: NSView {
@@ -92,7 +93,7 @@ final class RenderView: NSView {
     private lazy var jincLut: MTLBuffer = Self.makeJincLut(device)
     private lazy var sdrTransferLut = Self.makeTransferLut(device, hdr: false)
     private lazy var sdrForwardLut = Self.makeSDRForwardLut(device)
-    private lazy var hdrTransferLut = Self.makeTransferLut(device, hdr: true)
+
     private lazy var queue = device.makeCommandQueue()!
     private let metalLayer = CAMetalLayer()
     private var presentTexture: MTLTexture?
@@ -153,10 +154,20 @@ final class RenderView: NSView {
     private var cachedScale: CGFloat = 2
     private var cachedMaxFPS: Double = 60
     private var cachedDrawableSize: (width: Int, height: Int) = (0, 0)
+    private var cachedBounds: (width: Double, height: Double) = (0, 0)
+    private var cachedBackingScale: Double = 2
+    private var cachedLayerContentsScale: Double = 2
+    private var cachedLayerDrawableSize: (width: Int, height: Int) = (0, 0)
     private var warnedFormat = false
     private var warnedCleaner = false
     private var edrConfigured: Bool?
     private var hdrActive = false
+    private var cachedEDRHeadroom: Float = 1
+
+    private var loggedFitParams = false
+    private static let hdrWarningLock = NSLock()
+    private static var warnedHDRMatrix = false
+    private static var loggedEDRHeadroom = false
     private let lock = NSLock()
 
     private struct QueuedFrame {
@@ -393,7 +404,7 @@ final class RenderView: NSView {
         copyPipeline = try! device.makeRenderPipelineState(descriptor: cpd)
         let chdr = MTLRenderPipelineDescriptor()
         chdr.vertexFunction = lib.makeFunction(name: "vmain")
-        chdr.fragmentFunction = lib.makeFunction(name: "copyfrag")
+        chdr.fragmentFunction = lib.makeFunction(name: "copyfragHDR")
         chdr.colorAttachments[0].pixelFormat = .rgba16Float
         copyPipelineHDR = try! device.makeRenderPipelineState(descriptor: chdr)
         let epd = MTLRenderPipelineDescriptor()
@@ -760,23 +771,71 @@ final class RenderView: NSView {
         preRenderWake.signal()
         presentWake.signal()
     }
-    // `maxLuminance` is the content mastering peak, not the panel peak. PS5 strips
-    // static HDR10 SEI and relies on its Adjust HDR wizard; 1000 nits matches the
-    // XDR sustained full-screen luminance. Raising it to 4000 would make macOS
-    // compress 0-4000 nits into the panel's range and flatten the picture.
-    private func configureEDR(_ on: Bool) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            let format: MTLPixelFormat = on ? .rgba16Float : .bgra8Unorm
-            if self.metalLayer.pixelFormat != format {
-                self.metalLayer.pixelFormat = format
+    // HDR10 metadata follows Apple's system tone-mapping contract: 1.0 = 100 nits,
+    // maxLuminance 1000 fixed so only one variable changes during this investigation.
+    private func refreshEDRHeadroom(forceLog: Bool = false) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.refreshEDRHeadroom(forceLog: forceLog) }
+            return
+        }
+        let screen = window?.screen ?? NSScreen.main
+        let currentHeadroom = max(Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1), 1)
+        let potentialHeadroom = max(Double(screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1), 1)
+        let headroom = currentHeadroom
+        lock.lock()
+        cachedEDRHeadroom = Float(headroom)
+        lock.unlock()
+
+        Self.hdrWarningLock.lock()
+        if headroom > 1 {
+            if !Self.loggedEDRHeadroom {
+                Self.loggedEDRHeadroom = true
+                print(String(format: "render: EDR headroom current=%.3f potential=%.3f screen=%@",
+                             currentHeadroom, potentialHeadroom, screen?.localizedName ?? "none"))
             }
+        } else if forceLog && !Self.loggedEDRHeadroom {
+            print(String(format: "render: HDR edrHeadroom %.3f (screen=%@, EDR not active yet)",
+                         headroom, screen?.localizedName ?? "none"))
+        }
+        Self.hdrWarningLock.unlock()
+    }
+
+
+
+    private func configureEDR(_ on: Bool) {
+        let apply = {
+            let format: MTLPixelFormat = on ? .rgba16Float : .bgra8Unorm
+            if self.metalLayer.pixelFormat != format { self.metalLayer.pixelFormat = format }
             self.metalLayer.wantsExtendedDynamicRangeContent = on
-            self.metalLayer.colorspace = CGColorSpace(name: on ? CGColorSpace.itur_2100_PQ : CGColorSpace.sRGB)
+            self.metalLayer.colorspace = CGColorSpace(name: on
+                ? CGColorSpace.extendedLinearITUR_2020
+                : CGColorSpace.sRGB)
             self.metalLayer.edrMetadata = on
-                ? CAEDRMetadata.hdr10(minLuminance: 0.005, maxLuminance: 1000, opticalOutputScale: 10000)
+                ? CAEDRMetadata.hdr10(minLuminance: 0.005,
+                                      maxLuminance: 1000,
+                                      opticalOutputScale: 100)
                 : nil
-            print("render: HDR EDR \(on ? "on" : "off") (\(on ? "PQ/Rec.2020, content max 1000 nits" : "SDR/sRGB"))")
+            self.cacheGeometry()
+            print(String(format: "render: configureEDR on=%d bounds=%.0fx%.0f backing=%.2f contentsScale=%.1f drawable=%.0fx%.0f",
+                         on ? 1 : 0, self.bounds.width, self.bounds.height,
+                         self.window?.backingScaleFactor ?? 2,
+                         self.metalLayer.contentsScale,
+                         self.metalLayer.drawableSize.width, self.metalLayer.drawableSize.height))
+            self.refreshEDRHeadroom(forceLog: on)
+            print("render: HDR EDR \(on ? "on (extendedLinearITUR_2020, HDR10 metadata min=0.005 max=1000 opticalOutputScale=100)" : "off (SDR/sRGB)")")
+            if on {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    self?.refreshEDRHeadroom()
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    self?.refreshEDRHeadroom()
+                }
+            }
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.sync(execute: apply)
         }
     }
 
@@ -878,32 +937,38 @@ final class RenderView: NSView {
     /// Reads the main-thread-only geometry once and publishes it to the render queue. AppKit and
     /// CAMetalLayer properties are never touched from a background queue.
     private func cacheGeometry() {
+        let screen = window?.screen ?? NSScreen.main
         let scale = window?.backingScaleFactor ?? 2
-        let fps = Double(window?.screen?.maximumFramesPerSecond ?? 60)
+        let fps = Double(screen?.maximumFramesPerSecond ?? 60)
+        let headroom = max(Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1), 1)
         lock.lock()
         cachedHasWindow = window != nil
         let oldScale = cachedScale
         cachedScale = scale
         cachedMaxFPS = max(1, fps)
+        cachedEDRHeadroom = Float(headroom)
+        cachedBounds = (Double(bounds.width), Double(bounds.height))
+        cachedBackingScale = scale
         lock.unlock()
-        if metalLayer.contentsScale != scale {
-            if oldScale != scale {
-                print(String(format: "render: layer contentsScale %.1f -> %.1f (bounds %.0f×%.0f)",
-                             oldScale, scale, bounds.width, bounds.height))
-            }
-            metalLayer.contentsScale = scale
-        }
-        // Draw exactly at the window's backing-pixel size. The shader performs the one
-        // aspect-preserving upscale into this drawable; the compositor must not scale it again.
+
+        let oldLayerContentsScale = metalLayer.contentsScale
+        let oldDrawable = metalLayer.drawableSize
+        metalLayer.contentsScale = scale
         let pixelWidth = max(1, Int((bounds.width * scale).rounded()))
         let pixelHeight = max(1, Int((bounds.height * scale).rounded()))
         let size = CGSize(width: pixelWidth, height: pixelHeight)
+        metalLayer.drawableSize = size
         lock.lock()
         cachedDrawableSize = (pixelWidth, pixelHeight)
+        cachedLayerContentsScale = Double(metalLayer.contentsScale)
+        cachedLayerDrawableSize = (Int(metalLayer.drawableSize.width.rounded()),
+                                   Int(metalLayer.drawableSize.height.rounded()))
         lock.unlock()
-        if metalLayer.drawableSize != size {
-            metalLayer.drawableSize = size
-            print("render: drawable \(pixelWidth)×\(pixelHeight) (view \(Int(bounds.width))×\(Int(bounds.height)) @\(scale)x)")
+        if oldScale != scale || abs(oldDrawable.width - size.width) > 1 || abs(oldDrawable.height - size.height) > 1 {
+            print(String(format: "render: geometry bounds=%.0fx%.0f backing=%.2f contentsScale %.1f -> %.1f drawable=%.0fx%.0f -> %.0fx%.0f",
+                         bounds.width, bounds.height, scale,
+                         oldLayerContentsScale, metalLayer.contentsScale,
+                         oldDrawable.width, oldDrawable.height, size.width, size.height))
         }
     }
 
@@ -1251,7 +1316,16 @@ final class RenderView: NSView {
         // Left-sited chroma places the 960-wide sample at the left luma column, so its
         // centre is a quarter chroma texel to the right of the luma sample.
         let chromaShift: Float = siting == (kCVImageBufferChromaLocation_Left as String) ? 0.25 : 0
-        let is2020 = matrix == (kCVImageBufferYCbCrMatrix_ITU_R_2020 as String)
+        var is2020 = matrix == (kCVImageBufferYCbCrMatrix_ITU_R_2020 as String)
+        if tenBit && isPQ && matrix == nil {
+            Self.hdrWarningLock.lock()
+            if !Self.warnedHDRMatrix {
+                Self.warnedHDRMatrix = true
+                print("render: warning: HDR frame has no YCbCrMatrix; assuming ITU_R_2020")
+            }
+            Self.hdrWarningLock.unlock()
+            is2020 = true
+        }
         let is601 = matrix == (kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String)
         let (kr, kb): (Float, Float) = is2020 ? (0.2627, 0.0593) : is601 ? (0.299, 0.114) : (0.2126, 0.0722)
         let kg = 1 - kr - kb
@@ -1455,8 +1529,8 @@ final class RenderView: NSView {
             decodeEncoder.setFragmentTexture(luma, index: 0)
             decodeEncoder.setFragmentTexture(chroma, index: 1)
             if clear && encodedClear {
-                decodeEncoder.setFragmentBuffer(info.isHDR ? hdrTransferLut : sdrTransferLut,
-                                                offset: 0, index: 2)
+                decodeEncoder.setFragmentBuffer(sdrTransferLut, offset: 0, index: 2)
+
             }
             decodeEncoder.setFragmentBuffer(sdrForwardLut, offset: 0, index: 1)
             if clear {
@@ -1553,7 +1627,7 @@ final class RenderView: NSView {
                 ewa.setRenderPipelineState(info.isHDR ? ewaPipeline : ewaSDRPipeline)
                 ewa.setFragmentTexture(presentTexture!, index: 0)
                 ewa.setFragmentBuffer(jincLut, offset: 0, index: 1)
-                ewa.setFragmentBuffer(info.isHDR ? hdrTransferLut : sdrTransferLut, offset: 0, index: 2)
+                ewa.setFragmentBuffer(sdrTransferLut, offset: 0, index: 2)
                 var scale = ClearScaleUniforms(hdr: info.isHDR ? 1 : 0)
                 ewa.setFragmentBytes(&scale, length: MemoryLayout<ClearScaleUniforms>.stride, index: 0)
                 ewa.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -1672,11 +1746,32 @@ final class RenderView: NSView {
         encoder.setRenderPipelineState(exactCopy
             ? (hdrDrawable ? copyPipelineHDR : copyPipeline)
             : (hdrDrawable ? fitPipelineHDR : fitPipeline))
-        if !exactCopy {
+        var fitSharpness: Float = 0
+        if !exactCopy || hdrDrawable {
+            lock.lock()
+            let headroom = cachedEDRHeadroom
+            fitSharpness = !exactCopy && ready.mode == .clear ? Float(sharpness) : 0
+            lock.unlock()
             var fitUniforms = FitUniforms(
-                sharpness: ready.mode == .clear ? Float(sharpness) : 0,
-                hdr: hdrDrawable ? 1 : 0)
+                sharpness: fitSharpness,
+                hdr: hdrDrawable ? 1 : 0,
+                headroom: hdrDrawable ? headroom : 1)
             encoder.setFragmentBytes(&fitUniforms, length: MemoryLayout<FitUniforms>.stride, index: 0)
+        }
+        if !loggedFitParams {
+            loggedFitParams = true
+            lock.lock()
+            let cb = cachedBounds
+            let backing = cachedBackingScale
+            let contents = cachedLayerContentsScale
+            let layerDrawable = cachedLayerDrawableSize
+            lock.unlock()
+            print(String(format: "render: fit hdr=%d exactCopy=%d sharpness=%.2f in=%dx%d drawable=%dx%d mode=%@ format=%d bounds=%.0fx%.0f backing=%.2f contents=%.1f layerDrawable=%dx%d",
+                         hdrDrawable ? 1 : 0, exactCopy ? 1 : 0, fitSharpness,
+                         ready.out.width, ready.out.height, dstW, dstH,
+                         ready.mode.rawValue, drawable.texture.pixelFormat.rawValue,
+                         cb.width, cb.height, backing, contents,
+                         layerDrawable.width, layerDrawable.height))
         }
         encoder.setFragmentTexture(ready.slot.texture, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -1823,6 +1918,10 @@ final class RenderView: NSView {
         let now = CACurrentMediaTime()
         let dt = now - lastStats
         guard dt >= 1 else { return }
+        lock.lock()
+        let hdrActiveNow = hdrActive
+        lock.unlock()
+        if hdrActiveNow { refreshEDRHeadroom() }
         // Once per second, never from renderFrame(): takeInterval() sorts its window and clears
         // every counter, so calling it per frame erased the network and decode telemetry.
         let extra = extraStats?(dt) ?? ""

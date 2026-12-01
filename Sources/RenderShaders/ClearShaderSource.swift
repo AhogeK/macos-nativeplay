@@ -45,6 +45,8 @@ static float3 linearToEncoded(float3 c, float hdr) {
     return hdr > 0.5 ? pqFromLinear(c) : linearToBt1886(c);
 }
 
+
+
 // libplacebo-style logit transform before scaling (maps linear light to an
 // unbounded sigmoid domain where 0 -> 0 and 1 -> 1).
 static float sigmoidizeSDR(float x) {
@@ -89,7 +91,7 @@ static float4 cubicWeights(float t) {
 // caller. Chroma is sampled in encoded space: its values are not a physical
 // light quantity like luma and cubic over/undershoot is clamped.
 static float2 chromaBicubic(texture2d<float> chroma, texture2d<float> luma,
-                            float2 lumaUV, float2 chromaUV) {
+                            float2 lumaUV, float2 chromaUV, float hdr) {
     constexpr sampler linear_s(filter::linear, address::clamp_to_edge);
     constexpr sampler nearest_s(filter::nearest, address::clamp_to_edge);
     float2 size = float2(chroma.get_width(), chroma.get_height());
@@ -99,6 +101,8 @@ static float2 chromaBicubic(texture2d<float> chroma, texture2d<float> luma,
     float2 lumaDelta = lumaUV - chromaUV;
     float centerLuma = luma.sample(linear_s, lumaUV).r;
     float2 c = float2(0.0);
+    float2 lo = float2(1.0);
+    float2 hi = float2(0.0);
     float wsum = 0.0;
     for (int y = 0; y < 2; ++y) {
         for (int x = 0; x < 2; ++x) {
@@ -108,11 +112,15 @@ static float2 chromaBicubic(texture2d<float> chroma, texture2d<float> luma,
             float l = luma.sample(linear_s, p + lumaDelta).r;
             float d = l - centerLuma;
             float w = wx * wy * exp(-(d * d) / 0.0018);
-            c += chroma.sample(nearest_s, clamp(p, 0.0, 1.0)).rg * w;
+            float2 s = chroma.sample(nearest_s, clamp(p, 0.0, 1.0)).rg;
+            lo = min(lo, s);
+            hi = max(hi, s);
+            c += s * w;
             wsum += w;
         }
     }
-    return clamp(c / max(wsum, 0.0001), 0.0, 1.0);
+    float2 outColor = c / max(wsum, 0.0001);
+    return hdr > 0.5 ? clamp(outColor, lo, hi) : clamp(outColor, 0.0, 1.0);
 }
 static float debandHash(float2 p) {
     return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453);
@@ -176,25 +184,21 @@ fragment float4 clearfrag(VOut in [[stage_in]],
                           constant float *forward [[buffer(1)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float2 cuv = in.uv + float2(u.chroma.x / float(chroma.get_width()), 0.0);
-    float2 cr = chromaBicubic(chroma, luma, in.uv, cuv);
+    float2 cr = chromaBicubic(chroma, luma, in.uv, cuv, u.hdr);
     float3 ycc = float3(luma.sample(s, in.uv).r, cr.r, cr.g) * u.scale - u.offset;
     float3 rgb = clamp(u.m * ycc, 0.0, 1.0);
-    if (u.hdr < 0.5 && u.cleanup > 0.5) {
+    if (u.hdr > 0.5) { return float4(rgb, 1.0); }
+    rgb = clamp(rgb, 0.0, 1.0);
+    if (u.cleanup > 0.5) {
         rgb = debandRGB(luma, chroma, in.uv, u);
     }
-    float3 lin;
-    if (u.hdr > 0.5) {
-        lin = encodedToLinear(rgb, 1.0);
-    } else {
-        lin = float3(forward[clamp(uint(rgb.r * 4095.0), 0u, 4095u)],
-                     forward[clamp(uint(rgb.g * 4095.0), 0u, 4095u)],
-                     forward[clamp(uint(rgb.b * 4095.0), 0u, 4095u)]);
-    }
+    float3 lin = float3(forward[clamp(uint(rgb.r * 4095.0), 0u, 4095u)],
+                        forward[clamp(uint(rgb.g * 4095.0), 0u, 4095u)],
+                        forward[clamp(uint(rgb.b * 4095.0), 0u, 4095u)]);
     return float4(lin, 1.0);
 }
-
-// Same colour/deband front end as clearfrag, but keeps the output in the
-// display-encoded domain so MTLFXSpatialScaler can use .perceptual input.
+// Both SDR and HDR clear outputs stay in their perceptual encoded domain
+// (BT.1886 / PQ [0, 1]) until the final fit pass.
 fragment float4 clearfragEncoded(VOut in [[stage_in]],
                                  texture2d<float> luma [[texture(0)]],
                                  texture2d<float> chroma [[texture(1)]],
@@ -203,20 +207,17 @@ fragment float4 clearfragEncoded(VOut in [[stage_in]],
                                  constant float *transfer [[buffer(2)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float2 cuv = in.uv + float2(u.chroma.x / float(chroma.get_width()), 0.0);
-    float2 cr = chromaBicubic(chroma, luma, in.uv, cuv);
+    float2 cr = chromaBicubic(chroma, luma, in.uv, cuv, u.hdr);
     float3 ycc = float3(luma.sample(s, in.uv).r, cr.r, cr.g) * u.scale - u.offset;
-    float3 rgb = clamp(u.m * ycc, 0.0, 1.0);
-    if (u.hdr < 0.5 && u.cleanup > 0.5) {
+    float3 encoded = clamp(u.m * ycc, 0.0, 1.0);
+    if (u.hdr > 0.5) { return float4(encoded, 1.0); }
+    float3 rgb = clamp(encoded, 0.0, 1.0);
+    if (u.cleanup > 0.5) {
         rgb = debandRGB(luma, chroma, in.uv, u);
     }
-    float3 lin;
-    if (u.hdr > 0.5) {
-        lin = encodedToLinear(rgb, 1.0);
-    } else {
-        lin = float3(forward[clamp(uint(rgb.r * 4095.0), 0u, 4095u)],
-                     forward[clamp(uint(rgb.g * 4095.0), 0u, 4095u)],
-                     forward[clamp(uint(rgb.b * 4095.0), 0u, 4095u)]);
-    }
+    float3 lin = float3(forward[clamp(uint(rgb.r * 4095.0), 0u, 4095u)],
+                        forward[clamp(uint(rgb.g * 4095.0), 0u, 4095u)],
+                        forward[clamp(uint(rgb.b * 4095.0), 0u, 4095u)]);
     float3 v = float3(max(lin, 0.0));
     float3 outColor = float3(transfer[clamp(uint(v.r * 4095.0), 0u, 4095u)],
                              transfer[clamp(uint(v.g * 4095.0), 0u, 4095u)],
@@ -239,7 +240,8 @@ fragment float4 ewaLanczos(VOut in [[stage_in]],
     float2 base = floor(srcPos - 0.5);
     float3 c = float3(0.0);
     float wsum = 0.0;
-    float3 lo2 = float3(1.0), hi2 = float3(0.0);
+    float3 lo2 = float3(1.0);
+    float3 hi2 = float3(0.0);
     const float invR2 = 1.0 / R2;
     const float4 taps[13] = {
         float4( 0.0,  0.0, 0.0 * invR2, 0.0),
@@ -277,8 +279,7 @@ fragment float4 ewaLanczos(VOut in [[stage_in]],
     c /= max(wsum, 0.0001);
     c = mix(c, clamp(c, lo2, hi2), 0.65);
     if (u.hdr > 0.5) {
-        float y = dot(c, float3(0.2126, 0.7152, 0.0722));
-        if (pqFromLinear(float3(y, y, y)).r > 0.65) { c = clamp(c, lo2, hi2); }
+        return float4(c, 1.0);
     }
     float3 v = float3(max(c, 0.0));
     float3 outColor = float3(transfer[clamp(uint(v.r * 4095.0), 0u, 4095u)],

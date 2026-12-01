@@ -42,3 +42,6 @@
 | 2026-11-30 | CuNNy-4x16 Core ML ANE 探针：1080p→4K 中位 16.45 ms，GPU 14.70 ms，4 ms 门禁失败；保持 d25cda2 | `.omp/report/2026-11-30/ane-probe/report.md` |
 | 2026-11-30 | VTLowLatencyFrameInterpolation Phase 0：1080p 支持，但 async 13.75 ms / Metal 13.82 ms，4 ms 门禁失败 | `.omp/report/2026-11-30/vt-fi-probe/report.md` |
 | 2026-11-30 | 60→120 fps VT 插帧集成：实机 119–121 fps、GPU 1.77–2.37ms、FI 14.7–17.0ms；关闭后 60fps/P50 2ms | `.omp/report/2026-11-30/frame-generation/report.md` |
+| 2026-12-01 | HDR 绿边修复完整代码报告：PQ 域单转换、色度局部钳位、Apple HDR10 metadata、x420 raw 诊断与全部 diff | `.omp/report/2026-12-01/hdr-green-edge-pq-domain-full-diff.md` |
+| 2026-12-01 | HDR 只读证据：回退 pqNorm、fitfrag/10-bit/exactCopy 完整源码、SDR/HDR A/B 日志与本机环境 | `.omp/report/2026-12-01/hdr-readonly-evidence.md` |
+| 2026-12-01 | HDR drawable 1× 回归修复：强制 Retina geometry、固定 HDR10 metadata 1000、R★ 区域采样与同几何 A/B | `.omp/report/2026-12-01/hdr-drawable-scale-fix-evidence.md` |
