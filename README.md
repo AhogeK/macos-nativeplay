@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/AhogeK/macos-nativeplay/actions/workflows/build.yml"><img src="https://github.com/AhogeK/macos-nativeplay/actions/workflows/build.yml/badge.svg" alt="Build"></a>
-  <img src="https://img.shields.io/badge/macOS-26%2B-lightgrey" alt="macOS 26 or later">
+  <img src="https://img.shields.io/badge/macOS-27%2B-lightgrey" alt="macOS 27 or later">
   <img src="https://img.shields.io/badge/Apple%20silicon-M1%2B-black" alt="Apple silicon M1 or later">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 license"></a>
 </p>
@@ -57,7 +57,7 @@ The decode inbox preserves the reference chain: a compressed H.265 access unit i
 ## Requirements
 
 - Apple silicon Mac, M1 or later
-- macOS 26 or later
+- macOS 27 or later
 - PS5 on the same local network with Remote Play enabled
 - [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) for initial console pairing
 - A ≥100 Hz display for frame generation; a compatible HDR display for HDR10
@@ -177,7 +177,7 @@ The log is at `~/Library/Logs/PS5Stream.log`. It prints a stats line every secon
 
 ## Build from source
 
-You need Xcode 26 or later, Homebrew, Python 3, and Git submodules.
+You need Xcode 27 or later, Homebrew, Python 3, and Git submodules.
 
 ```bash
 git clone --recurse-submodules https://github.com/AhogeK/macos-nativeplay.git
@@ -188,6 +188,11 @@ open build/PS5Stream.app
 ```
 
 `Tools/build-chiaki.sh --deps` installs `cmake`, `protobuf`, `opus`, `json-c`, `miniupnpc`, `libevent`, `openssl@3`, `libnghttp2`, and `pkgconf`; it also initializes submodules and prepares the Python environment used by the chiaki build. `Tools/make-app.sh` builds, signs, and bundles the app with an Apple Development certificate when available, otherwise ad hoc.
+
+`Tools/make-app.sh` also runs `Tools/check-vendor.sh` before building. The check prints available
+chiaki-ng or Homebrew dependency drift without changing or blocking the build; set `VENDOR_CHECK=0`
+to skip it. Versions, checksums, build constraints, and the manual update path are in
+`vendor/VERSIONS.md`.
 
 Renderer-only testing:
 
@@ -212,7 +217,7 @@ swift test
 | `Sources/CPS5` | chiaki-ng bridge |
 | `Sources/EnhancementProbe` | Offline super-resolution research executable; not part of the app |
 | `Tools` | Build, packaging, and offline experiment scripts |
-| `vendor` | Vendored static libraries and the chiaki-ng submodule |
+| `vendor` | Vendored static libraries, their versions and checksums, and the chiaki-ng submodule |
 | `Tests` | Frame-planning and policy tests |
 
 ## Known limits

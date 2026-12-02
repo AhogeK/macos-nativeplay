@@ -5,6 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Report vendored dependency drift, but never let an offline or outdated source block packaging.
+if [[ "${VENDOR_CHECK:-1}" != "0" ]]; then
+  Tools/check-vendor.sh || true
+fi
+
 VERSION=${VERSION:-$(git describe --tags --match 'v*' --abbrev=0 2>/dev/null | sed 's/^v//' || true)}
 VERSION=${VERSION:-0.0.0}
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
@@ -42,7 +47,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundleVersion</key><string>$BUILD</string>
-    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>LSMinimumSystemVersion</key><string>27.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>Your voice is sent to the PS5 for party and game chat when you unmute with M.</string>
