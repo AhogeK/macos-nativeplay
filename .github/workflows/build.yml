@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26  # Apple Silicon, macOS 26 SDK (Metal 4, VideoToolbox frame interpolation)
+    runs-on: xcode-27  # Apple Silicon, macOS 27 / Xcode 27 (Metal 4, VideoToolbox frame interpolation)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,7 +98,7 @@ jobs:
              \`xattr -dr com.apple.quarantine /Applications/PS5Stream.app\`
           4. Pair your PS5 in [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng/releases) first, then open the app.
 
-          Needs an Apple Silicon Mac with macOS 26 or later. See the [README](https://github.com/${GITHUB_REPOSITORY}#requirements) for which Macs run which modes.
+          Needs an Apple Silicon Mac with macOS 27 or later. See the [README](https://github.com/${GITHUB_REPOSITORY}#requirements) for which Macs run which modes.
 
           EOF
           gh release create "$GITHUB_REF_NAME" macos-nativeplay-*.zip macos-nativeplay-*.zip.sha256 \

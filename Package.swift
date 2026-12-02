@@ -8,7 +8,7 @@ let brew = "/opt/homebrew"
 
 let package = Package(
     name: "PS5Stream",
-    platforms: [.macOS("26.0")],
+    platforms: [.macOS("27.0")],
     targets: [
         .target(
             name: "RenderShaders",
