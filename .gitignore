@@ -24,3 +24,6 @@ Tools/relight/data/
 
 # SwiftPM/Xcode generated workspace; deleting it while Xcode is open triggers a workspace dialog
 .swiftpm/
+
+# Local raw research evidence (frame dumps, papers, probe inputs); summaries stay in .omp/report
+/.research/
