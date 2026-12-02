@@ -120,6 +120,15 @@ fragment float4 copyfrag(VOut in [[stage_in]], texture2d<float> src [[texture(0)
     outColor = clamp(outColor + finalDither(in.pos.xy) * (0.5 / 255.0), 0.0, 1.0);
     return float4(outColor, 1.0);
 }
+fragment float4 copyfragSDR(VOut in [[stage_in]], texture2d<float> src [[texture(0)]],
+                            constant float *transfer [[buffer(0)]]) {
+    constexpr sampler s(filter::nearest, address::clamp_to_edge);
+    float3 v = clamp(src.sample(s, in.uv).rgb, 0.0, 1.0);
+    float3 outColor = float3(transfer[clamp(uint(v.r * 4095.0), 0u, 4095u)],
+                             transfer[clamp(uint(v.g * 4095.0), 0u, 4095u)],
+                             transfer[clamp(uint(v.b * 4095.0), 0u, 4095u)]);
+    return float4(outColor, 1.0);
+}
 fragment float4 copyfragHDR(VOut in [[stage_in]], texture2d<float> src [[texture(0)]],
                             constant FitUniforms &u [[buffer(0)]]) {
     constexpr sampler s(filter::nearest, address::clamp_to_edge);
