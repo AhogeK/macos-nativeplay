@@ -21,3 +21,6 @@ Tools/relight/data/
 
 # Local editor workspace state
 .vscode/
+
+# SwiftPM/Xcode generated workspace; deleting it while Xcode is open triggers a workspace dialog
+.swiftpm/
