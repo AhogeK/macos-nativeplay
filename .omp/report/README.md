@@ -1,0 +1,36 @@
+# Report Index
+
+This is the authority for report archives. Raw reports are evidence, not active guidance. Durable conclusions live in `memory-bank/domains/`.
+
+## Current work
+
+- [AI engineering design](../design/ai-engineering-design.md)
+- [AI engineering plan](../plans/ai-engineering.md)
+
+## Archived clusters
+
+- [2026-11-28 expert review](archive/2026-11-28/) — expert handoff and implementation report.
+- [2026-11-29 stage0 latency](archive/2026-11-29/) — presentation rounds and low-latency probes.
+- [2026-11-30 enhancement, HDR, and frame generation](archive/2026-11-30/) — raw iteration evidence.
+- [2026-12-01 HDR frame generation](archive/2026-12-01/) — iteration reports and regression forensics.
+
+## Canonical destinations
+
+- [Stream modes](../../memory-bank/domains/stream-modes/)
+- [Renderer latency](../../memory-bank/domains/renderer-latency/)
+- [Frame generation](../../memory-bank/domains/frame-generation/)
+- [HDR pipeline](../../memory-bank/domains/hdr-pipeline/)
+- [AI workflow](../../memory-bank/domains/ai-workflow/)
+- [AI artifacts](../../memory-bank/domains/ai-artifacts/)
+
+## Open questions
+
+- Verify current source before claiming any historical HDR or frame-generation fix is present.
+- Re-measure SDR frame-generation latency on the exact build before changing latency architecture.
+- Decide whether `Sources/EnhancementProbe` should remain public; current accepted decision is yes.
+
+## Rules
+
+- Do not add a report without updating this index in the same round.
+- Do not link to a file that has been moved into archive.
+- Do not treat status words in archived plans as current.

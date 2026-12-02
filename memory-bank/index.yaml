@@ -1,0 +1,52 @@
+# Memory Bank Index
+
+version: 1
+updated: 2026-12-02
+purpose: locator only; facts live in the referenced files and must be verified at source
+
+read_first:
+  - path: AGENTS.md
+  - path: memory-bank/domains/README.md
+
+state:
+  - path: memory-bank/projectbrief.md
+  - path: memory-bank/activeContext.md
+  - path: memory-bank/progress.md
+  - path: memory-bank/decisions.md
+cross_cutting:
+  - path: memory-bank/techContext.md
+  - path: memory-bank/systemPatterns.md
+
+domains:
+  - path: memory-bank/domains/ai-workflow/meta.md
+  - path: memory-bank/domains/ai-artifacts/meta.md
+  - path: memory-bank/domains/stream-modes/meta.md
+  - path: memory-bank/domains/renderer-latency/meta.md
+  - path: memory-bank/domains/frame-generation/meta.md
+  - path: memory-bank/domains/hdr-pipeline/meta.md
+
+answers:
+  - id: rules
+    read_when: "Starting work, checking git authority, cleanup, or reporting"
+    path: memory-bank/domains/ai-workflow/principles.md
+  - id: artifacts
+    read_when: "Deciding where a plan, report, archive, or research note belongs"
+    path: memory-bank/domains/ai-artifacts/principles.md
+  - id: branch-boundary
+    read_when: "Preparing a cherry-pick or checking master purity"
+    path: memory-bank/domains/ai-artifacts/scenarios.md
+  - id: stream-modes
+    read_when: "Changing VSync, Low Latency, or Frame Generation behavior"
+    path: memory-bank/domains/stream-modes/meta.md
+  - id: latency
+    read_when: "Reasoning about input-to-photon latency or presentation queues"
+    path: memory-bank/domains/renderer-latency/principles.md
+  - id: frame-generation
+    read_when: "Changing interpolation, queue, static bypass, or phase scope"
+    path: memory-bank/domains/frame-generation/principles.md
+  - id: hdr
+    read_when: "Changing HDR transfer, P010 proxy, or static text flicker"
+    path: memory-bank/domains/hdr-pipeline/principles.md
+  - id: sources
+    read_when: "Checking which source is authoritative for a claim"
+    path: memory-bank/domains/ai-workflow/references.md
