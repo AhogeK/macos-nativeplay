@@ -10,6 +10,15 @@ import GameController
 import IOKit.hid
 import zlib
 
+
+/// Raw DualSense stick values in SDL/chiaki scale. GameController deadzones its axes; these
+/// bytes preserve the physical center, including small drift.
+struct RawSticks {
+    let leftX: Int16
+    let leftY: Int16
+    let rightX: Int16
+    let rightY: Int16
+}
 final class DualSenseFeedback {
     private let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
     private var device: IOHIDDevice?
@@ -56,8 +65,11 @@ final class DualSenseFeedback {
     var onPSButton: ((Bool) -> Void)?
     /// Touchpad click straight from the controller's HID input report.
     var onTouchpadButton: ((Bool) -> Void)?
+    /// Raw sticks from the controller's HID reports, bypassing GameController's deadzone.
+    var onSticks: ((RawSticks?) -> Void)?
     private var psDown = false
     private var touchpadDown = false
+    private var loggedStickReport = false
     private let inputBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 128)
 
     var summary: String {
@@ -81,7 +93,13 @@ final class DualSenseFeedback {
             }, ctx)
             IOHIDManagerRegisterDeviceRemovalCallback(manager, { ctx, _, _, dev in
                 let me = Unmanaged<DualSenseFeedback>.fromOpaque(ctx!).takeUnretainedValue()
-                me.queue.async { if me.device == dev { me.device = nil; me.hasDevice = false } }
+                me.queue.async {
+                    if me.device == dev {
+                        me.device = nil
+                        me.hasDevice = false
+                        DispatchQueue.main.async { me.onSticks?(nil) }
+                    }
+                }
             }, ctx)
             DispatchQueue.main.async { [self] in
                 IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
@@ -105,10 +123,28 @@ final class DualSenseFeedback {
         IOHIDDeviceRegisterInputReportCallback(dev, inputBuffer, 128, { ctx, _, _, _, _, report, length in
             let me = Unmanaged<DualSenseFeedback>.fromOpaque(ctx!).takeUnretainedValue()
             let index: Int
+            let axisOffset: Int
             switch report[0] {
-            case 0x01 where length >= 11: index = 10
-            case 0x31 where length >= 12: index = 11
-            default: return
+            case 0x01 where length >= 11:
+                index = 10
+                axisOffset = 1
+            case 0x31 where length >= 12:
+                index = 11
+                axisOffset = 2
+            default:
+                return
+            }
+            if length >= axisOffset + 4 {
+                let leftX = Int16(Int(report[axisOffset]) * 257 - 32768)
+                let leftY = Int16(Int(report[axisOffset + 1]) * 257 - 32768)
+                let rightX = Int16(Int(report[axisOffset + 2]) * 257 - 32768)
+                let rightY = Int16(Int(report[axisOffset + 3]) * 257 - 32768)
+                me.onSticks?(RawSticks(leftX: leftX, leftY: leftY,
+                                        rightX: rightX, rightY: rightY))
+                if !me.loggedStickReport {
+                    me.loggedStickReport = true
+                    print("dualsense: raw sticks \(leftX),\(leftY) \(rightX),\(rightY)")
+                }
             }
             let buttons = report[index]
             let down = buttons & 0x01 != 0
