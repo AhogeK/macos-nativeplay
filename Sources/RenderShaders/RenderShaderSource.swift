@@ -38,6 +38,22 @@ static float3 hdrLiftShadows(float3 lin, float blackLiftNits) {
     return lin * (liftedY / y);
 }
 
+// Keep neutral highlights neutral when the display has little EDR headroom. The window server
+// tone-maps per channel above the current headroom; compressing luminance here first avoids
+// turning white glyph edges into coloured fringes. Chromaticity is preserved by one RGB scale.
+static float3 hdrMapToHeadroom(float3 nits, float headroom) {
+    float limit = max(headroom, 1.0) * 100.0;
+    float3 c = max(nits, float3(0.0));
+    float y = dot(c, float3(0.2627, 0.6780, 0.0593));
+    float knee = 0.5 * limit;
+    if (y <= knee || y <= 1e-5) { return c; }
+    float mapped = knee + knee * (1.0 - exp(-(y - knee) / knee));
+    float3 outColor = c * (mapped / y);
+    float peak = max(max(outColor.r, outColor.g), outColor.b);
+    if (peak > limit) { outColor *= limit / peak; }
+    return outColor;
+}
+
 vertex VOut vmain(uint vid [[vertex_id]]) {
     float2 p = float2((vid << 1) & 2, vid & 2);
     VOut o;
@@ -108,7 +124,7 @@ fragment float4 copyfragHDR(VOut in [[stage_in]], texture2d<float> src [[texture
                             constant FitUniforms &u [[buffer(0)]]) {
     constexpr sampler s(filter::nearest, address::clamp_to_edge);
     float3 pq = clamp(src.sample(s, in.uv).rgb, 0.0, 1.0);
-    return float4(hdrLiftShadows(hdrPQToLinear(pq) * 100.0, 0.45), 1.0);
+    return float4(hdrMapToHeadroom(hdrLiftShadows(hdrPQToLinear(pq) * 100.0, 0.45), u.headroom), 1.0);
 }
 fragment float4 fitfrag(VOut in [[stage_in]], texture2d<float> src [[texture(0)]],
                         constant FitUniforms &u [[buffer(0)]]) {
@@ -161,7 +177,7 @@ fragment float4 fitfrag(VOut in [[stage_in]], texture2d<float> src [[texture(0)]
     }
     if (u.hdr > 0.5) {
         float3 pq = clamp(outColor, 0.0, 1.0);
-        return float4(hdrLiftShadows(hdrPQToLinear(pq) * 100.0, 0.45), 1.0);
+        return float4(hdrMapToHeadroom(hdrLiftShadows(hdrPQToLinear(pq) * 100.0, 0.45), u.headroom), 1.0);
     }
     outColor = clamp(outColor + finalDither(in.pos.xy) * (0.5 / 255.0), 0.0, 1.0);
     return float4(outColor, 1.0);
