@@ -36,7 +36,7 @@ final class FrameInterpolator {
     private var previousBuffer: CVPixelBuffer?
     private var previousPTS: CMTime?
     private var lastDecodeAt: CFTimeInterval = 0
-    private var hdrStaticBypass = false
+    private var staticBypass = false
     private var busy = false
     private var generation = 0
     private var active = false
@@ -113,7 +113,7 @@ final class FrameInterpolator {
         self.previousBuffer = nil
         self.previousPTS = nil
         self.lastDecodeAt = 0
-        self.hdrStaticBypass = false
+        self.staticBypass = false
         self.busy = false
         self.generation += 1
         self.active = true
@@ -170,7 +170,7 @@ final class FrameInterpolator {
         previousBuffer = nil
         previousPTS = nil
         lastDecodeAt = 0
-        hdrStaticBypass = false
+        staticBypass = false
         let processor = self.processor
         self.processor = nil
         self.config = nil
@@ -187,7 +187,7 @@ final class FrameInterpolator {
         previousBuffer = nil
         previousPTS = nil
         lastDecodeAt = 0
-        hdrStaticBypass = false
+        staticBypass = false
         queuedFrame = nil
         queuedPrevious = nil
         busy = false
@@ -209,7 +209,7 @@ final class FrameInterpolator {
         let previousSnapshot = previousBuffer
         let previousPTS = self.previousPTS
         let gap = lastDecodeAt > 0 ? decodedAt - lastDecodeAt : 0
-        let wasStaticBypass = self.hdrStaticBypass
+        let wasStaticBypass = self.staticBypass
         lock.unlock()
         guard isCurrent else {
             finish(generation: generation)
@@ -225,7 +225,7 @@ final class FrameInterpolator {
             previousBuffer = sourceForCompare
             self.previousPTS = pts
             lastDecodeAt = decodedAt
-            self.hdrStaticBypass = false
+            self.staticBypass = false
             lock.unlock()
             onRealOnly?(pixelBuffer, pts, receivedAt)
             finish(generation: generation)
@@ -237,10 +237,10 @@ final class FrameInterpolator {
             previous: previousPTS?.seconds ?? decodedAt - gap,
             current: decodedAt,
             sad: sad)
-        let staticBypass = isHDRSource && FrameGenerationPlan.shouldBypassStaticHDR(
+        let staticBypass = FrameGenerationPlan.shouldBypassStatic(
             currentlyBypassed: wasStaticBypass, sad: sad)
         lock.lock()
-        self.hdrStaticBypass = staticBypass
+        self.staticBypass = staticBypass
         lock.unlock()
 
         guard shouldInterpolate, !staticBypass else {

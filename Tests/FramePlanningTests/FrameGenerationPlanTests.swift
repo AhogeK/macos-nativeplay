@@ -35,7 +35,7 @@ final class FrameGenerationPlanTests: XCTestCase {
                                                             sad: 0.01))
     }
 
-    func testLowSadFramesStillInterpolateToAvoidCadenceJitter() {
+    func testLowSadFramesRemainEligibleBeforeStaticBypass() {
         XCTAssertTrue(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
                                                             current: 1.016,
                                                             sad: 0.0005))
@@ -75,26 +75,26 @@ final class FrameGenerationPlanTests: XCTestCase {
                                                              sad: 0.30))
     }
 
-    func testStaticHDRBypassEntersAtLowerThreshold() {
-        XCTAssertTrue(FrameGenerationPlan.shouldBypassStaticHDR(
+    func testStaticBypassEntersAtLowerThreshold() {
+        XCTAssertTrue(FrameGenerationPlan.shouldBypassStatic(
             currentlyBypassed: false, sad: 0.0010))
-        XCTAssertTrue(FrameGenerationPlan.shouldBypassStaticHDR(
+        XCTAssertTrue(FrameGenerationPlan.shouldBypassStatic(
             currentlyBypassed: false, sad: 0.0015))
-        XCTAssertFalse(FrameGenerationPlan.shouldBypassStaticHDR(
+        XCTAssertFalse(FrameGenerationPlan.shouldBypassStatic(
             currentlyBypassed: false, sad: 0.0016))
     }
 
-    func testStaticHDRBypassRemainsActiveInsideHysteresisBand() {
-        XCTAssertTrue(FrameGenerationPlan.shouldBypassStaticHDR(
+    func testStaticBypassRemainsActiveInsideHysteresisBand() {
+        XCTAssertTrue(FrameGenerationPlan.shouldBypassStatic(
             currentlyBypassed: true, sad: 0.0020))
-        XCTAssertTrue(FrameGenerationPlan.shouldBypassStaticHDR(
+        XCTAssertTrue(FrameGenerationPlan.shouldBypassStatic(
             currentlyBypassed: true, sad: 0.0021))
     }
 
-    func testStaticHDRBypassExitsAtUpperThreshold() {
-        XCTAssertFalse(FrameGenerationPlan.shouldBypassStaticHDR(
+    func testStaticBypassExitsAtUpperThreshold() {
+        XCTAssertFalse(FrameGenerationPlan.shouldBypassStatic(
             currentlyBypassed: true, sad: 0.0025))
-        XCTAssertFalse(FrameGenerationPlan.shouldBypassStaticHDR(
+        XCTAssertFalse(FrameGenerationPlan.shouldBypassStatic(
             currentlyBypassed: false, sad: 0.0030))
     }
 
