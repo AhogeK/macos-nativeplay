@@ -213,7 +213,7 @@ swift test
 |---|---|
 | `Sources/PS5Stream` | Session, decode, renderer, HUD, settings, audio, input, and controller feedback |
 | `Sources/FramePlanning` | Stream modes, frame planning, HDR color, output resolution, and presentation policies |
-| `Sources/RenderShaders` | Clear shader, SDR clean-up, EWA Lanczos, RCAS, and HDR/SDR transfer |
+| `Sources/RenderShaders` | Clear shader, SDR restoration, EWA Lanczos, RCAS, and HDR/SDR transfer |
 | `Sources/CPS5` | chiaki-ng bridge |
 | `Sources/EnhancementProbe` | Offline super-resolution research executable; not part of the app |
 | `Tools` | Build, packaging, and offline experiment scripts |
