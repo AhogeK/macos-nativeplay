@@ -16,6 +16,8 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
 - AI engineering structure introduced on `develop`.
 - Packaging reports vendored dependency drift; updates stay manual and verified.
 - Minimum macOS raised to 27; CI targets the `xcode-27` runner.
+- 720p/Unit 1 experiments were rejected and reverted to HEAD `25d058c`; the restored
+  1080p SDR frame-generation baseline was observed at 120 fps.
 
 ## Planned versions
 

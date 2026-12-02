@@ -7,6 +7,16 @@
 - `Sources/PS5Stream/FrameInterpolator.swift`
 - `Sources/PS5Stream/Renderer.swift`
 
+## Current contracts
+
+- HEAD `25d058c` is the restored 1080p frame-generation baseline.
+- `FrameGenerationPlan.realOnlyOutputCount(frameGenerationActive:)` returns 2 while frame
+  generation is active; the renderer expands each real-only source frame to both display beats.
+- The Unit 1 `realOnlyCooldownFrames` / `discardInFlight` fallback is not in the current source;
+  it was rejected after producing a 90 fps plateau.
+- The SDR 720p VT scaler is not in the current source; it produced green flicker and did not
+  restore 120 fps.
+
 ## Archived evidence
 
 - `.omp/report/archive/2026-12-01/`

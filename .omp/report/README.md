@@ -6,6 +6,7 @@ This is the authority for report archives. Raw reports are evidence, not active 
 
 - [AI engineering design](../design/ai-engineering-design.md)
 - [AI engineering plan](../plans/ai-engineering.md)
+- [2026-12-02 true SR research](2026-12-02/sr-research/report.md) — Apple/Veyra/paper evidence and target-aware 2K/4K SR plan.
 
 ## Archived clusters
 

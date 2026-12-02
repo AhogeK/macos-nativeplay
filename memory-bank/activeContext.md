@@ -1,32 +1,55 @@
 # Active Context
 
-## 2026-12-02 · AI engineering branch
+## Previous task (2026-12-02)
 
-The current task is to turn `develop` into a disciplined AI engineering branch. Research compared `../ctt-server`,
-`../ctt-web`, and `../code-time-tracker`. The accepted design is `.omp/design/ai-engineering-design.md`; the execution
-plan is `.omp/plans/ai-engineering.md`.
+The Unit 1 busy-VT fallback and SDR 720p interpolation experiments were rejected and reverted
+to HEAD `25d058c`. The 720p path produced green flicker and still capped at 90 fps.
 
-## Current direction
+The restored 1080p baseline was verified by the user and by the log at 13:12:53–13:13:27:
+`fi: session started 1920x1080`, `in 120 fps, shown 120 fps`, `no_pend 0`, with
+`fi: interpolated 15–27 ms` samples. Do not reintroduce the 720p scaler or the Unit 1 fallback
+without a new measured contract.
 
-- Replace scattered `docs/`, root `plans/`, and iterative reports with `AGENTS.md`, `memory-bank/`, and `.omp/`.
-- Keep raw evidence in dated archives under `.omp/report/archive/`.
-- Promote durable conclusions into domain packs.
-- Add `Tools/check-ai-boundary.sh` as the executable gate.
-- Dependency updates follow `memory-bank/techContext.md`; packaging reports drift but never auto-pulls.
-- Minimum macOS is 27.0; CI uses `xcode-27`. Host macOS may be newer.
+The experiment patch is preserved at
+`.omp/report/2026-12-02/rollback/720p-unit1.patch`. Plans are marked rejected:
+`.omp/plans/sdr-frame-generation-jitter.md`, `.omp/plans/sdr-fps-regression.md`.
+
+## Current task: 1080p restoration
+
+Plan: `.omp/plans/1080p-restoration.md`; design: `.omp/design/1080p-restoration-design.md`.
+Phase A starts with Gate 0, not with a filter.
+
+- Task 1 implements `FramePacketStats`, per-packet NAL/IRAP/IDR stats in `HEVCDecoder`,
+  `FrameDump.armSequence`, `packets.jsonl`, and `--dump-sequence` on `develop`.
+- Four real SDR Gate 0 sequences were captured (HUD/text, saturated UI, dark gradient, motion);
+  packet and 8x8 blockiness analysis is in `.omp/report/2026-12-02/restoration-a/gate0.md`.
+- Task 2 implements `RestorationMode`, cleanup migration, and the one-row Restoration control;
+  `swift test` passes 106 XCTest cases plus 17 Swift Testing cases, and build 76 packages.
+- No strong block-boundary signal was found; Phase A should target deringing, edge protection,
+  and chroma reconstruction, not a deblocking pass.
+- No commit or push for this restoration work.
+
+## AI engineering direction
+
+- `develop` is the working branch; `master` receives only cherry-picked non-AI commits.
+- `AGENTS.md` is the behavior contract; product facts belong in `memory-bank/domains/`.
+- Raw evidence belongs in dated `.omp/report/` archives; durable conclusions belong in domain
+  packs.
+- `Tools/check-ai-boundary.sh` is the executable AI-boundary gate.
+- Dependency updates follow `memory-bank/techContext.md`; minimum macOS is 27.0 and CI uses
+  `xcode-27`.
 
 ## Known prior findings
 
-- Low Latency and Frame Generation were previously conflated in the UI and renderer. Separate, honest modes are the
-  chosen direction.
-- Frame generation has inherent VT pairing and queue latency; it cannot be presented as a latency reducer.
-- HDR static text flicker was linked to alternating 8-bit proxy and native 10-bit presentation. A static bypass with
-  hysteresis is the recommended class of fix.
-- SDR frame-generation latency did not improve from threshold-only changes; front-end queue and pairing latency remain
-  the likely causes.
+- Low Latency and Frame Generation are separate, honest modes; frame generation adds fixed
+  cadence latency.
+- HDR static text flicker was linked to alternating 8-bit proxy and native 10-bit presentation;
+  static bypass with hysteresis is the chosen class of fix.
+- The last known-good 1080p SDR path reaches 120/shown 120 on this Mac. The earlier 90 plateau
+  was observed only after uncommitted experiments and is not a property of that baseline.
 
 ## Current uncertainty
 
-- Whether the currently checked-out product code includes every historical fix described in archived reports must be
-  verified from source before any product claim.
-- No new product behavior is authorized in this AI engineering round.
+- HDR white-edge and pairing behavior remain separate units; do not claim them from this change.
+- A future 120 fps optimization must preserve the restored 1080p baseline and be measured against
+  the same `in/shown/no_pend` log fields before it replaces it.
