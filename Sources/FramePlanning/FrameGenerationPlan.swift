@@ -10,10 +10,10 @@ public struct FrameGenerationPlan {
     public static let minimumRefreshHz = 100.0
     public static let maximumInputGap: CFTimeInterval = 0.035
     public static let sceneCutThreshold = 0.15
-    /// HDR-only static bypass thresholds. Entering at a lower SAD than exiting prevents
-    /// an 8-bit proxy / 10-bit native alternation from re-triggering on tiny motion.
-    public static let hdrStaticEnterThreshold = 0.0015
-    public static let hdrStaticExitThreshold = 0.0025
+    /// SDR and HDR static frames bypass VT. SDR text is otherwise softened by interpolation;
+    /// HDR additionally must not alternate between an 8-bit proxy and a native 10-bit frame.
+    public static let staticEnterThreshold = 0.0015
+    public static let staticExitThreshold = 0.0025
 
     /// ProMotion's display-link target interval jitters by microseconds. Accepting 85% of a
     /// 120 Hz beat lets an 8.31–8.34 ms tick through while still rejecting a duplicate present
@@ -44,11 +44,11 @@ public struct FrameGenerationPlan {
         frameGeneration && !lowLatency
     }
 
-    /// Stateful hysteresis for HDR static frames. `currentlyBypassed` is required because
-    /// two consecutive SADs inside the band cannot reconstruct the earlier state.
-    public static func shouldBypassStaticHDR(currentlyBypassed: Bool, sad: Double) -> Bool {
-        if currentlyBypassed { return sad < hdrStaticExitThreshold }
-        return sad <= hdrStaticEnterThreshold
+    /// Stateful hysteresis for static frames in both source formats. `currentlyBypassed` is
+    /// required because two consecutive SADs inside the band cannot reconstruct the earlier state.
+    public static func shouldBypassStatic(currentlyBypassed: Bool, sad: Double) -> Bool {
+        if currentlyBypassed { return sad < staticExitThreshold }
+        return sad <= staticEnterThreshold
     }
     public static func isActive(enabled: Bool, refreshHz: Double) -> Bool {
         enabled && refreshHz >= minimumRefreshHz - 0.5
