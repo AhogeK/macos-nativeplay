@@ -55,6 +55,8 @@ private struct ClearUniforms {
     var scale: Float
     var hdr: Float
     var cleanup: Float
+    var restorationMode: UInt32
+    var restorationStrength: Float
 }
 private struct ClearScaleUniforms {
     var hdr: Float
@@ -691,7 +693,8 @@ private final class Probe {
         enc.setFragmentTexture(c, index: 1)
         var u = ClearUniforms(matrix: uniforms.matrix, offset: uniforms.offset,
                               chroma: uniforms.chroma, scale: uniforms.scale,
-                              hdr: 0, cleanup: 0)
+                              hdr: 0, cleanup: 0, restorationMode: 0,
+                              restorationStrength: 0)
         enc.setFragmentBytes(&u, length: MemoryLayout<ClearUniforms>.stride, index: 0)
         enc.setFragmentBuffer(forwardLut, offset: 0, index: 1)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)

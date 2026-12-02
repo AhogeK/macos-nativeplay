@@ -29,6 +29,8 @@ private struct ClearUniforms {
     var scale: Float
     var hdr: Float
     var cleanup: Float
+    var restorationMode: UInt32
+    var restorationStrength: Float
 }
 private struct ClearScaleUniforms {
     var hdr: Float
@@ -43,8 +45,7 @@ private struct FitUniforms {
 
 final class RenderView: NSView {
     var onKey: ((UInt16, Bool) -> Void)?
-    /// SDR restoration selection. `cleanup` remains the shader-facing alias until the
-    /// Phase A shader consumes the full mode.
+    /// SDR restoration selection. `cleanup` reports whether an SDR clean-up pass runs.
     private(set) var restorationMode: RestorationMode = {
         SettingsMigration.restorationMode(from: UserDefaults.standard.dictionaryRepresentation())
     }()
@@ -1291,7 +1292,8 @@ final class RenderView: NSView {
                                chroma: simd_float4(chromaShift, neutralChroma, 0, 0), scale: sampleScale),
             clearUniforms: ClearUniforms(m: m, offset: simd_float3(yOff, cOff, cOff),
                                          chroma: simd_float4(chromaShift, neutralChroma, 0, 0),
-                                         scale: sampleScale, hdr: isPQ ? 1 : 0, cleanup: 0),
+                                         scale: sampleScale, hdr: isPQ ? 1 : 0, cleanup: 0,
+                                         restorationMode: 0, restorationStrength: 0),
             isTenBit: tenBit, isHDR: isPQ)
     }
 

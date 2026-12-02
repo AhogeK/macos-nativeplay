@@ -7,7 +7,9 @@ final class ShaderCompileTests: XCTestCase {
         guard let device = MTLCreateSystemDefaultDevice() else {
             throw XCTSkip("Metal device unavailable")
         }
-        XCTAssertNoThrow(try device.makeLibrary(
-            source: renderShaderSource + clearShaderSource, options: nil))
+        let library = try device.makeLibrary(
+            source: renderShaderSource + clearShaderSource, options: nil)
+        XCTAssertTrue(library.functionNames.contains("clearfrag"))
+        XCTAssertFalse(library.functionNames.contains("restorationLuma"))
     }
 }
