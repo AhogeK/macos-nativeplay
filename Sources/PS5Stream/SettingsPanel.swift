@@ -152,11 +152,15 @@ final class SettingsPanel: NSVisualEffectView {
         hud.state = v.hudEnabled ? .on : .off
         hudOpacity.floatValue = Float(v.hudOpacity)
         hudNote.stringValue = String(format: "Opacity %.0f%% · applies live", v.hudOpacity * 100)
-        if let index = StreamMode.allCases.firstIndex(of: v.streamMode) {
+        // refresh runs while a popup menu may be tracking. Re-selecting an open popup can
+        // leave duplicate checkmarks, so only change the selection when it is stale.
+        if let index = StreamMode.allCases.firstIndex(of: v.streamMode),
+           mode.indexOfSelectedItem != index {
             mode.selectItem(at: index)
         }
         modeNote.stringValue = v.streamMode.note
-        if let index = OutputResolution.allCases.firstIndex(of: v.outputResolution) {
+        if let index = OutputResolution.allCases.firstIndex(of: v.outputResolution),
+           outputResolution.indexOfSelectedItem != index {
             outputResolution.selectItem(at: index)
         }
         sharpness.floatValue = Float(v.sharpness)
