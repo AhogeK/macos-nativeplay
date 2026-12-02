@@ -43,16 +43,12 @@ private struct FitUniforms {
 
 final class RenderView: NSView {
     var onKey: ((UInt16, Bool) -> Void)?
-    /// Smooth out banding and blocky gradients on the decoded planes (D toggles, remembered).
-    private(set) var cleanup: Bool = {
-        let d = UserDefaults.standard
-        if d.bool(forKey: "stage2DebandV1") {
-            return d.object(forKey: "cleanup") as? Bool ?? true
-        }
-        d.set(true, forKey: "cleanup")
-        d.set(true, forKey: "stage2DebandV1")
-        return true
+    /// SDR restoration selection. `cleanup` remains the shader-facing alias until the
+    /// Phase A shader consumes the full mode.
+    private(set) var restorationMode: RestorationMode = {
+        SettingsMigration.restorationMode(from: UserDefaults.standard.dictionaryRepresentation())
     }()
+    var cleanup: Bool { restorationMode != .off }
     private let device = MTLCreateSystemDefaultDevice()!
     private lazy var jincLut: MTLBuffer = Self.makeJincLut(device)
     private lazy var sdrTransferLut = Self.makeTransferLut(device, hdr: false)
@@ -251,10 +247,12 @@ final class RenderView: NSView {
         onHUDConfigChanged?()
     }
 
-    func setCleanup(_ on: Bool) {
-        cleanup = on
-        UserDefaults.standard.set(on, forKey: "cleanup")
-        print("render: artifact clean-up \(on ? "on" : "off")")
+    func setRestorationMode(_ mode: RestorationMode) {
+        let supported = RestorationMode.publicCases.contains(mode) ? mode : .off
+        restorationMode = supported
+        UserDefaults.standard.set(supported.rawValue, forKey: "restorationMode")
+        UserDefaults.standard.set(supported != .off, forKey: "cleanup")
+        print("render: restoration \(supported.label)")
         onSettingsChanged?()
     }
 
@@ -676,7 +674,7 @@ final class RenderView: NSView {
     }
 
     func resetSettings() {
-        setCleanup(SettingsDefaults.cleanup)
+        setRestorationMode(SettingsDefaults.restorationMode)
         setStreamMode(SettingsDefaults.streamMode)
         setOutputResolution(SettingsDefaults.outputResolution)
         setSharpness(SettingsDefaults.sharpness)
@@ -1040,7 +1038,7 @@ final class RenderView: NSView {
         if event.isARepeat { return }
         let cmd = event.modifierFlags.contains(.command)
         switch event.charactersIgnoringModifiers {
-        case "d" where !cmd: setCleanup(!cleanup)
+        case "d" where !cmd: setRestorationMode(cleanup ? .off : .classic)
         case "v" where !cmd: armFrameDump()
         case "s" where !cmd: onToggleSettings?()
         case "q" where cmd: NSApp.terminate(nil)

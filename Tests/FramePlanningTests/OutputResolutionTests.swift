@@ -29,6 +29,7 @@ final class OutputResolutionTests: XCTestCase {
     func testResettableKeysExcludeConnectionPreferencesAndMigrationSentinel() {
         let keys = SettingsDefaults.productKeys
         XCTAssertTrue(keys.contains("cleanup"))
+        XCTAssertTrue(keys.contains("restorationMode"))
         XCTAssertTrue(keys.contains("lowLatency"))
         XCTAssertTrue(keys.contains("frameGeneration"))
         XCTAssertTrue(keys.contains("outputResolution"))

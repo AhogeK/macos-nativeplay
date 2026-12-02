@@ -1,19 +1,28 @@
-// One-shot diagnostic dump of a decoded frame. Stage 0 of the colour investigation: it answers
-// "does the decoded source already contain the banding?" before any renderer change.
+// Diagnostic dumps of decoded frames. The one-shot path answers "does the source
+// already contain the banding?"; the sequence path records a short, continuous
+// Gate 0 sample and its packet metadata.
 //
-// Writes into /tmp/ps5stream-dump-<timestamp>/:
+// One-shot writes into /tmp/ps5stream-dump-<timestamp>/:
 //   d0-attachments.txt  every CVBuffer attachment + format, plane geometry and Y min/max
 //   d1-y.pgm            full luma plane, as decoded
 //   d1-y-boost.pgm      luma with the dark end stretched 8x, so 1-code steps are visible
 //   d1-rows.csv         Y/Cb/Cr along the 25 %, 50 % and 75 % rows
 //   d1-cbcr.pgm         Cb and Cr planes side by side
+// Sequence writes frame-NNN-y.pgm, frame-NNN-cbcr.pgm and packets.jsonl.
 
 import CoreVideo
 import Foundation
+import FramePlanning
 
 enum FrameDump {
     private static var armed = false
+    private static var sequenceRemaining = 0
+    private static var sequenceIndex = 0
+    private static var sequenceDirectory: URL?
+    private static var latestPacketStats: FramePacketStats?
     private static let lock = NSLock()
+    private static let captureQueue = DispatchQueue(
+        label: "PS5Stream.FrameDump", qos: .utility)
 
     static func arm() {
         lock.lock()
@@ -22,37 +31,91 @@ enum FrameDump {
         print("dump: armed; the next decoded frame will be written to /tmp/ps5stream-dump-*")
     }
 
-    /// Captures and disarms. Returns true when a dump was written.
+    static func armSequence(count: Int) {
+        let bounded = min(max(count, 1), 300)
+        let dir = TempArtifacts.newDumpDirectory()
+        lock.lock()
+        sequenceRemaining = bounded
+        sequenceIndex = 1
+        sequenceDirectory = dir
+        latestPacketStats = nil
+        lock.unlock()
+        let readme = """
+        PS5Stream Gate 0 sequence capture
+        requested frames: \(bounded)
+        path: \(dir.path)
+        started: \(Date())
+        files: frame-NNN-y.pgm, frame-NNN-cbcr.pgm, packets.jsonl
+        """
+        try? readme.write(to: dir.appendingPathComponent("README.txt"),
+                          atomically: true, encoding: .utf8)
+        print("dump: armed sequence \(bounded); writing \(dir.path)")
+    }
+
+    static func notePacketStats(_ stats: FramePacketStats) {
+        lock.lock()
+        latestPacketStats = stats
+        lock.unlock()
+    }
+
+    /// Captures and disarms the one-shot, or advances the sequence. Returns true when written.
     @discardableResult
     static func captureIfArmed(_ pb: CVPixelBuffer) -> Bool {
         lock.lock()
-        let take = armed
-        armed = false
+        if armed {
+            armed = false
+            lock.unlock()
+            let dir = TempArtifacts.newDumpDirectory()
+            capture(pb, directory: dir, prefix: "d1", diagnostics: true)
+            return true
+        }
+        guard let dir = sequenceDirectory, sequenceRemaining > 0 else {
+            lock.unlock()
+            return false
+        }
+        let index = sequenceIndex
+        sequenceIndex += 1
+        sequenceRemaining -= 1
+        let stats = latestPacketStats
+        latestPacketStats = nil
+        let finished = sequenceRemaining == 0
+        if finished {
+            sequenceDirectory = nil
+        }
         lock.unlock()
-        guard take else { return false }
-        capture(pb)
+
+        captureQueue.async {
+            capture(pb, directory: dir, prefix: String(format: "frame-%03d", index),
+                    diagnostics: false)
+            appendPacket(index: index, stats: stats, to: dir)
+            if finished {
+                print("dump: sequence complete; wrote \(index) frames to \(dir.path)")
+            }
+        }
         return true
     }
 
-    private static func capture(_ pb: CVPixelBuffer) {
-        let dir = TempArtifacts.newDumpDirectory()
-
+    private static func capture(_ pb: CVPixelBuffer, directory: URL, prefix: String,
+                                diagnostics: Bool) {
         let format = CVPixelBufferGetPixelFormatType(pb)
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
+        let attachmentName = prefix == "d1" ? "d0-attachments.txt" : "\(prefix)-attachments.txt"
         var info = """
         pixel format: \(fourCC(format))
         dimensions: \(w)x\(h)
         planes: \(CVPixelBufferGetPlaneCount(pb))
         attachments:
         """
-        if let attachments = CVBufferCopyAttachments(pb, .shouldPropagate) as? [String: Any] {
-            for key in attachments.keys.sorted() {
-                info += "\n  \(key) = \(attachments[key]!)"
+        if diagnostics {
+            if let attachments = CVBufferCopyAttachments(pb, .shouldPropagate) as? [String: Any] {
+                for key in attachments.keys.sorted() {
+                    info += "\n  \(key) = \(attachments[key]!)"
+                }
             }
-        }
-        if let attachments = CVBufferCopyAttachments(pb, .shouldNotPropagate) as? [String: Any] {
-            for key in attachments.keys.sorted() {
-                info += "\n  (not propagated) \(key) = \(attachments[key]!)"
+            if let attachments = CVBufferCopyAttachments(pb, .shouldNotPropagate) as? [String: Any] {
+                for key in attachments.keys.sorted() {
+                    info += "\n  (not propagated) \(key) = \(attachments[key]!)"
+                }
             }
         }
 
@@ -60,9 +123,11 @@ enum FrameDump {
         defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
 
         guard CVPixelBufferIsPlanar(pb), CVPixelBufferGetPlaneCount(pb) >= 2 else {
-            try? info.write(to: dir.appendingPathComponent("d0-attachments.txt"),
-                            atomically: true, encoding: .utf8)
-            print("dump: wrote \(dir.path) (non-planar \(fourCC(format)); no Y/Cb/Cr planes)")
+            if diagnostics {
+                try? info.write(to: directory.appendingPathComponent(attachmentName),
+                                atomically: true, encoding: .utf8)
+            }
+            print("dump: wrote \(directory.path) (non-planar \(fourCC(format)); no Y/Cb/Cr planes)")
             return
         }
 
@@ -91,18 +156,21 @@ enum FrameDump {
                     maxY = max(maxY, v)
                 }
             }
-            info += "\nplane 0: \(pw)x\(ph) stride \(stride), Y min \(minY) max \(maxY)"
-            writePGM(dir.appendingPathComponent("d1-y.pgm"), pixels: luma, width: pw, height: ph,
-                     maxValue: maxCode)
-            // Stretch the darkest 32 codes of the video range so one-code steps become visible.
-            let boosted = luma.map { v -> UInt16 in
-                let d = Int(v) - (isTenBit ? 64 : 16)
-                return UInt16(max(0, min(maxCode, d * 8)))
+            if diagnostics {
+                info += "\nplane 0: \(pw)x\(ph) stride \(stride), Y min \(minY) max \(maxY)"
             }
-            writePGM(dir.appendingPathComponent("d1-y-boost.pgm"), pixels: boosted,
+            writePGM(directory.appendingPathComponent("\(prefix)-y.pgm"), pixels: luma,
                      width: pw, height: ph, maxValue: maxCode)
-            writeRows(dir.appendingPathComponent("d1-rows.csv"), luma: luma, lumaWidth: pw,
-                      lumaHeight: ph, pb: pb, isTenBit: isTenBit)
+            if diagnostics {
+                let boosted = luma.map { v -> UInt16 in
+                    let d = Int(v) - (isTenBit ? 64 : 16)
+                    return UInt16(max(0, min(maxCode, d * 8)))
+                }
+                writePGM(directory.appendingPathComponent("\(prefix)-y-boost.pgm"), pixels: boosted,
+                         width: pw, height: ph, maxValue: maxCode)
+                writeRows(directory.appendingPathComponent("\(prefix)-rows.csv"), luma: luma,
+                          lumaWidth: pw, lumaHeight: ph, pb: pb, isTenBit: isTenBit)
+            }
         }
 
         // Plane 1: interleaved Cb/Cr, written side by side.
@@ -129,14 +197,41 @@ enum FrameDump {
                     pixels[y * cw * 2 + cw + x] = UInt16(vcr)
                 }
             }
-            info += "\nplane 1: \(cw)x\(ch) interleaved CbCr, stride \(stride)"
-            writePGM(dir.appendingPathComponent("d1-cbcr.pgm"), pixels: pixels,
+            if diagnostics {
+                info += "\nplane 1: \(cw)x\(ch) interleaved CbCr, stride \(stride)"
+            }
+            writePGM(directory.appendingPathComponent("\(prefix)-cbcr.pgm"), pixels: pixels,
                      width: cw * 2, height: ch, maxValue: maxCode)
         }
 
-        try? info.write(to: dir.appendingPathComponent("d0-attachments.txt"),
-                        atomically: true, encoding: .utf8)
-        print("dump: wrote \(dir.path) (pixel format \(fourCC(format)), \(w)x\(h))")
+        if diagnostics {
+            try? info.write(to: directory.appendingPathComponent(attachmentName),
+                            atomically: true, encoding: .utf8)
+        }
+        print("dump: wrote \(directory.path) (\(prefix), \(fourCC(format)), \(w)x\(h))")
+    }
+
+    private static func appendPacket(index: Int, stats: FramePacketStats?, to directory: URL) {
+        var record: [String: Any] = ["frameIndex": index]
+        if let stats {
+            record["receivedAt"] = stats.receivedAt
+            record["bytes"] = stats.bytes
+            record["nalTypes"] = stats.nalTypes.map(Int.init)
+            record["isIRAP"] = stats.isIRAP
+            record["isIDR"] = stats.isIDR
+        }
+        guard JSONSerialization.isValidJSONObject(record),
+              let data = try? JSONSerialization.data(withJSONObject: record) else { return }
+        var line = data
+        line.append(0x0A)
+        let url = directory.appendingPathComponent("packets.jsonl")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+        }
+        guard let handle = try? FileHandle(forWritingTo: url) else { return }
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: line)
     }
 
     private static func writePGM(_ url: URL, pixels: [UInt16], width: Int, height: Int,

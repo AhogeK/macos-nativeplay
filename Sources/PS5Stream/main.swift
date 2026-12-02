@@ -1,10 +1,10 @@
 // PS5Stream: native PS5 Remote Play for Apple silicon. The stream is a fixed 1080p60 SDR
 // transport, rendered natively into a 1920×1080 drawable and aspect-fit to the window.
 //
-//   PS5Stream --host 192.168.1.20 [--bitrate 100000] [--no-dualsense] [--windowed] [--screen builtin] [--on-quit ask|rest|keep] [--hud|--no-hud] [--hud-opacity 0.35] [--verbose]
+//   PS5Stream --host 192.168.1.20 [--bitrate 100000] [--no-dualsense] [--windowed] [--screen builtin] [--on-quit ask|rest|keep] [--hud|--no-hud] [--hud-opacity 0.35] [--dump-sequence N] [--verbose]
 //   PS5Stream --file clip.mov          (offline test of the render pipeline)
 //
-// Keys: D toggles artifact clean-up, V dumps the next decoded frame, M toggles the microphone,
+// Keys: D toggles restoration, V dumps the next decoded frame, M toggles the microphone,
 // S or Cmd-, shows settings, Cmd-Q quits, Cmd-Ctrl-F full screen.
 // Without a controller: arrows = d-pad, Return = cross, Esc = circle, P = PS, O = options, T = touchpad.
 
@@ -43,6 +43,7 @@ struct Options {
     var builtinScreen = false
     var testOverlayScreen: Int?
     var dumpFrame = false
+    var dumpSequence: Int?
     var hudEnabled = (UserDefaults.standard.object(forKey: "hudEnabled") as? NSNumber)?.boolValue ?? true
     var hudOpacity = (UserDefaults.standard.object(forKey: "hudOpacity") as? NSNumber)?.doubleValue ?? 0.35
 
@@ -62,6 +63,7 @@ struct Options {
             case "--seconds": seconds = it.next().flatMap { Double($0) }
             case "--test-feedback": testFeedback = true
             case "--dump-frame": dumpFrame = true
+            case "--dump-sequence": dumpSequence = it.next().flatMap(Int.init)
             case "--hdr": hdr = true
             case "--no-hdr": hdr = false
             case "--hdr-switch-after": hdrSwitchAfter = it.next().flatMap(Double.init)
@@ -161,7 +163,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let view = RenderView(frame: .zero)
         view.setHUDEnabled(options.hudEnabled)
         view.setHUDOpacity(options.hudOpacity)
-        if options.dumpFrame { view.armFrameDump() }
+        if let count = options.dumpSequence {
+            FrameDump.armSequence(count: count)
+        } else if options.dumpFrame {
+            view.armFrameDump()
+        }
         view.onMemoryPressure = { [weak self] in
             guard let self else { return }
             self.streaming = false
@@ -249,6 +255,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         client.verbose = options.verbose
         client.decoder.onFrame = { [weak view] pb, decodedAt, receivedAt in
             view?.submit(pb, decodeAt: decodedAt, receivedAt: receivedAt)
+        }
+        client.decoder.onPacketStats = { stats in
+            FrameDump.notePacketStats(stats)
         }
         client.onQuit = { [weak self] reason in
             guard let self else { return }

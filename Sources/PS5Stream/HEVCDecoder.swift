@@ -10,6 +10,7 @@ final class HEVCDecoder {
     var onNeedsKeyframe: (() -> Void)?
     var hdrEnabled = false
     var onFrame: ((CVPixelBuffer, CFTimeInterval, CFTimeInterval) -> Void)?
+    var onPacketStats: ((FramePacketStats) -> Void)?
     private(set) var lastDecodeMs = 0.0
     private(set) var samplesIn = 0
     private(set) var framesOut = 0
@@ -102,9 +103,10 @@ final class HEVCDecoder {
     func decode(_ buf: UnsafeBufferPointer<UInt8>, receivedAt: CFTimeInterval = 0) -> Bool {
         var sample = Data()
         var paramsChanged = false
-        var hasIRAP = false
+        var nalTypes: [UInt8] = []
         for nal in nalUnits(buf) {
             let type = (nal[0] >> 1) & 0x3f
+            nalTypes.append(type)
             switch type {
             case 32, 33, 34:
                 let d = Data(nal)
@@ -112,7 +114,6 @@ final class HEVCDecoder {
                 if type == 33, sps != d { sps = d; paramsChanged = true }
                 if type == 34, pps != d { pps = d; paramsChanged = true }
             case 0..<32:  // picture data
-                if (16...21).contains(type) { hasIRAP = true }
                 var len = UInt32(nal.count).bigEndian
                 withUnsafeBytes(of: &len) { sample.append(contentsOf: $0) }
                 sample.append(nal)
@@ -120,7 +121,10 @@ final class HEVCDecoder {
                 break  // AUD, SEI etc.
             }
         }
-        if recovery.awaitingKeyframe && !hasIRAP {
+        let stats = FramePacketStats.classify(
+            nalTypes: nalTypes, bytes: buf.count, receivedAt: Double(receivedAt))
+        onPacketStats?(stats)
+        if recovery.awaitingKeyframe && !stats.isIRAP {
             if paramsChanged || session == nil { _ = rebuildSession() }
             return false
         }
