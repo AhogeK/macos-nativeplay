@@ -14,6 +14,8 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
 - Release workflow restricted to milestone tags and manual dispatch.
 - vendored libevent rebuilt for macOS 26 CI compatibility.
 - AI engineering structure introduced on `develop`.
+- Packaging reports vendored dependency drift; updates stay manual and verified.
+- Minimum macOS raised to 27; CI targets the `xcode-27` runner.
 
 ## Planned versions
 

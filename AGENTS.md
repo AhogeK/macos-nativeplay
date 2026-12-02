@@ -171,8 +171,10 @@ AI-only 路径：
 ### R14: 依赖、构建与发布（强制）
 
 - 新增/升级依赖前先给分析：目的、替代方案、传递依赖、许可证、安全、与当前 Swift/macOS 工具链兼容性。
-- `Package.swift` 使用 swift-tools-version 5.9，目标 macOS 26。
-- CI 在 `macos-26` 上装 Homebrew 构建依赖，并从 submodule 构建 libchiaki。
+- 依赖更新按 `memory-bank/techContext.md` 的 “Dependency update task” 执行；`README.md` 的 Releasing 不是依赖版本清单。
+- 宿主 macOS/Xcode 可以保持最新；应用 deployment target 27.0 是当前发布契约，依赖任务不得擅自提高。
+- `Package.swift` 使用 swift-tools-version 5.9，目标 macOS 27。
+- CI 在 `xcode-27` 上装 Homebrew 构建依赖，并从 submodule 构建 libchiaki。
 - 发布 app 不得动态链接 Homebrew 库；CI 用 `otool -L` 检查。
 - vendor 二进制和静态库是构建契约的一部分；改动必须记录原因并在目标 SDK 上干净重建。
 - CI 只在 milestone tag `vMAJOR.MINOR.PATCH` 和手动 dispatch 时运行；分支 push/PR 不构建。

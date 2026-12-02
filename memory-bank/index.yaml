@@ -47,6 +47,9 @@ answers:
   - id: hdr
     read_when: "Changing HDR transfer, P010 proxy, or static text flicker"
     path: memory-bank/domains/hdr-pipeline/principles.md
+  - id: dependencies
+    read_when: "Updating chiaki-ng, static libraries, Homebrew tools, or the macOS toolchain"
+    path: memory-bank/techContext.md
   - id: sources
     read_when: "Checking which source is authoritative for a claim"
     path: memory-bank/domains/ai-workflow/references.md

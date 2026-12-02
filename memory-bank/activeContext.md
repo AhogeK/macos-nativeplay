@@ -12,6 +12,8 @@ plan is `.omp/plans/ai-engineering.md`.
 - Keep raw evidence in dated archives under `.omp/report/archive/`.
 - Promote durable conclusions into domain packs.
 - Add `Tools/check-ai-boundary.sh` as the executable gate.
+- Dependency updates follow `memory-bank/techContext.md`; packaging reports drift but never auto-pulls.
+- Minimum macOS is 27.0; CI uses `xcode-27`. Host macOS may be newer.
 
 ## Known prior findings
 

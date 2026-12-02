@@ -27,3 +27,17 @@ minimum-latency path. This avoids a state conflict that cannot be satisfied hone
 
 Static text flicker is addressed by suppressing VT alternation for near-static frames with hysteresis. Re-attaching PQ
 transfer tags is not the primary fix because Apple’s documented contracts do not promise that semantic.
+
+## 2026-12-02 · Dependency updates are checked, not auto-pulled
+
+`Tools/make-app.sh` reports chiaki-ng and Homebrew drift but never updates. Static libraries must be
+rebuilt for `minos 26.0`; the host macOS may be latest, while the app deployment target is 27.0
+because only macOS 27 is available for validation. This keeps packaging reproducible and avoids
+claiming an untested runtime.
+
+## 2026-12-02 · Minimum macOS raised to 27
+
+The project has no macOS 26 test product, so macOS 26 support cannot be claimed. The app now
+requires macOS 27.0 in `Package.swift` and `LSMinimumSystemVersion`; CI uses the `xcode-27` runner.
+The vendored static libraries remain at `minos 26.0`, which is compatible with the higher app
+minimum.
