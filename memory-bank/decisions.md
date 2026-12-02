@@ -41,3 +41,10 @@ The project has no macOS 26 test product, so macOS 26 support cannot be claimed.
 requires macOS 27.0 in `Package.swift` and `LSMinimumSystemVersion`; CI uses the `xcode-27` runner.
 The vendored static libraries remain at `minos 26.0`, which is compatible with the higher app
 minimum.
+
+## 2026-12-02 · Restoration primitives land before live activation
+
+Phase A shader primitives and the compile test land without activating the live path; `Classic`
+keeps the legacy deband path. The new branch is activated only after Task 4 records the strength-0
+residual and GPU cost and Task 5 adds the one-way budget lock. This keeps an unmeasured filter off
+the live path.

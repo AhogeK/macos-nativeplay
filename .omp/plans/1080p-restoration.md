@@ -1,9 +1,34 @@
 # Plan: 1080p Restoration — Gate 0 + Phase A (revised)
 
 Date: 2026-12-02
-Status: in-progress — Task 1 capture code implemented; real Gate 0 sample pending
+Status: in-progress — Gate 0 recorded; Task 3 shader primitives implemented; Task 4/5 pending
 Design: `.omp/design/1080p-restoration-design.md`
 Evidence ledger: `.research/20261202-1445-1080p-restore/evidence.jsonl`
+
+Gate 0 report: `.omp/report/2026-12-02/restoration-a/gate0.md`
+
+## Task status (2026-12-02)
+
+| Task | State | Evidence / next |
+|---|---|---|
+| 1 Gate 0 capture | Done | Four scenes × 30 frames; Gate 0 report |
+| 2 Mode, migration, UI | Done | Commit `2197e87`; `RestorationModeTests` |
+| 3 Shader primitives | Implemented, not accepted | `ShaderCompileTests` green; strength-0 LSB unmeasured |
+| 4 Offline probe | Not started | Needs `--restore` and a 4K→1080p HEVC fixture |
+| 5 Renderer integration | Blocked | Task 4 numbers; `RestorationBudgetPolicy` absent |
+| 6 Gate A live | Blocked | Real-console run and user visual judgment |
+| 7 Phase B plan | Blocked | After Gate A |
+
+## Review outcome (2026-12-02)
+
+- Live `restorationMode` wiring was reverted; Task 3 keeps `ClearUniforms` fields only. `Classic`
+  still runs the legacy `debandRGB` path through the `cleanup` alias until Task 5.
+- `restorationChroma` now probes luma at the chroma sample position and returns the base
+  `chromaBicubic` chroma when the gate rejects a neighborhood.
+- `RestorationMode.shaderValue` was removed after the wiring revert; Task 5 must add the 0/1/2
+  mapping with a test.
+- Task 3's zero-residual requirement is structurally satisfied by `mix(..., 0)`; the Gate 0
+  fixture LSB measurement remains Task 4 work.
 
 ## Objective
 
@@ -21,26 +46,33 @@ Non-goals for this plan:
 
 ## Evidence that constrains the design
 
-- `Sources/PS5Stream/HEVCDecoder.swift:71-74` creates a 10-bit `x420` session and falls back to 8-bit `420v`.
-- `Sources/PS5Stream/Renderer.swift:1266-1280` defines `cleaned = cleaning && !info.isTenBit`; restoration is SDR only.
-- `Sources/RenderShaders/ClearShaderSource.swift:175-177` makes `debandRGB` add pre-scale luma grain. That is not
-  restoration and must not run in the Classic path.
-- `Sources/EnhancementProbe/NeuralUpscaler.swift:1-40` is hand-written Metal compute, not Core ML or MPSGraph.
-- `Sources/PS5Stream/Renderer.swift:1608-1650` runs `preRender` on frame arrival; `displayLinkTick` only presents
-  ready frames. A 60 Hz source can therefore receive one restoration pass and display at 120 Hz without a
-  120 Hz restoration pass.
-- `Sources/PS5Stream/Renderer.swift` allocates `presentTexture` with `.rgba16Float`; `clprender`'s color attachment
-  is also `.rgba16Float`. Do not introduce an 8-bit restoration intermediate.
-- Gate 0 evidence from the design: packet bytes/pixels is not monotonic with artifact severity; it must not
-  condition A or B.
+- `Sources/PS5Stream/HEVCDecoder.swift:73-75` requests a 10-bit `x420` session for HDR and 8-bit
+  `420v` for SDR.
+- `Sources/PS5Stream/Renderer.swift:1313-1325` defines `cleaned = cleaning && !info.isTenBit`;
+  restoration is SDR only.
+- `Sources/RenderShaders/ClearShaderSource.swift:142-178` makes `debandRGB` add pre-scale luma
+  grain. That is not restoration and must not run in the Classic path.
+- `Sources/EnhancementProbe/NeuralUpscaler.swift:1-40` is hand-written Metal compute, not Core ML
+  or MPSGraph.
+- `Sources/PS5Stream/Renderer.swift:501` runs `preRender` on frame arrival; `displayLinkTick`
+  (line 771) only wakes the render queue. A 60 Hz source can therefore receive one restoration
+  pass and display at 120 Hz without a 120 Hz restoration pass.
+- `Sources/PS5Stream/Renderer.swift:1358-1359` allocates `presentTexture` with `.rgba16Float`;
+  `clprender`'s color attachment is also `.rgba16Float`. Do not introduce an 8-bit restoration
+  intermediate.
+- Gate 0 evidence from the design: packet bytes/pixels is not monotonic with artifact severity; it
+  must not condition A or B.
 
 ## Hard contracts
 
 - User-facing modes: `Off`, `Classic`, `Neural`. Phase A exposes `Off` and `Classic`; `Neural` is disabled.
 - Internal debug mode: `legacyClear`, never selectable or persisted by the public UI.
-- Storage stays `OutputResolution.cleanup`; `RestorationMode` is its typed interpretation. No second product switch.
+- Storage is `restorationMode` with the old `cleanup` boolean as a non-authoritative alias; no second
+  product switch.
 - New install default: `RestorationMode.off` until Gate A passes.
 - Migration: `cleanup=false -> off`; `cleanup=true -> classic`; absent/invalid -> off.
+- Phase A activation is staged: shader primitives may land while `Classic` stays on the legacy deband
+  path; activate the new branch only after Task 4 measurements and Task 5's one-way budget lock.
 - A is luma restoration with chroma guided by restored luma; B is neural luma with the same chroma contract.
   Never A on luma then B on that output.
 - HDR (`isTenBit`) bypasses restoration entirely.
@@ -88,7 +120,7 @@ Implementation:
 
 Gate 0 execution (real machine, SDR, Frame generation off):
 
-- Run `build/PS5Stream.app` with `--sdr --dump-sequence 30`.
+- Run `build/PS5Stream.app` without `--hdr` (SDR is the default) and with `--dump-sequence 30`.
 - Capture four 30-frame scenes: sharp HUD/text, saturated red/blue UI, dark gradient, fast motion.
 - Keep artifacts in `.research/20261202-1445-1080p-restore/gate0/<scene>/`.
 - Analyze NAL structure, IRAP frequency, bytes, blocking/ringing at 1:1 and 2x; record counts and representative
@@ -100,6 +132,11 @@ Acceptance:
 - 30/30 frames and 30 packet records (or a documented short capture) exist per scene;
 - every record has a timestamp and NAL list; no claim of PTS where the decoder does not expose one;
 - the app remains interactive; no frame is synchronously copied on the decode thread.
+
+Result (2026-12-02): four 30-frame SDR sequences were captured; every frame has a packet record.
+The 30-frame windows contain only NAL type 1, so GOP/B-frame structure is unknown. The 8×8
+boundary/interior ratios are weak (0.98–1.20). Full numbers:
+`.omp/report/2026-12-02/restoration-a/gate0.md`.
 
 ## Task 2 — Restoration mode, migration, and one-row UI
 
@@ -141,6 +178,10 @@ Acceptance:
 - no second switch exists; the old key is only an alias;
 - tests cover true/false/absent/invalid.
 
+Result (2026-12-02): implemented in commit `2197e87`. `RestorationModeTests` covers absent, true,
+false, invalid, and the stored-value-over-alias cases; the one-row control shows `Off` and
+`Classic` and keeps `Neural` disabled.
+
 ## Task 3 — Phase A shader primitives and compile tests
 
 Purpose: add restoration after Gate 0 shows what artifact classes need; keep the shader entry-point test honest.
@@ -169,12 +210,19 @@ Implementation:
 6. `restorationStrength = 0` must be bit-identical or ≤1 LSB to `off` for the SDR fixture; this is a hard
    zero-residual contract, not a visual preference.
 
+Result (2026-12-02): primitives and compile test implemented. `clearfrag` compiles and remains the
+only entry point; `restorationLuma` and `restorationChroma` are helpers. The renderer still
+runs the legacy deband path through `cleanup`, so the new branch is dormant until Task 5.
+
 Acceptance:
 
-- `clearfrag` compiles for both SDR and HDR pipelines;
-- `restorationStrength=0` has no residual above 1 LSB on the Gate 0 fixture;
-- no helper function is required to appear in `functionNames`;
-- `debandRGB` grain is absent from `classic`.
+- [x] `clearfrag` compiles in the shared SDR/HDR library;
+- [ ] `restorationStrength=0` ≤1 LSB on the Gate 0 fixture — deferred to Task 4; structural
+  identity only today;
+- [x] no helper function is required to appear in `functionNames`;
+- [x] `debandRGB` grain is absent from `classic`.
+
+The 0.035/0.12 and 0.04/0.16 thresholds are provisional until Gate A tunes them on the fixtures.
 
 ## Task 4 — Offline probe before Renderer integration
 
@@ -182,9 +230,8 @@ Purpose: prove quality, zero residual, and GPU cost offline before touching live
 
 Files:
 
-- `Sources/EnhancementProbe/EnhancementProbe.swift`.
-- `Sources/EnhancementProbe/EnhancementPipeline.swift`.
-- `Sources/PS5Stream/ClearShaderSource.swift` (read/shared contract only; no runtime wiring).
+- `Sources/EnhancementProbe/main.swift` (CLI, clear pass, fixture loading).
+- `Sources/RenderShaders/ClearShaderSource.swift` (read/shared contract only; no runtime wiring).
 - `.omp/report/2026-12-02/restoration-a/` (measurements, not runtime).
 
 Implementation:
@@ -212,14 +259,22 @@ Acceptance:
 - `off`/`classic` comparison is reproducible from the same command;
 - no runtime change in this task.
 
+Fixture status (2026-12-02): `.research/20261202-1410-true-sr/probe-input` contains two 1920x1080
+8-bit biplanar frames; Gate 0 has four 16-bit PGM sequences. A 4K clean master and a low-latency
+HEVC round-trip still have to be produced. Gate 0 frames are for visual confirmation, not
+synthetic ground-truth scoring.
+
 ## Task 5 — Renderer integration, HDR bypass, and non-oscillating fallback
 
 Purpose: connect the validated shader without introducing HDR work or a fallback loop.
 
+Status (2026-12-02): blocked by Task 4's `deltaGpuMs` and zero-residual results.
+`RestorationBudgetPolicy.swift` does not exist yet.
+
 Files:
 
 - `Sources/PS5Stream/Renderer.swift`.
-- `Sources/PS5Stream/RestorationBudgetPolicy.swift` (new).
+- `Sources/FramePlanning/RestorationBudgetPolicy.swift` (new, pure policy; no Metal/AppKit).
 - `Tests/FramePlanningTests/RestorationBudgetPolicyTests.swift` (new).
 
 Implementation:
@@ -258,6 +313,9 @@ Run SDR only, with HDR disabled:
 - verify fallback logs and no HDR path change;
 - record FPS/latency before/after; do not accept a mode that cannot sustain the source cadence.
 
+Human acceptance: this gate requires a real console session and a visual judgment of text
+softness/shift, 30-frame flicker, and cadence. Unit tests and the offline probe cannot substitute.
+
 Gate A passes only if:
 
 - text is not softer or shifted;
@@ -286,6 +344,8 @@ git diff --check
 Tools/check-ai-boundary.sh
 swift test --filter FramePacketStatsTests
 swift test --filter RestorationModeTests
+swift test --filter ShaderCompileTests
+swift build --product EnhancementProbe
 swift test --filter RestorationBudgetPolicyTests
 swift test
 Tools/make-app.sh
@@ -302,10 +362,16 @@ Gate 0 and Gate A require real app runs, not just unit tests. Record exact comma
 - Fallback oscillates: the policy is wrong; lock it, do not add more thresholds.
 - HDR path changes: revert that part; Phase A is SDR only.
 - Any source-time timestamp is labeled `receivedAt`, never `PTS`, unless a real PTS is parsed.
+- Activating `classic` before Task 4/5 leaves an unmeasured filter on the live path with no budget
+  lock; keep the renderer on the legacy deband path until both land.
+- Chroma guidance must sample luma at the chroma sample position; one chroma texel spans two luma
+  texels, so a one-texel luma probe misaligns edge protection.
 
 ## Delivery discipline
 
 - One logical change per task; no mixed commits.
 - Do not commit or push without explicit current-turn authorization.
 - Keep research artifacts in `.omp/report`/`.research`, not in runtime sources.
-- Update `memory-bank/activeContext.md` and the relevant domain after each accepted task.
+- Update `memory-bank/activeContext.md`, the task status table, and the relevant domain in the same
+  round as the code or evidence change.
+- A checked plan item needs its evidence; do not tick a gate that did not run.

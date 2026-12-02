@@ -22,6 +22,9 @@
 
 - `swift test`: focused Swift test suite.
 - `Tools/make-app.sh`: build and package the app.
+- `swift test --filter ShaderCompileTests`: compiles the Clear shader and asserts `clearfrag` is an
+  entry point.
+- `swift build --product EnhancementProbe`: builds the offline research executable.
 - `Tools/check-ai-boundary.sh`: AI structure and branch boundary gate.
 
 ## Verification snapshot

@@ -18,6 +18,8 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
 - Minimum macOS raised to 27; CI targets the `xcode-27` runner.
 - 720p/Unit 1 experiments were rejected and reverted to HEAD `25d058c`; the restored
   1080p SDR frame-generation baseline was observed at 120 fps.
+- Restoration Phase A groundwork: Gate 0 capture, typed `RestorationMode` with migration, and the
+  `clearfrag` restoration primitives with a compile test. Live activation remains gated on Task 4/5.
 
 ## Planned versions
 

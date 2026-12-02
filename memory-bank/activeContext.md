@@ -25,6 +25,11 @@ Phase A starts with Gate 0, not with a filter.
   packet and 8x8 blockiness analysis is in `.omp/report/2026-12-02/restoration-a/gate0.md`.
 - Task 2 implements `RestorationMode`, cleanup migration, and the one-row Restoration control;
   `swift test` passes 106 XCTest cases plus 17 Swift Testing cases, and build 76 packages.
+- Task 3 adds the Phase A shader primitives (`restorationLuma`, `restorationChroma`,
+  `restorationMode`/`restorationStrength` uniforms) and the `clearfrag` entry-point test. Review
+  aligned the chroma probe to the chroma sample position and made the gate return base bicubic
+  chroma; live wiring was reverted. `Classic` still runs the legacy deband branch; Task 4 owns the
+  strength-0 LSB measurement and Task 5 owns the live mode wiring.
 - No strong block-boundary signal was found; Phase A should target deringing, edge protection,
   and chroma reconstruction, not a deblocking pass.
 - No commit or push for this restoration work.
@@ -38,6 +43,8 @@ Phase A starts with Gate 0, not with a filter.
 - `Tools/check-ai-boundary.sh` is the executable AI-boundary gate.
 - Dependency updates follow `memory-bank/techContext.md`; minimum macOS is 27.0 and CI uses
   `xcode-27`.
+- `AGENTS.md` adds plan-status sync (R2), task-boundary gates (R8), and shader verification (R22);
+  R21 leaves the change pending user confirmation.
 
 ## Known prior findings
 

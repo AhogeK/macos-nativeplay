@@ -24,6 +24,7 @@
 | 已接受决策 | `decisions.md` |
 
 修改记忆前先读目标文件；锚点必须落在目标行自身，禁止跨行覆盖相邻条目。改完用 `git diff -- <file>` 核对除预期行外零变动。
+- 计划文件的 Status/任务状态表属于当前状态：代码或验证状态变化时同轮更新，不得只改代码不改计划。
 
 ### R3: 分支边界（强制）
 
@@ -49,7 +50,8 @@ AI-only 路径：
 
 ### R4: Git 授权（强制）
 
-禁止擅自执行 `git add/commit/push/rebase/merge/reset/stash/cherry-pick/tag`、`gh pr create/merge`。只读 `status/log/diff/show` 可自主执行。
+禁止擅自执行 `git add/commit/push/rebase/merge/reset/stash/cherry-pick/tag`、
+`gh pr create/merge`。只读 `status/log/diff/show` 可自主执行。
 
 - 授权按当前用户消息、按指名变更生效，用完即失效。
 - “修好它”“继续”“审查通过”“按计划来”都不是提交授权。
@@ -124,6 +126,7 @@ AI-only 路径：
 - 每项待办必须能在当前位置完成，不把后续阶段的验收塞进前置任务。
 - 把计划项标完成时，同批写交付内容与验证证据，不能只改状态。
 - 收尾把 todo 清零；不留过期条目。
+- 计划中的任务边界是契约：不得把后续任务的 live 接线、测量或验收提前到当前任务；前序 gate 未过时不得激活 live 行为。
 
 ### R9: 项目一致性（强制）
 
@@ -267,7 +270,8 @@ AI-only 路径：
 |---|---|
 | 仅 AI 结构 | `Tools/check-ai-boundary.sh` + `git diff --check` |
 | Swift 逻辑 | 聚焦测试，再跑调用方测试 |
-| 打包/shader | `swift test` + `Tools/make-app.sh` |
+| 打包 | `swift test` + `Tools/make-app.sh` |
+| shader 源码/行为 | `swift test --filter ShaderCompileTests`；行为变更另需离线 fixture 或真实画面证据 |
 | UI 行为 | 用精确 build 和参数看真实界面 |
 
 - 检查证明不了声明，就明说。

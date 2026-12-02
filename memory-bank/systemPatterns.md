@@ -22,6 +22,13 @@ and queue limits. Queue depth is a latency budget, not merely a rendering detail
 HDR and SDR paths differ in bit depth and transfer handling. Do not collapse them into one abstract “color frame” for
 reasoning about flicker or artifacts.
 
+## SDR restoration
+
+SDR restoration is a pre-scale branch in `Sources/RenderShaders/ClearShaderSource.swift`; HDR
+returns before it. The shader takes `restorationMode`/`restorationStrength`, and the live renderer
+still routes `Classic` through the legacy `cleanup` deband path until the Phase A gates pass.
+Contract details: `memory-bank/domains/restoration/`.
+
 ## AI knowledge flow
 
 `AGENTS.md` binds behavior. `memory-bank/index.yaml` routes. Domain packs carry durable knowledge. `.omp/` carries work

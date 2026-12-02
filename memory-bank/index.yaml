@@ -24,6 +24,7 @@ domains:
   - path: memory-bank/domains/renderer-latency/meta.md
   - path: memory-bank/domains/frame-generation/meta.md
   - path: memory-bank/domains/hdr-pipeline/meta.md
+  - path: memory-bank/domains/restoration/meta.md
 
 answers:
   - id: rules
@@ -47,6 +48,9 @@ answers:
   - id: hdr
     read_when: "Changing HDR transfer, P010 proxy, or static text flicker"
     path: memory-bank/domains/hdr-pipeline/principles.md
+  - id: restoration
+    read_when: "Changing SDR restoration modes, ClearUniforms, or luma/chroma restoration"
+    path: memory-bank/domains/restoration/principles.md
   - id: dependencies
     read_when: "Updating chiaki-ng, static libraries, Homebrew tools, or the macOS toolchain"
     path: memory-bank/techContext.md

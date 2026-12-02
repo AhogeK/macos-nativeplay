@@ -16,7 +16,7 @@ handling, and optional frame generation.
 ## Current scope
 
 - Stream modes: VSync 60, Low Latency, Frame Generation.
-- Renderer: Metal, P010 HDR path, SDR path, optional super-resolution.
+- Renderer: Metal, P010 HDR path, SDR clean-up/restoration, optional super-resolution.
 - Frame planning: real-frame windows, interpolation pairs, presentation queues.
 - Tooling: Swift Package build, shell app packaging, tag-driven release workflow.
 
