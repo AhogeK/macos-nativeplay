@@ -32,6 +32,7 @@
 AI-only 路径：
 
 - `AGENTS.md`
+- `SKILL_GRAPH.md`
 - `memory-bank/**`
 - `.omp/**`
 - `Tools/relight/**`

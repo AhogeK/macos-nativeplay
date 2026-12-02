@@ -6,7 +6,7 @@ root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 cd "$root"
 fail=0
 
-ai_re='^(AGENTS\.md|memory-bank/|\.omp/|Tools/relight/|Tools/gen-fsrcnnx\.py|Tools/hdr-idle-watchdog\.sh|Tools/check-ai-boundary\.sh)'
+ai_re='^(AGENTS\.md|SKILL_GRAPH\.md|memory-bank/|\.omp/|Tools/relight/|Tools/gen-fsrcnnx\.py|Tools/hdr-idle-watchdog\.sh|Tools/check-ai-boundary\.sh)'
 
 if git show-ref --verify --quiet refs/heads/master; then
   leaked=$(git ls-tree -r --name-only master | grep -E "$ai_re" || true)
@@ -101,9 +101,35 @@ for name in (Path(".omp/README.md"), Path(".omp/report/README.md")):
         if clean and not (name.parent / clean).exists():
             bad(f"broken link in {name}: {target}")
 
+# SKILL_GRAPH.md must be unique and point at existing SKILL.md files.
+graph = Path("SKILL_GRAPH.md")
+if not graph.exists():
+    bad("SKILL_GRAPH.md is missing")
+else:
+    graph_text = graph.read_text()
+    rows = re.findall(
+        r"^\| `([^`]+)`(?:（目录 `([^`]+)`）)? \| (内置|用户|配置) \|",
+        graph_text,
+        re.M,
+    )
+    names = [row[0] for row in rows]
+    if not names:
+        bad("SKILL_GRAPH.md has no skill rows")
+    if len(names) != len(set(names)):
+        bad("SKILL_GRAPH.md has duplicate skill names")
+    roots = {
+        "内置": Path("~/.omp/plugins/node_modules/superpowers/skills").expanduser(),
+        "用户": Path("~/.agents/skills").expanduser(),
+        "配置": Path("~/.config/opencode/skills").expanduser(),
+    }
+    for name, directory, source in rows:
+        directory = directory or re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+        if not (roots[source] / directory / "SKILL.md").exists():
+            bad(f"SKILL_GRAPH.md points to missing source: {source}/{directory}/SKILL.md")
+
 # Public files must not reference AI-only files.
 forbidden = [
-    "AGENTS.md", "memory-bank/", ".omp/", "plans/", "docs/",
+    "AGENTS.md", "SKILL_GRAPH.md", "memory-bank/", ".omp/", "plans/", "docs/",
     "Tools/relight/", "Tools/gen-fsrcnnx.py",
     "Tools/hdr-idle-watchdog.sh", "Tools/check-ai-boundary.sh",
 ]
