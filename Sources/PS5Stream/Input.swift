@@ -9,6 +9,7 @@ final class Input {
     private var keyButtons: UInt32 = 0
     private var hidPS = false
     private var hidTouchpad = false
+    private var rawSticks: RawSticks?
     private var observers: [NSObjectProtocol] = []
     private var motionTimer: Timer?
     private let inputLock = NSLock()
@@ -118,6 +119,20 @@ final class Input {
         publishFallback { hidTouchpad = down }
     }
 
+    /// Raw DualSense axes from the HID report. GameController deadzones these values, so when
+    /// the raw path is available it is the only way to preserve the physical center drift at
+    /// deadzone 0, matching chiaki-ng and direct PS5 input.
+    func sticks(_ sticks: RawSticks?) {
+        inputLock.lock()
+        rawSticks = sticks
+        let pad = GCController.current?.extendedGamepad ?? GCController.controllers().first?.extendedGamepad
+        if let pad {
+            pendingController = snapshot(pad)
+            controllerDirty = true
+        }
+        inputLock.unlock()
+    }
+
     /// Called on the controller's handler queue. Button edges are queued in order and drained
     /// on the main queue immediately; analog and motion remain coalesced at 250 Hz.
     private func enqueue(_ pad: GCExtendedGamepad) {
@@ -173,11 +188,18 @@ final class Input {
         set(pad.buttonHome?.isPressed ?? false, PS_BTN_PS)
         s.l2 = UInt8(pad.leftTrigger.value * 255)
         s.r2 = UInt8(pad.rightTrigger.value * 255)
-        func axis(_ v: Float) -> Int16 { Int16(max(-1, min(1, v)) * 32767) }
-        s.left_x = axis(pad.leftThumbstick.xAxis.value)
-        s.left_y = axis(-pad.leftThumbstick.yAxis.value)  // PS5 expects down = positive
-        s.right_x = axis(pad.rightThumbstick.xAxis.value)
-        s.right_y = axis(-pad.rightThumbstick.yAxis.value)
+        if let rawSticks {
+            s.left_x = rawSticks.leftX
+            s.left_y = rawSticks.leftY
+            s.right_x = rawSticks.rightX
+            s.right_y = rawSticks.rightY
+        } else {
+            func axis(_ v: Float) -> Int16 { Int16(max(-1, min(1, v)) * 32767) }
+            s.left_x = axis(pad.leftThumbstick.xAxis.value)
+            s.left_y = axis(-pad.leftThumbstick.yAxis.value)  // PS5 expects down = positive
+            s.right_x = axis(pad.rightThumbstick.xAxis.value)
+            s.right_y = axis(-pad.rightThumbstick.yAxis.value)
+        }
 
         if let ds = pad as? GCDualSenseGamepad {
             // GameController reports each finger as -1...1 with (0, 0) meaning no finger.

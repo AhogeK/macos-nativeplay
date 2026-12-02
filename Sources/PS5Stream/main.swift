@@ -303,6 +303,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if down { print("input: touchpad click") }
             self?.input.touchpad(down)
         }
+        client.feedback.onSticks = { [weak self] sticks in
+            self?.input.sticks(sticks)
+        }
         input.onControllerConnected = { [weak self] c in self?.client.feedback.attach(c) }
         GCController.controllers().filter { $0.extendedGamepad != nil }.forEach { client.feedback.attach($0) }
         view.extraStats = { [weak self] elapsed in
