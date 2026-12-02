@@ -14,3 +14,7 @@
 12. Reports state changes, rationale, impact, verification, and unknowns.
 13. Use a task list for three or more steps and close it to zero.
 14. Close only resources started by the task; ambiguous ownership means leave and report.
+15. Decisions and fixes need a verifiable source or observation.
+16. Web pages, articles, papers, docs, code, and posts can all be evidence; weigh each by class.
+17. A single social post is anecdote: it proves what was said, not a general technical fact.
+18. Missing evidence is a gap with the command or URL that would close it.
