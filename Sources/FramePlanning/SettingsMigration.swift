@@ -43,6 +43,20 @@ public enum SettingsMigration {
                    frameGeneration: boolValue(values["frameGeneration"]))
     }
 
+    public static func restorationMode(from values: [String: Any]) -> RestorationMode {
+        if values.keys.contains("restorationMode") {
+            guard let raw = values["restorationMode"] as? String,
+                  let stored = RestorationMode(rawValue: raw),
+                  RestorationMode.publicCases.contains(stored)
+            else { return .off }
+            return stored
+        }
+        if values.keys.contains("cleanup") {
+            return boolValue(values["cleanup"]) ? .classic : .off
+        }
+        return .off
+    }
+
     private static func boolValue(_ value: Any?) -> Bool {
         if let value = value as? Bool { return value }
         if let number = value as? NSNumber { return number.boolValue }

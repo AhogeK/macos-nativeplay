@@ -1,4 +1,4 @@
-// The whole settings surface: native stream readout, output resolution, Artifact clean-up,
+// The whole settings surface: native stream readout, output resolution, restoration mode,
 // latency, the in-app performance HUD, audio/microphone and controller vibration.
 
 import AppKit
@@ -11,7 +11,7 @@ final class SettingsPanel: NSVisualEffectView {
     var audioVolume: (() -> Float?)?
     var setAudioVolume: ((Float) -> Void)?
 
-    private let cleanup = NSButton(checkboxWithTitle: "Artifact clean-up", target: nil, action: nil)
+    private let restoration = NSPopUpButton(frame: .zero, pullsDown: false)
     private let hud = NSButton(checkboxWithTitle: "Performance HUD", target: nil, action: nil)
     private let hudOpacity = NSSlider(value: 0.45, minValue: 0.1, maxValue: 1, target: nil, action: nil)
     private let hudNote = NSTextField(labelWithString: "")
@@ -67,6 +67,13 @@ final class SettingsPanel: NSVisualEffectView {
         mode.addItems(withTitles: StreamMode.allCases.map(\.label))
         mode.target = self
         mode.action = #selector(modeChanged)
+        restoration.addItems(withTitles: RestorationMode.displayCases.map(\.label))
+        if let neural = restoration.menu?.item(withTitle: RestorationMode.neural.label) {
+            neural.isEnabled = false
+            neural.toolTip = "Neural restoration (Phase B) is not available yet."
+        }
+        restoration.target = self
+        restoration.action = #selector(restorationChanged)
 
         sharpness.target = self
         sharpness.action = #selector(sharpnessChanged)
@@ -78,7 +85,6 @@ final class SettingsPanel: NSVisualEffectView {
         reset.target = self
         reset.action = #selector(resetToDefaults)
 
-        cleanup.target = self; cleanup.action = #selector(toggled(_:))
         hud.target = self; hud.action = #selector(toggled(_:))
         mic.target = self; mic.action = #selector(toggled(_:))
 
@@ -117,7 +123,7 @@ final class SettingsPanel: NSVisualEffectView {
         let stack = NSStackView(views: [
             header,
             row("Stream", stream),
-            row("Clean-up", cleanup),
+            row("Restoration", restoration),
             row("Mode", mode, modeNote),
             row("Resolution", outputResolution),
             sharpnessRow,
@@ -147,7 +153,10 @@ final class SettingsPanel: NSVisualEffectView {
 
     func refresh() {
         guard let v = renderView else { return }
-        cleanup.state = v.cleanup ? .on : .off
+        if let index = RestorationMode.displayCases.firstIndex(of: v.restorationMode),
+           restoration.indexOfSelectedItem != index {
+            restoration.selectItem(at: index)
+        }
 
         hud.state = v.hudEnabled ? .on : .off
         hudOpacity.floatValue = Float(v.hudOpacity)
@@ -196,6 +205,14 @@ final class SettingsPanel: NSVisualEffectView {
         done()
     }
 
+    @objc private func restorationChanged() {
+        let modes = RestorationMode.displayCases
+        let index = min(max(restoration.indexOfSelectedItem, 0), modes.count - 1)
+        guard RestorationMode.publicCases.contains(modes[index]) else { return }
+        renderView?.setRestorationMode(modes[index])
+        done()
+    }
+
     @objc private func sharpnessChanged() {
         renderView?.setSharpness(Double(sharpness.floatValue))
         sharpnessNote.stringValue = String(format: "Luma RCAS %.2f · Clear", sharpness.floatValue)
@@ -211,7 +228,6 @@ final class SettingsPanel: NSVisualEffectView {
     @objc private func toggled(_ b: NSButton) {
         guard let v = renderView else { return }
         switch b {
-        case cleanup: v.setCleanup(b.state == .on)
         case hud: v.setHUDEnabled(b.state == .on)
         case mic: toggleMic?()
         default: break

@@ -23,7 +23,7 @@ public enum OutputResolution: String, CaseIterable {
 }
 
 public enum SettingsDefaults {
-    public static let cleanup = true
+    public static let restorationMode: RestorationMode = .off
     public static let lowLatency = false
     public static let frameGeneration = false
     public static let streamMode: StreamMode = .vsync
@@ -37,6 +37,7 @@ public enum SettingsDefaults {
     public static let productKeys: [String] = [
         "cleanup",
         "lowLatency",
+        "restorationMode",
         "frameGeneration",
         "outputResolution",
         "upscaleSharpness",
