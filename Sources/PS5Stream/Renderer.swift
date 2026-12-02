@@ -70,6 +70,7 @@ final class RenderView: NSView {
     private var copyPipeline: MTLRenderPipelineState!
     private var copyPipelineHDR: MTLRenderPipelineState!
     private var copyPipelineFloat: MTLRenderPipelineState!
+    private var copyPipelineSDR: MTLRenderPipelineState!
     private static let initialSettings = UserDefaults.standard.dictionaryRepresentation()
     private(set) var outputResolution = SettingsMigration.outputResolution(from: initialSettings)
     private(set) var sharpness = SettingsMigration.sharpness(from: initialSettings)
@@ -349,6 +350,11 @@ final class RenderView: NSView {
         cfloat.fragmentFunction = lib.makeFunction(name: "copyfrag")
         cfloat.colorAttachments[0].pixelFormat = .rgba16Float
         copyPipelineFloat = try! device.makeRenderPipelineState(descriptor: cfloat)
+        let csdr = MTLRenderPipelineDescriptor()
+        csdr.vertexFunction = lib.makeFunction(name: "vmain")
+        csdr.fragmentFunction = lib.makeFunction(name: "copyfragSDR")
+        csdr.colorAttachments[0].pixelFormat = .rgba16Float
+        copyPipelineSDR = try! device.makeRenderPipelineState(descriptor: csdr)
         let chdr = MTLRenderPipelineDescriptor()
         chdr.vertexFunction = lib.makeFunction(name: "vmain")
         chdr.fragmentFunction = lib.makeFunction(name: "copyfragHDR")
@@ -1410,7 +1416,12 @@ final class RenderView: NSView {
             originX: Double(originX), originY: Double(originY),
             width: Double(viewW), height: Double(viewH), znear: 0, zfar: 1))
         if native {
-            scaleEncoder.setRenderPipelineState(copyPipelineFloat)
+            if info.isHDR {
+                scaleEncoder.setRenderPipelineState(copyPipelineFloat)
+            } else {
+                scaleEncoder.setRenderPipelineState(copyPipelineSDR)
+                scaleEncoder.setFragmentBuffer(sdrTransferLut, offset: 0, index: 0)
+            }
             scaleEncoder.setFragmentTexture(presentTexture, index: 0)
         } else {
             scaleEncoder.setRenderPipelineState(info.isHDR ? ewaPipeline : ewaSDRPipeline)
