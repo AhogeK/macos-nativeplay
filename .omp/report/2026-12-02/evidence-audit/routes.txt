@@ -1,0 +1,8 @@
+gh: /opt/homebrew/bin/gh
+python3: /opt/homebrew/bin/python3
+node: /Users/ahogek/.nvm/versions/node/v26.13.1/bin/node
+npm: /Users/ahogek/.nvm/versions/node/v26.13.1/bin/npm
+primary web route: read on Apple DocC / WWDC pages
+local route: read/grep/bash on repository, archive reports, memory bank, and logs
+subagent route: researcher (vendor docs), scout (repo evidence)
+browser route: not used; no login/JS page was needed

@@ -1,0 +1,20 @@
+supported=true
+scales=[4]
+modelStatus=2 available=1.0
+sourceAttrs=["PixelFormatType": <NSConstantArray 0x2ec0cbea8>(
+1380411457
+)
+, "Height": 1080, "Width": 1920, "IOSurfaceProperties": {
+}]
+destAttrs=["PixelFormatType": <NSConstantArray 0x2ec0cbea8>(
+1380411457
+)
+, "Height": 4320, "Width": 7680, "IOSurfaceProperties": {
+}]
+startSession=497.9 ms
+frame 2 516.59 ms
+frame 3 487.26 ms
+frame 4 487.12 ms
+frame 5 485.12 ms
+frame 6 477.42 ms
+frame 7 512.36 ms

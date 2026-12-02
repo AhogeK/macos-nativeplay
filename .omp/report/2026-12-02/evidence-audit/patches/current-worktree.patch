@@ -1,0 +1,310 @@
+diff --git a/.gitignore b/.gitignore
+index cb29955..a5badb9 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -21,3 +21,6 @@ Tools/relight/data/
+ 
+ # Local editor workspace state
+ .vscode/
++
++# SwiftPM/Xcode generated workspace; deleting it while Xcode is open triggers a workspace dialog
++.swiftpm/
+diff --git a/Sources/FramePlanning/FrameGenerationPlan.swift b/Sources/FramePlanning/FrameGenerationPlan.swift
+index 6fac082..882299c 100644
+--- a/Sources/FramePlanning/FrameGenerationPlan.swift
++++ b/Sources/FramePlanning/FrameGenerationPlan.swift
+@@ -10,10 +10,10 @@ public struct FrameGenerationPlan {
+     public static let minimumRefreshHz = 100.0
+     public static let maximumInputGap: CFTimeInterval = 0.035
+     public static let sceneCutThreshold = 0.15
+-    /// HDR-only static bypass thresholds. Entering at a lower SAD than exiting prevents
+-    /// an 8-bit proxy / 10-bit native alternation from re-triggering on tiny motion.
+-    public static let hdrStaticEnterThreshold = 0.0015
+-    public static let hdrStaticExitThreshold = 0.0025
++    /// SDR and HDR static frames bypass VT. SDR text is otherwise softened by interpolation;
++    /// HDR additionally must not alternate between an 8-bit proxy and a native 10-bit frame.
++    public static let staticEnterThreshold = 0.0015
++    public static let staticExitThreshold = 0.0025
+ 
+     /// ProMotion's display-link target interval jitters by microseconds. Accepting 85% of a
+     /// 120 Hz beat lets an 8.31–8.34 ms tick through while still rejecting a duplicate present
+@@ -44,11 +44,11 @@ public struct FrameGenerationPlan {
+         frameGeneration && !lowLatency
+     }
+ 
+-    /// Stateful hysteresis for HDR static frames. `currentlyBypassed` is required because
+-    /// two consecutive SADs inside the band cannot reconstruct the earlier state.
+-    public static func shouldBypassStaticHDR(currentlyBypassed: Bool, sad: Double) -> Bool {
+-        if currentlyBypassed { return sad < hdrStaticExitThreshold }
+-        return sad <= hdrStaticEnterThreshold
++    /// Stateful hysteresis for static frames in both source formats. `currentlyBypassed` is
++    /// required because two consecutive SADs inside the band cannot reconstruct the earlier state.
++    public static func shouldBypassStatic(currentlyBypassed: Bool, sad: Double) -> Bool {
++        if currentlyBypassed { return sad < staticExitThreshold }
++        return sad <= staticEnterThreshold
+     }
+     public static func isActive(enabled: Bool, refreshHz: Double) -> Bool {
+         enabled && refreshHz >= minimumRefreshHz - 0.5
+diff --git a/Sources/PS5Stream/FrameInterpolator.swift b/Sources/PS5Stream/FrameInterpolator.swift
+index 57e09eb..0efcf60 100644
+--- a/Sources/PS5Stream/FrameInterpolator.swift
++++ b/Sources/PS5Stream/FrameInterpolator.swift
+@@ -36,7 +36,7 @@ final class FrameInterpolator {
+     private var previousBuffer: CVPixelBuffer?
+     private var previousPTS: CMTime?
+     private var lastDecodeAt: CFTimeInterval = 0
+-    private var hdrStaticBypass = false
++    private var staticBypass = false
+     private var busy = false
+     private var generation = 0
+     private var active = false
+@@ -113,7 +113,7 @@ final class FrameInterpolator {
+         self.previousBuffer = nil
+         self.previousPTS = nil
+         self.lastDecodeAt = 0
+-        self.hdrStaticBypass = false
++        self.staticBypass = false
+         self.busy = false
+         self.generation += 1
+         self.active = true
+@@ -170,7 +170,7 @@ final class FrameInterpolator {
+         previousBuffer = nil
+         previousPTS = nil
+         lastDecodeAt = 0
+-        hdrStaticBypass = false
++        staticBypass = false
+         let processor = self.processor
+         self.processor = nil
+         self.config = nil
+@@ -187,7 +187,7 @@ final class FrameInterpolator {
+         previousBuffer = nil
+         previousPTS = nil
+         lastDecodeAt = 0
+-        hdrStaticBypass = false
++        staticBypass = false
+         queuedFrame = nil
+         queuedPrevious = nil
+         busy = false
+@@ -209,7 +209,7 @@ final class FrameInterpolator {
+         let previousSnapshot = previousBuffer
+         let previousPTS = self.previousPTS
+         let gap = lastDecodeAt > 0 ? decodedAt - lastDecodeAt : 0
+-        let wasStaticBypass = self.hdrStaticBypass
++        let wasStaticBypass = self.staticBypass
+         lock.unlock()
+         guard isCurrent else {
+             finish(generation: generation)
+@@ -225,7 +225,7 @@ final class FrameInterpolator {
+             previousBuffer = sourceForCompare
+             self.previousPTS = pts
+             lastDecodeAt = decodedAt
+-            self.hdrStaticBypass = false
++            self.staticBypass = false
+             lock.unlock()
+             onRealOnly?(pixelBuffer, pts, receivedAt)
+             finish(generation: generation)
+@@ -237,10 +237,10 @@ final class FrameInterpolator {
+             previous: previousPTS?.seconds ?? decodedAt - gap,
+             current: decodedAt,
+             sad: sad)
+-        let staticBypass = isHDRSource && FrameGenerationPlan.shouldBypassStaticHDR(
++        let staticBypass = FrameGenerationPlan.shouldBypassStatic(
+             currentlyBypassed: wasStaticBypass, sad: sad)
+         lock.lock()
+-        self.hdrStaticBypass = staticBypass
++        self.staticBypass = staticBypass
+         lock.unlock()
+ 
+         guard shouldInterpolate, !staticBypass else {
+@@ -297,13 +297,22 @@ final class FrameInterpolator {
+             self.onTiming?(ms)
+             if error == nil, stillCurrent {
+                 var interpolated = destination
++                var realForOutput = pixelBuffer
+                 var attachmentSource = sourceForCompare
+                 var upshiftFailed = false
+                 if isHDRSource {
++                    // The VT pair is an 8-bit perceptual proxy. Presenting the real half as the
++                    // original 10-bit frame alternates two quantisation domains on every beat,
++                    // which shows up as HDR ghosting and brightness flicker during motion.
++                    // Upshift both halves so a generated pair shares one representation.
+                     if let hdrDestination = self.hdrOutputBuffer(),
++                       let hdrReal = self.hdrOutputBuffer(),
+                        FrameGenerationSource.upshiftPerceptualProxyToP010(
+-                        src: destination, to: hdrDestination) {
++                        src: destination, to: hdrDestination),
++                       FrameGenerationSource.upshiftPerceptualProxyToP010(
++                        src: sourceForCompare, to: hdrReal) {
+                         interpolated = hdrDestination
++                        realForOutput = hdrReal
+                         attachmentSource = pixelBuffer
+                     } else {
+                         upshiftFailed = true
+@@ -314,6 +323,9 @@ final class FrameInterpolator {
+                     self.onRealOnly?(pixelBuffer, pts, receivedAt)
+                 } else {
+                     self.copyAttachments(from: attachmentSource, to: interpolated)
++                    if realForOutput !== pixelBuffer {
++                        self.copyAttachments(from: pixelBuffer, to: realForOutput)
++                    }
+                     let attachmentsValid = self.colorAttachmentsMatch(attachmentSource, interpolated)
+                     if !attachmentsValid && CACurrentMediaTime() - self.lastAttachmentLogAt > 5 {
+                         self.lastAttachmentLogAt = CACurrentMediaTime()
+@@ -326,7 +338,7 @@ final class FrameInterpolator {
+                                      ms, sad, attachmentsValid ? "ok" : "mismatch", isHDRSource ? 1 : 0))
+                     }
+                     if attachmentsValid {
+-                        self.onOutput?(Output(interpolated: interpolated, real: pixelBuffer,
++                        self.onOutput?(Output(interpolated: interpolated, real: realForOutput,
+                                               interpolatedPTS: destinationPTS, realPTS: pts,
+                                               realReceivedAt: receivedAt, isInterpolated: true))
+                     } else {
+diff --git a/Sources/PS5Stream/SettingsPanel.swift b/Sources/PS5Stream/SettingsPanel.swift
+index 5b73d93..89a95ee 100644
+--- a/Sources/PS5Stream/SettingsPanel.swift
++++ b/Sources/PS5Stream/SettingsPanel.swift
+@@ -152,11 +152,15 @@ final class SettingsPanel: NSVisualEffectView {
+         hud.state = v.hudEnabled ? .on : .off
+         hudOpacity.floatValue = Float(v.hudOpacity)
+         hudNote.stringValue = String(format: "Opacity %.0f%% · applies live", v.hudOpacity * 100)
+-        if let index = StreamMode.allCases.firstIndex(of: v.streamMode) {
++        // refresh runs while a popup menu may be tracking. Re-selecting an open popup can
++        // leave duplicate checkmarks, so only change the selection when it is stale.
++        if let index = StreamMode.allCases.firstIndex(of: v.streamMode),
++           mode.indexOfSelectedItem != index {
+             mode.selectItem(at: index)
+         }
+         modeNote.stringValue = v.streamMode.note
+-        if let index = OutputResolution.allCases.firstIndex(of: v.outputResolution) {
++        if let index = OutputResolution.allCases.firstIndex(of: v.outputResolution),
++           outputResolution.indexOfSelectedItem != index {
+             outputResolution.selectItem(at: index)
+         }
+         sharpness.floatValue = Float(v.sharpness)
+diff --git a/Sources/RenderShaders/ClearShaderSource.swift b/Sources/RenderShaders/ClearShaderSource.swift
+index 5737e22..5c58a7d 100644
+--- a/Sources/RenderShaders/ClearShaderSource.swift
++++ b/Sources/RenderShaders/ClearShaderSource.swift
+@@ -104,6 +104,8 @@ static float2 chromaBicubic(texture2d<float> chroma, texture2d<float> luma,
+     float2 lo = float2(1.0);
+     float2 hi = float2(0.0);
+     float wsum = 0.0;
++    float bestDistance = 2.0;
++    float2 bestChroma = chroma.sample(nearest_s, clamp(chromaUV, 0.0, 1.0)).rg;
+     for (int y = 0; y < 2; ++y) {
+         for (int x = 0; x < 2; ++x) {
+             float2 p = (base + float2(float(x), float(y)) + 0.5) / size;
+@@ -117,9 +119,17 @@ static float2 chromaBicubic(texture2d<float> chroma, texture2d<float> luma,
+             hi = max(hi, s);
+             c += s * w;
+             wsum += w;
++            float score = abs(d) - wx * wy * 0.001;
++            if (score < bestDistance) {
++                bestDistance = score;
++                bestChroma = s;
++            }
+         }
+     }
+-    float2 outColor = c / max(wsum, 0.0001);
++    // At hard edges the exponential guidance collapses. Bilinear averaging blends
++    // background chroma into white glyphs, so take the sample whose luma is closest
++    // to the center instead of inventing an averaged colour.
++    float2 outColor = wsum > 0.05 ? c / wsum : bestChroma;
+     return hdr > 0.5 ? clamp(outColor, lo, hi) : clamp(outColor, 0.0, 1.0);
+ }
+ static float debandHash(float2 p) {
+diff --git a/Sources/RenderShaders/RenderShaderSource.swift b/Sources/RenderShaders/RenderShaderSource.swift
+index d018e57..dc7bec1 100644
+--- a/Sources/RenderShaders/RenderShaderSource.swift
++++ b/Sources/RenderShaders/RenderShaderSource.swift
+@@ -38,6 +38,22 @@ static float3 hdrLiftShadows(float3 lin, float blackLiftNits) {
+     return lin * (liftedY / y);
+ }
+ 
++// Keep neutral highlights neutral when the display has little EDR headroom. The window server
++// tone-maps per channel above the current headroom; compressing luminance here first avoids
++// turning white glyph edges into coloured fringes. Chromaticity is preserved by one RGB scale.
++static float3 hdrMapToHeadroom(float3 nits, float headroom) {
++    float limit = max(headroom, 1.0) * 100.0;
++    float3 c = max(nits, float3(0.0));
++    float y = dot(c, float3(0.2627, 0.6780, 0.0593));
++    float knee = 0.5 * limit;
++    if (y <= knee || y <= 1e-5) { return c; }
++    float mapped = knee + knee * (1.0 - exp(-(y - knee) / knee));
++    float3 outColor = c * (mapped / y);
++    float peak = max(max(outColor.r, outColor.g), outColor.b);
++    if (peak > limit) { outColor *= limit / peak; }
++    return outColor;
++}
++
+ vertex VOut vmain(uint vid [[vertex_id]]) {
+     float2 p = float2((vid << 1) & 2, vid & 2);
+     VOut o;
+@@ -108,7 +124,7 @@ fragment float4 copyfragHDR(VOut in [[stage_in]], texture2d<float> src [[texture
+                             constant FitUniforms &u [[buffer(0)]]) {
+     constexpr sampler s(filter::nearest, address::clamp_to_edge);
+     float3 pq = clamp(src.sample(s, in.uv).rgb, 0.0, 1.0);
+-    return float4(hdrLiftShadows(hdrPQToLinear(pq) * 100.0, 0.45), 1.0);
++    return float4(hdrMapToHeadroom(hdrLiftShadows(hdrPQToLinear(pq) * 100.0, 0.45), u.headroom), 1.0);
+ }
+ fragment float4 fitfrag(VOut in [[stage_in]], texture2d<float> src [[texture(0)]],
+                         constant FitUniforms &u [[buffer(0)]]) {
+@@ -161,7 +177,7 @@ fragment float4 fitfrag(VOut in [[stage_in]], texture2d<float> src [[texture(0)]
+     }
+     if (u.hdr > 0.5) {
+         float3 pq = clamp(outColor, 0.0, 1.0);
+-        return float4(hdrLiftShadows(hdrPQToLinear(pq) * 100.0, 0.45), 1.0);
++        return float4(hdrMapToHeadroom(hdrLiftShadows(hdrPQToLinear(pq) * 100.0, 0.45), u.headroom), 1.0);
+     }
+     outColor = clamp(outColor + finalDither(in.pos.xy) * (0.5 / 255.0), 0.0, 1.0);
+     return float4(outColor, 1.0);
+diff --git a/Tests/FramePlanningTests/FrameGenerationPlanTests.swift b/Tests/FramePlanningTests/FrameGenerationPlanTests.swift
+index ed9776e..ca028c3 100644
+--- a/Tests/FramePlanningTests/FrameGenerationPlanTests.swift
++++ b/Tests/FramePlanningTests/FrameGenerationPlanTests.swift
+@@ -35,7 +35,7 @@ final class FrameGenerationPlanTests: XCTestCase {
+                                                             sad: 0.01))
+     }
+ 
+-    func testLowSadFramesStillInterpolateToAvoidCadenceJitter() {
++    func testLowSadFramesRemainEligibleBeforeStaticBypass() {
+         XCTAssertTrue(FrameGenerationPlan.shouldInterpolate(previous: 1.000,
+                                                             current: 1.016,
+                                                             sad: 0.0005))
+@@ -75,26 +75,26 @@ final class FrameGenerationPlanTests: XCTestCase {
+                                                              sad: 0.30))
+     }
+ 
+-    func testStaticHDRBypassEntersAtLowerThreshold() {
+-        XCTAssertTrue(FrameGenerationPlan.shouldBypassStaticHDR(
++    func testStaticBypassEntersAtLowerThreshold() {
++        XCTAssertTrue(FrameGenerationPlan.shouldBypassStatic(
+             currentlyBypassed: false, sad: 0.0010))
+-        XCTAssertTrue(FrameGenerationPlan.shouldBypassStaticHDR(
++        XCTAssertTrue(FrameGenerationPlan.shouldBypassStatic(
+             currentlyBypassed: false, sad: 0.0015))
+-        XCTAssertFalse(FrameGenerationPlan.shouldBypassStaticHDR(
++        XCTAssertFalse(FrameGenerationPlan.shouldBypassStatic(
+             currentlyBypassed: false, sad: 0.0016))
+     }
+ 
+-    func testStaticHDRBypassRemainsActiveInsideHysteresisBand() {
+-        XCTAssertTrue(FrameGenerationPlan.shouldBypassStaticHDR(
++    func testStaticBypassRemainsActiveInsideHysteresisBand() {
++        XCTAssertTrue(FrameGenerationPlan.shouldBypassStatic(
+             currentlyBypassed: true, sad: 0.0020))
+-        XCTAssertTrue(FrameGenerationPlan.shouldBypassStaticHDR(
++        XCTAssertTrue(FrameGenerationPlan.shouldBypassStatic(
+             currentlyBypassed: true, sad: 0.0021))
+     }
+ 
+-    func testStaticHDRBypassExitsAtUpperThreshold() {
+-        XCTAssertFalse(FrameGenerationPlan.shouldBypassStaticHDR(
++    func testStaticBypassExitsAtUpperThreshold() {
++        XCTAssertFalse(FrameGenerationPlan.shouldBypassStatic(
+             currentlyBypassed: true, sad: 0.0025))
+-        XCTAssertFalse(FrameGenerationPlan.shouldBypassStaticHDR(
++        XCTAssertFalse(FrameGenerationPlan.shouldBypassStatic(
+             currentlyBypassed: false, sad: 0.0030))
+     }
+ 

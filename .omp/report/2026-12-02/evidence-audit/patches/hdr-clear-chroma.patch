@@ -1,0 +1,32 @@
+diff --git a/Sources/RenderShaders/ClearShaderSource.swift b/Sources/RenderShaders/ClearShaderSource.swift
+index 5737e22..5c58a7d 100644
+--- a/Sources/RenderShaders/ClearShaderSource.swift
++++ b/Sources/RenderShaders/ClearShaderSource.swift
+@@ -104,6 +104,8 @@ static float2 chromaBicubic(texture2d<float> chroma, texture2d<float> luma,
+     float2 lo = float2(1.0);
+     float2 hi = float2(0.0);
+     float wsum = 0.0;
++    float bestDistance = 2.0;
++    float2 bestChroma = chroma.sample(nearest_s, clamp(chromaUV, 0.0, 1.0)).rg;
+     for (int y = 0; y < 2; ++y) {
+         for (int x = 0; x < 2; ++x) {
+             float2 p = (base + float2(float(x), float(y)) + 0.5) / size;
+@@ -117,9 +119,17 @@ static float2 chromaBicubic(texture2d<float> chroma, texture2d<float> luma,
+             hi = max(hi, s);
+             c += s * w;
+             wsum += w;
++            float score = abs(d) - wx * wy * 0.001;
++            if (score < bestDistance) {
++                bestDistance = score;
++                bestChroma = s;
++            }
+         }
+     }
+-    float2 outColor = c / max(wsum, 0.0001);
++    // At hard edges the exponential guidance collapses. Bilinear averaging blends
++    // background chroma into white glyphs, so take the sample whose luma is closest
++    // to the center instead of inventing an averaged colour.
++    float2 outColor = wsum > 0.05 ? c / wsum : bestChroma;
+     return hdr > 0.5 ? clamp(outColor, lo, hi) : clamp(outColor, 0.0, 1.0);
+ }
+ static float debandHash(float2 p) {

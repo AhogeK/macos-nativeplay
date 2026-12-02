@@ -1,0 +1,114 @@
+diff --git a/Sources/PS5Stream/FrameInterpolator.swift b/Sources/PS5Stream/FrameInterpolator.swift
+index 57e09eb..0efcf60 100644
+--- a/Sources/PS5Stream/FrameInterpolator.swift
++++ b/Sources/PS5Stream/FrameInterpolator.swift
+@@ -36,7 +36,7 @@ final class FrameInterpolator {
+     private var previousBuffer: CVPixelBuffer?
+     private var previousPTS: CMTime?
+     private var lastDecodeAt: CFTimeInterval = 0
+-    private var hdrStaticBypass = false
++    private var staticBypass = false
+     private var busy = false
+     private var generation = 0
+     private var active = false
+@@ -113,7 +113,7 @@ final class FrameInterpolator {
+         self.previousBuffer = nil
+         self.previousPTS = nil
+         self.lastDecodeAt = 0
+-        self.hdrStaticBypass = false
++        self.staticBypass = false
+         self.busy = false
+         self.generation += 1
+         self.active = true
+@@ -170,7 +170,7 @@ final class FrameInterpolator {
+         previousBuffer = nil
+         previousPTS = nil
+         lastDecodeAt = 0
+-        hdrStaticBypass = false
++        staticBypass = false
+         let processor = self.processor
+         self.processor = nil
+         self.config = nil
+@@ -187,7 +187,7 @@ final class FrameInterpolator {
+         previousBuffer = nil
+         previousPTS = nil
+         lastDecodeAt = 0
+-        hdrStaticBypass = false
++        staticBypass = false
+         queuedFrame = nil
+         queuedPrevious = nil
+         busy = false
+@@ -209,7 +209,7 @@ final class FrameInterpolator {
+         let previousSnapshot = previousBuffer
+         let previousPTS = self.previousPTS
+         let gap = lastDecodeAt > 0 ? decodedAt - lastDecodeAt : 0
+-        let wasStaticBypass = self.hdrStaticBypass
++        let wasStaticBypass = self.staticBypass
+         lock.unlock()
+         guard isCurrent else {
+             finish(generation: generation)
+@@ -225,7 +225,7 @@ final class FrameInterpolator {
+             previousBuffer = sourceForCompare
+             self.previousPTS = pts
+             lastDecodeAt = decodedAt
+-            self.hdrStaticBypass = false
++            self.staticBypass = false
+             lock.unlock()
+             onRealOnly?(pixelBuffer, pts, receivedAt)
+             finish(generation: generation)
+@@ -237,10 +237,10 @@ final class FrameInterpolator {
+             previous: previousPTS?.seconds ?? decodedAt - gap,
+             current: decodedAt,
+             sad: sad)
+-        let staticBypass = isHDRSource && FrameGenerationPlan.shouldBypassStaticHDR(
++        let staticBypass = FrameGenerationPlan.shouldBypassStatic(
+             currentlyBypassed: wasStaticBypass, sad: sad)
+         lock.lock()
+-        self.hdrStaticBypass = staticBypass
++        self.staticBypass = staticBypass
+         lock.unlock()
+ 
+         guard shouldInterpolate, !staticBypass else {
+@@ -297,13 +297,22 @@ final class FrameInterpolator {
+             self.onTiming?(ms)
+             if error == nil, stillCurrent {
+                 var interpolated = destination
++                var realForOutput = pixelBuffer
+                 var attachmentSource = sourceForCompare
+                 var upshiftFailed = false
+                 if isHDRSource {
++                    // The VT pair is an 8-bit perceptual proxy. Presenting the real half as the
++                    // original 10-bit frame alternates two quantisation domains on every beat,
++                    // which shows up as HDR ghosting and brightness flicker during motion.
++                    // Upshift both halves so a generated pair shares one representation.
+                     if let hdrDestination = self.hdrOutputBuffer(),
++                       let hdrReal = self.hdrOutputBuffer(),
+                        FrameGenerationSource.upshiftPerceptualProxyToP010(
+-                        src: destination, to: hdrDestination) {
++                        src: destination, to: hdrDestination),
++                       FrameGenerationSource.upshiftPerceptualProxyToP010(
++                        src: sourceForCompare, to: hdrReal) {
+                         interpolated = hdrDestination
++                        realForOutput = hdrReal
+                         attachmentSource = pixelBuffer
+                     } else {
+                         upshiftFailed = true
+@@ -314,6 +323,9 @@ final class FrameInterpolator {
+                     self.onRealOnly?(pixelBuffer, pts, receivedAt)
+                 } else {
+                     self.copyAttachments(from: attachmentSource, to: interpolated)
++                    if realForOutput !== pixelBuffer {
++                        self.copyAttachments(from: pixelBuffer, to: realForOutput)
++                    }
+                     let attachmentsValid = self.colorAttachmentsMatch(attachmentSource, interpolated)
+                     if !attachmentsValid && CACurrentMediaTime() - self.lastAttachmentLogAt > 5 {
+                         self.lastAttachmentLogAt = CACurrentMediaTime()
+@@ -326,7 +338,7 @@ final class FrameInterpolator {
+                                      ms, sad, attachmentsValid ? "ok" : "mismatch", isHDRSource ? 1 : 0))
+                     }
+                     if attachmentsValid {
+-                        self.onOutput?(Output(interpolated: interpolated, real: pixelBuffer,
++                        self.onOutput?(Output(interpolated: interpolated, real: realForOutput,
+                                               interpolatedPTS: destinationPTS, realPTS: pts,
+                                               realReceivedAt: receivedAt, isInterpolated: true))
+                     } else {

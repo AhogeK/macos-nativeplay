@@ -1,0 +1,4 @@
+  UNVERIFIED q1     quote not in file          /Users/ahogek/ghq/github.com/AhogeK/macos-nativeplay/Sources/FramePlan
+  UNVERIFIED q3     quote not in file          /Users/ahogek/ghq/github.com/AhogeK/macos-nativeplay/Sources/RenderSha
+  UNVERIFIED q4     quote not in body          https://developer.apple.com/tutorials/data/documentation/videotoolbox/
+verified 18 · unverified 3 · missing 0 · skipped 2 (of 23, ledger 23)

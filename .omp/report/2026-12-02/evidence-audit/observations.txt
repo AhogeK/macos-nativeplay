@@ -1,0 +1,37 @@
+command: grep -E 'fi: interpolated.*hdr 1|fi: static bypass' ~/Library/Logs/PS5Stream.log | tail -20
+result: (no output; current log contains only hdr 0 interpolation lines)
+
+command: grep -E 'EDR headroom|HDR EDR on' ~/Library/Logs/PS5Stream.log | tail -5
+result:
+render: configureEDR on=1 bounds=2056x1290 backing=2.00 contentsScale=2.0 drawable=4112x2580
+render: EDR headroom current=1.200 potential=16.000 screen=Built-in Retina Display
+render: HDR EDR on (extendedLinearITUR_2020, HDR10 metadata min=0.005 max=1000 opticalOutputScale=100)
+
+command: python3 LUT roundtrip over perceptual proxy table codes 65...939
+result:
+roundtrip samples 875 max_error 4 mean_error 1.1748571428571428
+300 -> 112 -> 301 error 1
+500 -> 164 -> 500 error 0
+700 -> 202 -> 702 error 2
+900 -> 230 -> 899 error -1
+
+command: python3 hdrMapToHeadroom sanity at headroom 1.2
+result:
+30 nits -> 30.0 nits (0.30 EDR)
+60 nits -> 60.0 nits (0.60 EDR)
+120 nits -> 97.9 nits (0.98 EDR)
+300 nits -> 118.9 nits (1.19 EDR)
+1000 nits -> 120.0 nits (1.20 EDR)
+10000 nits -> 120.0 nits (1.20 EDR)
+
+command: swift test | grep -E 'ShaderCompileTests|Executed 97 tests|failed|error:'
+result:
+Test Suite 'ShaderCompileTests' passed
+Executed 97 tests, with 0 failures (0 unexpected) in 0.194 (0.249) seconds
+Executed 97 tests, with 0 failures (0 unexpected) in 0.194 (0.252) seconds
+
+command: Tools/make-app.sh | tail -8
+result:
+Build complete! (8.47 sec)
+pinned executable UUID to 25b9e900-1ee5-59da-a68f-5ae21e3dfeb7
+built build/PS5Stream.app (version 0.2.0-fg-baseline, build 70)

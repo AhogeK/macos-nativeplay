@@ -1,0 +1,502 @@
+diff --git a/Sources/FramePlanning/FrameGenerationPlan.swift b/Sources/FramePlanning/FrameGenerationPlan.swift
+index 882299c..dce2d12 100644
+--- a/Sources/FramePlanning/FrameGenerationPlan.swift
++++ b/Sources/FramePlanning/FrameGenerationPlan.swift
+@@ -59,6 +59,11 @@ public struct FrameGenerationPlan {
+         frameGenerationActive ? 2 : 1
+     }
+ 
++    /// After a VT call misses its source interval, keep the display on real frames for
++    /// two source intervals before trying interpolation again. The presenter already
++    /// expands each real source frame across both display beats.
++    public static let realOnlyCooldownFrames = 2
++
+     /// The double-beat pipeline needs room for generated pairs without dropping them.
+     public static func queueLimit(frameGenerationActive: Bool) -> Int {
+         frameGenerationActive ? 8 : 3
+diff --git a/Sources/PS5Stream/FrameInterpolator.swift b/Sources/PS5Stream/FrameInterpolator.swift
+index d193c80..9229c46 100644
+--- a/Sources/PS5Stream/FrameInterpolator.swift
++++ b/Sources/PS5Stream/FrameInterpolator.swift
+@@ -1,3 +1,4 @@
++import Accelerate
+ import CoreMedia
+ import CoreVideo
+ import Foundation
+@@ -37,18 +38,24 @@ final class FrameInterpolator {
+     private var previousPTS: CMTime?
+     private var lastDecodeAt: CFTimeInterval = 0
+     private var staticBypass = false
++    private var realOnlyFramesRemaining = 0
++    private var discardInFlight = false
+     private var busy = false
+     private var generation = 0
+     private var active = false
+     private var lastPairLogAt: CFTimeInterval = 0
++    private var lastFallbackLogAt: CFTimeInterval = 0
+     private(set) var lastLatencyMs: Double = 0
+ 
+     private var lastAttachmentLogAt: CFTimeInterval = 0
+-    private var queuedFrame: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval, receivedAt: CFTimeInterval)?
+-    private var queuedPrevious: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval)?
+ 
+     private let width = 1920
+     private let height = 1080
++    private var interpolationWidth = 1920
++    private var interpolationHeight = 1080
++    private var reduceInterpolation = false
++    private var interpolationPool: CVPixelBufferPool?
++    private var upscalePool: CVPixelBufferPool?
+ 
+     var isActive: Bool {
+         lock.lock()
+@@ -70,22 +77,29 @@ final class FrameInterpolator {
+     }
+ 
+     @discardableResult
+-    func start() -> Bool {
++    func start(hdr: Bool = false) -> Bool {
++        let wantsReducedInterpolation = !hdr
+         lock.lock()
+         if active {
++            let current = reduceInterpolation
++            lock.unlock()
++            if current == wantsReducedInterpolation { return true }
++            stop()
++        } else {
+             lock.unlock()
+-            return true
+         }
+-        lock.unlock()
+ 
+         guard VTLowLatencyFrameInterpolationConfiguration.isSupported else {
+             print("fi: low-latency frame interpolation unsupported on this Mac")
+             return false
+         }
++        let interpolationWidth = wantsReducedInterpolation ? 1280 : width
++        let interpolationHeight = wantsReducedInterpolation ? 720 : height
+         guard let config = VTLowLatencyFrameInterpolationConfiguration(
+-            frameWidth: width, frameHeight: height, numberOfInterpolatedFrames: 1
++            frameWidth: interpolationWidth, frameHeight: interpolationHeight,
++            numberOfInterpolatedFrames: 1
+         ) else {
+-            print("fi: no configuration for 1920x1080")
++            print("fi: no configuration for \(interpolationWidth)x\(interpolationHeight)")
+             return false
+         }
+         let processor = VTFrameProcessor()
+@@ -95,12 +109,17 @@ final class FrameInterpolator {
+             print("fi: startSession failed: \(error)")
+             return false
+         }
+-        let sourceAttributes: [String: Any] = config.sourcePixelBufferAttributes
+-        let destinationAttributes: [String: Any] = config.destinationPixelBufferAttributes
+-        let sourcePool = makePool(sourceAttributes, label: "source")
+-        let destinationPool = makePool(destinationAttributes, label: "destination")
+-        guard destinationPool != nil else {
+-            print("fi: destination pool unavailable")
++        let sourcePool = makePool(fullSDRPoolAttributes(), label: "source")
++        let interpolationPool = wantsReducedInterpolation
++            ? makePool(config.sourcePixelBufferAttributes, label: "interpolation")
++            : sourcePool
++        let destinationPool = makePool(config.destinationPixelBufferAttributes, label: "destination")
++        let upscalePool = wantsReducedInterpolation
++            ? makePool(fullSDRPoolAttributes(), label: "upscale")
++            : nil
++        guard destinationPool != nil, interpolationPool != nil,
++              !wantsReducedInterpolation || upscalePool != nil else {
++            print("fi: required buffer pool unavailable")
+             processor.endSession()
+             return false
+         }
+@@ -109,16 +128,24 @@ final class FrameInterpolator {
+         self.processor = processor
+         self.config = config
+         self.sourcePool = sourcePool
++        self.interpolationPool = interpolationPool
+         self.destinationPool = destinationPool
++        self.upscalePool = upscalePool
++        self.interpolationWidth = interpolationWidth
++        self.interpolationHeight = interpolationHeight
++        self.reduceInterpolation = wantsReducedInterpolation
+         self.previousBuffer = nil
+         self.previousPTS = nil
+         self.lastDecodeAt = 0
+         self.staticBypass = false
++        self.realOnlyFramesRemaining = 0
++        self.discardInFlight = false
+         self.busy = false
+         self.generation += 1
+         self.active = true
+         lock.unlock()
+-        print("fi: session started 1920x1080, source pool \(sourcePool != nil ? "yes" : "no"), destination pool yes")
++        print("fi: session started \(width)x\(height) VT \(interpolationWidth)x\(interpolationHeight), "
++              + "source pool \(sourcePool != nil ? "yes" : "no"), destination pool yes")
+         return true
+     }
+ 
+@@ -134,19 +161,29 @@ final class FrameInterpolator {
+             return
+         }
+         if busy {
+-            if let old = queuedFrame {
+-                queuedPrevious = (old.buffer, old.pts, old.decodedAt)
+-                previousBuffer = old.buffer
+-                previousPTS = old.pts
+-                lastDecodeAt = old.decodedAt
+-                queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt)
+-                lock.unlock()
+-                // Renderer expands this real frame to every display beat it owes.
+-                onRealOnly?(old.buffer, old.pts, old.receivedAt)
+-                return
+-            }
+-            queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt)
++            // VT missed a source interval. Feed the display now, and discard the late
++            // pair when it arrives so a stale midpoint cannot be presented out of order.
++            realOnlyFramesRemaining = max(realOnlyFramesRemaining,
++                                          FrameGenerationPlan.realOnlyCooldownFrames)
++            discardInFlight = true
++            previousBuffer = pixelBuffer
++            previousPTS = pts
++            lastDecodeAt = decodedAt
++            let now = CACurrentMediaTime()
++            let shouldLog = now - lastFallbackLogAt > 5
++            if shouldLog { lastFallbackLogAt = now }
+             lock.unlock()
++            if shouldLog { print("fi: real fallback (vt busy)") }
++            onRealOnly?(pixelBuffer, pts, receivedAt)
++            return
++        }
++        if realOnlyFramesRemaining > 0 {
++            realOnlyFramesRemaining -= 1
++            previousBuffer = pixelBuffer
++            previousPTS = pts
++            lastDecodeAt = decodedAt
++            lock.unlock()
++            onRealOnly?(pixelBuffer, pts, receivedAt)
+             return
+         }
+         busy = true
+@@ -164,17 +201,19 @@ final class FrameInterpolator {
+         guard active || processor != nil else { lock.unlock(); return }
+         active = false
+         busy = false
+-        queuedFrame = nil
+-        queuedPrevious = nil
+         generation += 1
+         previousBuffer = nil
+         previousPTS = nil
+         lastDecodeAt = 0
+         staticBypass = false
++        realOnlyFramesRemaining = 0
++        discardInFlight = false
+         let processor = self.processor
+         self.processor = nil
+         self.config = nil
+         self.sourcePool = nil
++        self.interpolationPool = nil
++        self.upscalePool = nil
+         self.hdrOutputPool = nil
+         self.destinationPool = nil
+         lock.unlock()
+@@ -188,8 +227,8 @@ final class FrameInterpolator {
+         previousPTS = nil
+         lastDecodeAt = 0
+         staticBypass = false
+-        queuedFrame = nil
+-        queuedPrevious = nil
++        realOnlyFramesRemaining = 0
++        discardInFlight = false
+         busy = false
+         generation += 1
+         lock.unlock()
+@@ -210,6 +249,7 @@ final class FrameInterpolator {
+         let previousPTS = self.previousPTS
+         let gap = lastDecodeAt > 0 ? decodedAt - lastDecodeAt : 0
+         let wasStaticBypass = self.staticBypass
++        let reduceInterpolation = self.reduceInterpolation
+         lock.unlock()
+         guard isCurrent else {
+             finish(generation: generation)
+@@ -260,6 +300,19 @@ final class FrameInterpolator {
+         lastDecodeAt = decodedAt
+         lock.unlock()
+ 
++        var vtPrevious = previous
++        var vtSource = sourceForCompare
++        if reduceInterpolation {
++            guard let scaledPrevious = scaledSDRBuffer(previous),
++                  let scaledSource = scaledSDRBuffer(sourceForCompare) else {
++                onRealOnly?(pixelBuffer, pts, receivedAt)
++                finish(generation: generation)
++                return
++            }
++            vtPrevious = scaledPrevious
++            vtSource = scaledSource
++        }
++
+ 
+         guard let destination = destinationBuffer() else {
+             onRealOnly?(pixelBuffer, pts, receivedAt)
+@@ -268,8 +321,8 @@ final class FrameInterpolator {
+         }
+ 
+         copyAttachments(from: sourceForCompare, to: destination)
+-        let previousFrame = VTFrameProcessorFrame(buffer: previous, presentationTimeStamp: previousPTS ?? pts)
+-        let sourceFrame = VTFrameProcessorFrame(buffer: sourceForCompare, presentationTimeStamp: pts)
++        let previousFrame = VTFrameProcessorFrame(buffer: vtPrevious, presentationTimeStamp: previousPTS ?? pts)
++        let sourceFrame = VTFrameProcessorFrame(buffer: vtSource, presentationTimeStamp: pts)
+         let destinationPTS = CMTime(value: (pts.value + (previousPTS?.value ?? pts.value)) / 2,
+                                     timescale: pts.timescale)
+         let destinationFrame = VTFrameProcessorFrame(buffer: destination,
+@@ -293,11 +346,21 @@ final class FrameInterpolator {
+             self.lock.lock()
+             self.lastLatencyMs = ms
+             let stillCurrent = self.active && generation == self.generation
++            let discardOutput = stillCurrent && self.discardInFlight
++            if stillCurrent { self.discardInFlight = false }
+             self.lock.unlock()
+             self.onTiming?(ms)
+-            if error == nil, stillCurrent {
++            if error == nil, stillCurrent, !discardOutput {
+                 var interpolated = destination
+                 var attachmentSource = sourceForCompare
++                var upscaleFailed = false
++                if reduceInterpolation {
++                    if let upscaled = self.upscaledSDRBuffer(destination) {
++                        interpolated = upscaled
++                    } else {
++                        upscaleFailed = true
++                    }
++                }
+                 var upshiftFailed = false
+                 if isHDRSource {
+                     if let hdrDestination = self.hdrOutputBuffer(),
+@@ -309,7 +372,7 @@ final class FrameInterpolator {
+                         upshiftFailed = true
+                     }
+                 }
+-                if upshiftFailed {
++                if upshiftFailed || upscaleFailed {
+                     self.copyAttachments(from: sourceForCompare, to: destination)
+                     self.onRealOnly?(pixelBuffer, pts, receivedAt)
+                 } else {
+@@ -333,9 +396,11 @@ final class FrameInterpolator {
+                         self.onRealOnly?(pixelBuffer, pts, receivedAt)
+                     }
+                 }
+-            } else {
++            } else if stillCurrent {
+                 if let error { print("fi: process failed: \(error)") }
+-                self.onRealOnly?(pixelBuffer, pts, receivedAt)
++                if !discardOutput {
++                    self.onRealOnly?(pixelBuffer, pts, receivedAt)
++                }
+             }
+             self.finish(generation: generation)
+         }
+@@ -348,41 +413,11 @@ final class FrameInterpolator {
+     }
+ 
+     private func finish(generation: Int) {
+-        var next: (CVPixelBuffer, CMTime, CFTimeInterval, CFTimeInterval)?
+-        var previousToAdapt: CVPixelBuffer?
+         lock.lock()
+         if generation == self.generation {
+             busy = false
+-            if let queuedFrame {
+-                if let queuedPrevious {
+-                    previousBuffer = queuedPrevious.buffer
+-                    previousPTS = queuedPrevious.pts
+-                    lastDecodeAt = queuedPrevious.decodedAt
+-                    previousToAdapt = queuedPrevious.buffer
+-                    self.queuedPrevious = nil
+-                }
+-                next = queuedFrame
+-                self.queuedFrame = nil
+-                busy = true
+-            }
+         }
+         lock.unlock()
+-        if let previousToAdapt {
+-            let adapted = adaptSource(previousToAdapt) ?? previousToAdapt
+-            lock.lock()
+-            // adaptSource may allocate/copy. The identity check prevents an older
+-            // conversion from overwriting a newer previous frame installed by submit().
+-            if generation == self.generation, previousBuffer === previousToAdapt {
+-                previousBuffer = adapted
+-            }
+-            lock.unlock()
+-        }
+-        if let next {
+-            queue.async { [weak self] in
+-                self?.process(next.0, pts: next.1, decodedAt: next.2,
+-                              receivedAt: next.3, generation: generation)
+-            }
+-        }
+     }
+ 
+     private func makePool(_ attributes: [String: Any], label: String) -> CVPixelBufferPool? {
+@@ -420,6 +455,90 @@ final class FrameInterpolator {
+         return pixelBuffer
+     }
+ 
++    private func fullSDRPoolAttributes() -> [String: Any] {
++        [
++            kCVPixelBufferWidthKey as String: width,
++            kCVPixelBufferHeightKey as String: height,
++            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
++            kCVPixelBufferIOSurfacePropertiesKey as String: [:],
++            kCVPixelBufferMetalCompatibilityKey as String: true,
++        ]
++    }
++
++    private func scaledSDRBuffer(_ source: CVPixelBuffer) -> CVPixelBuffer? {
++        lock.lock()
++        let pool = interpolationPool
++        let targetWidth = interpolationWidth
++        let targetHeight = interpolationHeight
++        lock.unlock()
++        guard let pool,
++              CVPixelBufferGetPixelFormatType(source) == FrameGenerationSource.eightBit420v,
++              CVPixelBufferGetWidth(source) == width,
++              CVPixelBufferGetHeight(source) == height,
++              targetWidth != width || targetHeight != height else { return nil }
++        guard let destination = allocate(from: pool) else { return nil }
++        return scale420(source, to: destination) ? destination : nil
++    }
++
++    private func upscaledSDRBuffer(_ source: CVPixelBuffer) -> CVPixelBuffer? {
++        lock.lock()
++        let pool = upscalePool
++        lock.unlock()
++        guard let pool,
++              CVPixelBufferGetPixelFormatType(source) == FrameGenerationSource.eightBit420v else {
++            return nil
++        }
++        guard let destination = allocate(from: pool) else { return nil }
++        return scale420(source, to: destination) ? destination : nil
++    }
++
++    private func allocate(from pool: CVPixelBufferPool) -> CVPixelBuffer? {
++        var pixelBuffer: CVPixelBuffer?
++        let aux: [String: Any] = [
++            kCVPixelBufferPoolAllocationThresholdKey as String: 8,
++        ]
++        let result = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(
++            kCFAllocatorDefault, pool, aux as CFDictionary, &pixelBuffer)
++        return result == kCVReturnSuccess ? pixelBuffer : nil
++    }
++
++    private func scale420(_ source: CVPixelBuffer, to destination: CVPixelBuffer) -> Bool {
++        let format = UInt32(FrameGenerationSource.eightBit420v)
++        guard CVPixelBufferGetPixelFormatType(source) == format,
++              CVPixelBufferGetPixelFormatType(destination) == format,
++              CVPixelBufferGetPlaneCount(source) >= 2,
++              CVPixelBufferGetPlaneCount(destination) >= 2 else { return false }
++
++        CVPixelBufferLockBaseAddress(source, .readOnly)
++        CVPixelBufferLockBaseAddress(destination, [])
++        defer {
++            CVPixelBufferUnlockBaseAddress(destination, [])
++            CVPixelBufferUnlockBaseAddress(source, .readOnly)
++        }
++
++        for plane in 0..<2 {
++            guard let sourceBase = CVPixelBufferGetBaseAddressOfPlane(source, plane),
++                  let destinationBase = CVPixelBufferGetBaseAddressOfPlane(destination, plane) else {
++                return false
++            }
++            var sourceBuffer = vImage_Buffer(
++                data: sourceBase,
++                height: vImagePixelCount(CVPixelBufferGetHeightOfPlane(source, plane)),
++                width: vImagePixelCount(CVPixelBufferGetWidthOfPlane(source, plane)),
++                rowBytes: CVPixelBufferGetBytesPerRowOfPlane(source, plane))
++            var destinationBuffer = vImage_Buffer(
++                data: destinationBase,
++                height: vImagePixelCount(CVPixelBufferGetHeightOfPlane(destination, plane)),
++                width: vImagePixelCount(CVPixelBufferGetWidthOfPlane(destination, plane)),
++                rowBytes: CVPixelBufferGetBytesPerRowOfPlane(destination, plane))
++            let error = vImageScale_Planar8(
++                &sourceBuffer, &destinationBuffer, nil,
++                vImage_Flags(kvImageHighQualityResampling))
++            guard error == kvImageNoError else { return false }
++        }
++        return true
++    }
++
+     /// 10-bit `x420` output for HDR interpolation. The VT destination is an 8-bit perceptual
+     /// proxy; the interpolated picture is upshifted back to native P010 before Renderer.
+     private func hdrOutputBuffer() -> CVPixelBuffer? {
+diff --git a/Sources/PS5Stream/Renderer.swift b/Sources/PS5Stream/Renderer.swift
+index 950209e..b89960b 100644
+--- a/Sources/PS5Stream/Renderer.swift
++++ b/Sources/PS5Stream/Renderer.swift
+@@ -199,6 +199,7 @@ final class RenderView: NSView {
+     private var lastCBStatus = "none"
+     private var lastCBError = "none"
+     private var lastPresentCallbacksSample = 0
++    private var lastRealOnlyDiagnosticAt: CFTimeInterval = 0
+     private var cbCommitted = 0
+     private var cbCompleted = 0
+     private var cbStatusErrors = 0
+@@ -280,17 +281,25 @@ final class RenderView: NSView {
+         }
+         frameInterpolator.onRealOnly = { [weak self] pixelBuffer, pts, receivedAt in
+             guard let self else { return }
++            let now = CACurrentMediaTime()
+             self.lock.lock()
+             let generationActive = self.isFrameGenerationActive
++            let refresh = self.cachedMaxFPS
++            let shouldLog = now - self.lastRealOnlyDiagnosticAt >= 1
++            if shouldLog { self.lastRealOnlyDiagnosticAt = now }
+             self.lock.unlock()
+             let trace = FrameTrace(receivedAt: receivedAt, decodedAt: pts.seconds)
+             let count = FrameGenerationPlan.realOnlyOutputCount(
+                 frameGenerationActive: generationActive)
++            if shouldLog {
++                print(String(format: "fi: real-only active=%d count=%d refresh=%.0f",
++                             generationActive ? 1 : 0, count, refresh))
++            }
+             for _ in 0..<count {
+                 self.enqueue(pixelBuffer, decodeAt: pts.seconds, trace: trace, isInterpolated: false)
+             }
+         }
+-        if effectiveFrameGeneration { _ = frameInterpolator.start() }
++        if effectiveFrameGeneration { _ = frameInterpolator.start(hdr: hdrActive) }
+         let cacheAttributes: [CFString: Any] = [
+             kCVMetalTextureCacheMaximumTextureAgeKey: 0.5
+         ]
+@@ -612,10 +621,11 @@ final class RenderView: NSView {
+     func setStreamMode(_ mode: StreamMode) {
+         lock.lock()
+         guard mode != streamMode else { lock.unlock(); return }
++        let hdr = hdrActive
+         lock.unlock()
+ 
+         if mode == .frameGeneration, !frameInterpolator.isActive {
+-            guard frameInterpolator.start() else {
++            guard frameInterpolator.start(hdr: hdr) else {
+                 DispatchQueue.main.async { [weak self] in self?.onSettingsChanged?() }
+                 return
+             }
+@@ -1241,6 +1251,7 @@ final class RenderView: NSView {
+             hdrActive = isPQ
+             lock.unlock()
+             configureEDR(isPQ)
++            if frameInterpolator.isActive { _ = frameInterpolator.start(hdr: isPQ) }
+         }
+         let siting = attachment(kCVImageBufferChromaLocationTopFieldKey)
+         let debug = Self.chromaDebug
+diff --git a/Tests/FramePlanningTests/FrameGenerationPlanTests.swift b/Tests/FramePlanningTests/FrameGenerationPlanTests.swift
+index ca028c3..8e84a62 100644
+--- a/Tests/FramePlanningTests/FrameGenerationPlanTests.swift
++++ b/Tests/FramePlanningTests/FrameGenerationPlanTests.swift
+@@ -60,6 +60,7 @@ final class FrameGenerationPlanTests: XCTestCase {
+         XCTAssertEqual(FrameGenerationPlan.realOnlyOutputCount(frameGenerationActive: false), 1)
+         XCTAssertEqual(FrameGenerationPlan.queueLimit(frameGenerationActive: true), 8)
+         XCTAssertEqual(FrameGenerationPlan.queueLimit(frameGenerationActive: false), 3)
++        XCTAssertEqual(FrameGenerationPlan.realOnlyCooldownFrames, 2)
+     }
+ 
+ 

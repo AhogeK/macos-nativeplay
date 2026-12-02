@@ -1,0 +1,7 @@
+supported: true
+max source: 1280 1280
+min source: 96 96
+all scale factors: [1.5, 2.0, 4.0]
+factor 1.5: maxDimension=Optional(1280) maxPixels=Optional(1638400)
+factor 2.0: maxDimension=Optional(960) maxPixels=Optional(921600)
+factor 4.0: maxDimension=Optional(480) maxPixels=Optional(230400)
