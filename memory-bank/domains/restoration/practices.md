@@ -57,3 +57,13 @@ is not a denoiser gate; Option A uses `>= off`.
 Use `sqrt` luma for perceptual contrast weights, add one shared RGB delta to preserve chroma, and
 clamp every channel to the local 3x3 min/max. Strength 0 must remain exact identity. The early-stop
 gate records a GO gap, not a STOP: CAS improves gradients but stays visibly softer than clean GT.
+
+## Keep dataset scale and baseline fixed
+
+Phase B data stores limited-range BT.709 420v Y `[16, 235]` and normalizes it with `(code - 16) / 219`.
+Composite overlays in full-range RGB and convert once at the end. A second
+`in_range=full:out_range=tv` pass lifted black to `34` and clipped HUD white to `218`; the fixed
+chain reaches white `235`. PSNR is `20*log10(219/rmse)` in `metrics.psnr_db`; use
+`audit_dataset.py` for band medians and never quote ad-hoc PSNR values.
+Gate 0 packet bytes configure degradation bands only; never feed BPP to the model. The fixed bar is
+HEVC top1% `0.6081` and second pass `0.188–0.257 ms`. Text-stroke invention is a hard reject.

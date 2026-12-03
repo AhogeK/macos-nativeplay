@@ -12,6 +12,9 @@
 - `Tests/FramePlanningTests/RestorationBudgetPolicyTests.swift`
 - `Tests/FramePlanningTests/ShaderCompileTests.swift`
 - `Sources/EnhancementProbe/main.swift` (`--restore` probe arm)
+- `.omp/tools/restoration-b/` (dataset spec, metrics, and pilot builder; develop only)
+- `.omp/tools/restoration-b/metrics.py` (canonical PSNR/MAE and 2D gradient)
+- `.omp/tools/restoration-b/audit_dataset.py` (PSNR, MAE, frame-offset, and Y-range audit)
 
 ## Contracts
 
@@ -27,6 +30,9 @@
 
 - Classic: `baseChroma`, 3x3 bilateral `exp(-(d*d)/0.0006)`, flat gate 0.003–0.02, then a grainless
   wide-tap `debandRGB`; grain is legacy-only. `restorationChroma` is removed.
+- Dataset PSNR is `20*log10(219/rmse)` on code values; never quote ad-hoc PSNR. Text
+  detection ROIs live in `dataset.json.text_rois`; the default Task 2A ROI does not cover
+  validation HUD text.
 
 ## Work products
 
@@ -35,7 +41,9 @@
 - Gate 0 report: `.omp/report/2026-12-02/restoration-a/gate0.md`
 - Task 4 report: `.omp/report/2026-12-02/restoration-a/task4-probe.md`
 - Task 5 report: `.omp/report/2026-12-03/restoration-a/task5-wiring.md`
-- Evidence ledger: `.omp/research/20261202-1445-1080p-restore/evidence.jsonl`
+- Dataset design: `.omp/design/restoration-b-data.md`
+- Dataset manifest: `.omp/report/2026-12-03/restoration-b/dataset-manifest.md`
+- Machine dataset: `.omp/research/20261203-restoration-b/dataset/dataset.json`
 
 ## Verification commands
 

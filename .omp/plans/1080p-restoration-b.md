@@ -18,8 +18,8 @@ Metal compute with fp16 buffers; Core ML/ANE is only a budget fallback experimen
 
 **Spec:** `.omp/design/1080p-restoration-design.md`
 
-**Status:** Tasks 0-2A complete with review fixes applied. GO to Task 3 recorded; no dataset,
-training, or runtime work started. Task 1-2A changes await user commit approval.
+**Status:** Tasks 0-3 complete; Task 1-2A sealed locally. Task 3 v3 review fixes are delivered
+but uncommitted; Task 4 awaits user review. No training, model, or runtime integration started.
 
 
 ## Global Constraints
@@ -157,7 +157,7 @@ if all gates pass.
 - [x] **Step 3: Apply the stop decision**
   STOP not triggered: CAS still softer than clean GT at 1:1.
 - [x] **Step 4: Continue only with a recorded gap**
-  GO to Task 3 recorded with top1% `0.6081` vs GT `0.7051`; Task 3 not started without new go-ahead.
+  GO to Task 3 recorded with top1% `0.6081` vs GT `0.7051`; Task 3 started after user go-ahead.
 
 ### Task 3: Dataset and degradation pool
 
@@ -172,22 +172,19 @@ if all gates pass.
   Gate 0 real-frame dumps after Task 1.
 - Produces: a reproducible manifest of train/validation/held-out pairs and license notes.
 
-- [ ] **Step 1: Define GT construction**
-  4K clean source → high-quality downsample to 1080p → normalized luma GT. No 1080p console capture
-  as GT.
-
-- [ ] **Step 2: Define degradation pool**
-  Multiple low-latency HEVC QP/bitrate bands, synthetic sharp text/UI completion, and scene classes:
-  HUD/text, saturated UI, dark gradient, fast motion/vegetation.
-
-- [ ] **Step 3: Define held-out set**
-  Real PS5 frames from fixed `FrameDump` sequences, paired with packet stats after Task 1. Held-out
-  frames are validation only, never training.
-
-- [ ] **Step 4: Record license and provenance**
-  Every source, transform, encoder setting, and split gets a manifest entry.
-- [ ] **Step 5: Confirm the boundary**
-  All scripts and generated data stay under AI-only or ignored paths; no script enters `master`.
+- [x] **Step 1: Define GT construction**
+  4K clean source → RGB crop/Lanczos → role overlay in RGB → one BT.709 tv conversion → raw limited Y.
+- [x] **Step 2: Define degradation pool**
+  x265 QP 22/28/34/40 with `bframes=0`, BT.709 tv range, zero lookahead, and no scene cuts;
+  text/UI hard-gate overlays on real 4K shots. Medians 43.038→34.881 dB with MAE 1.135→2.729, I/P-only.
+- [x] **Step 3: Define held-out set**
+  Four real 30-frame 12-02 Gate 0 sequences paired with packet stats; marked historical,
+  pre-Task-1 token fix, temporary validation only.
+- [x] **Step 4: Record license and provenance**
+  `.omp/design/restoration-b-data.md` and `.omp/report/2026-12-03/restoration-b/dataset-manifest.md`
+  with machine manifest SHA-256 `8fb04488…` and local-only licenses.
+- [x] **Step 5: Confirm the boundary**
+  Scripts stay under `.omp/tools/restoration-b/`; generated data under gitignored `.omp/research/`.
 
 ### Task 4: Model candidates and loss ablation
 

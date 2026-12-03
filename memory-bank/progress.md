@@ -44,6 +44,16 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
   121 XCTest + 17 Swift Testing pass. Diagnostic/probe secondary gaps are deferred and documented.
 - Settings dropdowns skip mutation while their menu tracks and normalize after close; stale or
   duplicate checkmarks are fixed.
+- Phase B Task 3 delivered: 4K-derived luma GT, four low-latency x265 QP bands (22/28/34/40),
+  16 train + 16 validation synthetic pairs and four 30-frame real held-out clips with packet stats.
+  Metric scale fixed to `[0, 1]`; CAS baseline `0.6081` top1%, `0.188–0.257 ms` second pass.
+- Task 3 review fixes: source leakage removed with disjoint 4K shots and pan seeds; static loops
+  replaced by dynamic overlays/pan; GT/degraded stored as BT.709 tv-range raw Y `[16, 235]`;
+  the initial contract tests passed and `0.6081`/`0.7051` gradient baseline was reproduced.
+- Task 3 second review: corrected double range compression, added encoder input color flags, moved
+  PSNR/MAE into `metrics.py`, added text ROIs and pilot-limit notes. Dataset v3 SHA
+  `8fb04488…`, 11 contract tests pass, white peak 235, range 16..235, PSNR medians
+  43.038/40.075/37.732/34.881 dB, frame offset 0 wins. No commit, no Task 4.
 
 ## Planned versions
 

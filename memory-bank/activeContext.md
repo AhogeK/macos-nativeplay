@@ -104,7 +104,13 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   29.966 dB but stays below GT `0.7051` vs `0.6081`; report:
   `.omp/report/2026-12-03/restoration-b/early-stop.md`.
 - Review findings fixed with RED→GREEN regressions: padded biplanar copy, ten-bit code shift, dark
-  center edge inversion. Full suite passes; Task 1-2A changes remain uncommitted pending user review.
+  center edge inversion. Task 1-2A code and docs were sealed locally in two commits; no push.
+- Phase B Task 3 review fixes: role-disjoint Tears of Steel 4K shots, dynamic UI overlays,
+  limited-range BT.709 raw Y, zero train/validation hash overlap, and 2D baseline gradient reproduction.
+- Task 3 second review: overlay stays full-range RGB with one final tv conversion; HUD white is 235,
+  range 16..235; canonical PSNR `20*log10(219/rmse)` gives 43.038/40.075/37.732/34.881 dB
+  (MAE 1.135/1.594/2.092/2.729); offset 0 is uniquely best; text ROIs are in `dataset.json`.
+  Manifest `.omp/report/2026-12-03/restoration-b/dataset-manifest.md`; 11 tests pass; no commit or Task 4.
 - `Left` is shiftX=+0.25, shiftY=0; only a future `TopLeft` capture needs a vertical field.
 - 新边界 R23：除 `memory-bank/` 外，AI 产物统一放 `.omp/`；技能/harness 的路径要求不得覆盖此规则。
 - 旧 `Tools/relight/` 等 AI-only 路径已迁入 `.omp/tools/`；`.research/`、`.superpowers/` 已删除。
