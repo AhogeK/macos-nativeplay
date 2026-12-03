@@ -10,7 +10,7 @@ maintenance, git authorization, verification shape, reporting, and cleanup.
 - `AGENTS.md`
 - `memory-bank/index.yaml`
 - `memory-bank/domains/ai-workflow/**`
-- `Tools/check-ai-boundary.sh`
+- `.omp/tools/check-ai-boundary.sh`
 
 ## Reading order
 

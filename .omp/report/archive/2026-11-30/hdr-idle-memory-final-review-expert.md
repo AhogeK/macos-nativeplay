@@ -37,7 +37,7 @@
 | `Sources/PS5Stream/HUDView.swift` | 内存与 HDR 字段 |
 | `Sources/PS5Stream/Microphone.swift` | 音频输入边界 |
 | `Sources/PS5Stream/main.swift` | HDR 选项、测试开关 |
-| `Tools/hdr-idle-watchdog.sh`（新增） | 独立 watchdog：RSS/swap/compressor/top/footprint，红线 kill |
+| `.omp/tools/hdr-idle-watchdog.sh`（新增） | 独立 watchdog：RSS/swap/compressor/top/footprint，红线 kill |
 
 前一轮已提交、当前不在 diff 中的基础：
 
@@ -64,7 +64,7 @@ open -n build/PS5Stream.app --args \
 
 ```bash
 PID=$(pgrep -x PS5Stream | head -1)
-Tools/hdr-idle-watchdog.sh "$PID" > /tmp/ps5-watchdog.out 2>&1 &
+.omp/tools/hdr-idle-watchdog.sh "$PID" > /tmp/ps5-watchdog.out 2>&1 &
 ```
 
 日志保留：`~/Library/Logs/ps5stream-watchdog-20261130-060618.log`。
@@ -132,7 +132,7 @@ render: resumed
 
 ### 5.4 watchdog 的盲区
 
-`Tools/hdr-idle-watchdog.sh` 红线：
+`.omp/tools/hdr-idle-watchdog.sh` 红线：
 
 - `PS5Stream RSS +1536MB`
 - `WindowServer RSS +1536MB`
@@ -163,13 +163,13 @@ private let ignoresOcclusion =
 5. **watchdog 是否应把 `top MEM`/`footprint` 纳入红线？** 目前 RSS 明显低估，可能晚触发。
 6. **MemoryGuard 的 12GB 绝对阈值 + 512MB 净增 + 1.5s `_exit(70)` 是否合理？**
 7. **`CVMetalTextureCache` 的 `maximumTextureAge = 0.5` 和 pause 时 `CVMetalTextureCacheFlush` 是否足够？** 是否还存在 hidden/EDR drawable 保留路径？
-8. **提交范围**：当前工作区包含内存修复、HDR 收尾、测试 hook、watchdog；建议拆成几个 commit？是否把 `Tools/hdr-idle-watchdog.sh` 和测试 hook 一起提交？
+8. **提交范围**：当前工作区包含内存修复、HDR 收尾、测试 hook、watchdog；建议拆成几个 commit？是否把 `.omp/tools/hdr-idle-watchdog.sh` 和测试 hook 一起提交？
 
 ## 7. 验证结果
 
 - `swift build`：通过
 - `swift test --filter FramePlanningTests`：17 tests / 4 suites 通过
-- `bash -n Tools/hdr-idle-watchdog.sh`：通过
+- `bash -n .omp/tools/hdr-idle-watchdog.sh`：通过
 - `git diff --check`：通过
 - `Tools/make-app.sh`：`build/PS5Stream.app` build 41
 - 30 分钟后台 HDR：无红线、无 incident、内存平稳
@@ -187,7 +187,7 @@ private let ignoresOcclusion =
  M Sources/PS5Stream/main.swift
 ?? Sources/PS5Stream/MemoryGuard.swift
 ?? Sources/PS5Stream/TempArtifacts.swift
-?? Tools/hdr-idle-watchdog.sh
+?? .omp/tools/hdr-idle-watchdog.sh
 ```
 
 未提交。等专家 Review 通过后再决定 commit 拆分与提交。
@@ -1191,12 +1191,12 @@ enum TempArtifacts {
 
 ```
 
-### `Tools/hdr-idle-watchdog.sh`
+### `.omp/tools/hdr-idle-watchdog.sh`
 
 ```bash
 #!/bin/bash
 # Controlled HDR-idle watchdog. Run only during the Stage 0 memory experiment.
-# Usage: Tools/hdr-idle-watchdog.sh <PS5Stream PID> [WindowServer PID]
+# Usage: .omp/tools/hdr-idle-watchdog.sh <PS5Stream PID> [WindowServer PID]
 #
 # Sampling is intentionally split:
 #   - every 2 s: ps RSS + vm.swapusage + compressor pages (cheap, no suspension)

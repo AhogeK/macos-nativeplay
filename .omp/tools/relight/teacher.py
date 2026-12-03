@@ -1,9 +1,9 @@
 """Makes "photoreal" target images for the neural grade with FLUX.1-schnell (Apache 2.0).
 
-    Tools/relight/.venv/bin/python Tools/relight/teacher.py [--strength 0.35] [--limit 8] [--seed 1]
+    .omp/tools/relight/.venv/bin/python .omp/tools/relight/teacher.py [--strength 0.35] [--limit 8] [--seed 1]
 
-Reads Tools/relight/data/frames/*.png (from extract.swift) and writes the same names to
-Tools/relight/data/teacher/s<strength>/. This runs once, offline, on the developer's Mac: the app
+Reads .omp/tools/relight/data/frames/*.png (from extract.swift) and writes the same names to
+.omp/tools/relight/data/teacher/s<strength>/. This runs once, offline, on the developer's Mac: the app
 never uses FLUX. Only the small network trained on these pairs (train.py) ships.
 
 Light image-to-image: low strength keeps the layout, so what changes is mostly light, colour and

@@ -66,10 +66,10 @@ f8ce164 (old main, tag v0.2.0-fg-baseline)
 - `.omp/` — all reports, probes, logs, screenshots, and local-report ignore rules
 - `plans/` — all implementation plans and roadmaps
 - `docs/` — implementation reports, expert handoffs, learnings, superpowers specs/plans
-- `Tools/relight/` — neural training / teacher / extract tooling
-- `Tools/gen-fsrcnnx.py` — model/shader generation experiment
-- `Tools/hdr-idle-watchdog.sh` — internal HDR memory diagnostic
-- `.gitignore` lines for `.omp/report/local/`, `.omp/report/**/clear-metal/`, `Tools/relight/.venv/`, and `Tools/relight/data/`
+- `.omp/tools/relight/` — neural training / teacher / extract tooling
+- `.omp/tools/gen-fsrcnnx.py` — model/shader generation experiment
+- `.omp/tools/hdr-idle-watchdog.sh` — internal HDR memory diagnostic
+- `.gitignore` lines for `.omp/report/local/`, `.omp/report/**/clear-metal/`, `.omp/tools/relight/.venv/`, and `.omp/tools/relight/data/`
 
 ## Execution steps
 

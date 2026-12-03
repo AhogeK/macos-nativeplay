@@ -35,7 +35,7 @@
 - Gate 0 report: `.omp/report/2026-12-02/restoration-a/gate0.md`
 - Task 4 report: `.omp/report/2026-12-02/restoration-a/task4-probe.md`
 - Task 5 report: `.omp/report/2026-12-03/restoration-a/task5-wiring.md`
-- Evidence ledger: `.research/20261202-1445-1080p-restore/evidence.jsonl`
+- Evidence ledger: `.omp/research/20261202-1445-1080p-restore/evidence.jsonl`
 
 ## Verification commands
 

@@ -19,7 +19,7 @@ Implement the accepted AI engineering design on `develop`. No git writes and no 
    - Create indexes for `.omp/plans/`, `.omp/design/`, and `.omp/report/archive/`.
 
 3. **Create the executable gate**
-   - Write `Tools/check-ai-boundary.sh`.
+   - Write `.omp/tools/check-ai-boundary.sh`.
    - Make it check branch boundary, public references, memory shape, index paths, and report links.
 
 4. **Migrate historical AI content**
@@ -36,7 +36,7 @@ Implement the accepted AI engineering design on `develop`. No git writes and no 
    - Remove empty `docs/` and root `plans/`.
 
 6. **Verify**
-   - Run `Tools/check-ai-boundary.sh`.
+   - Run `.omp/tools/check-ai-boundary.sh`.
    - Run `git diff --check`.
    - Check that no active report index link is broken.
    - Confirm no product source or test file changed.

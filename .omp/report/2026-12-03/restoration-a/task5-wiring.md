@@ -56,7 +56,7 @@ GPU deltas: scene 3 `+0.608 ms`, scene 1 `+0.724 ms`, scene 2 `+0.600 ms`, scene
 HEVC 6-frame median `+0.487 ms`; all below 1.5 ms. `strength=0` measured `0 ULP / 0.000 LSB` on
 scene 1 and scene 3. Included in Classic. The residual visible banding judgment belongs to Gate A.
 
-Evidence crops: `.research/20261202-1445-1080p-restore/task4/deband-evidence/`.
+Evidence crops: `.omp/research/20261202-1445-1080p-restore/task4/deband-evidence/`.
 
 ## Verification
 
@@ -133,7 +133,7 @@ Telemetry (`/tmp/ps5stream-current.log`, 12:33:15–12:39:12):
 ```sh
 swift build
 swift test --filter 'Restoration|ShaderCompile|ClearChroma|OutputResolution'
-.build/debug/EnhancementProbe --input .research/20261202-1445-1080p-restore/task4/gate0-scene3 \
+.build/debug/EnhancementProbe --input .omp/research/20261202-1445-1080p-restore/task4/gate0-scene3 \
   --output /tmp/deband-scene3 --scale 1 --restore classic --restore-strength 1 --repeat 3 \
   --limit 1 --stride 1 --png-every 1
 ```

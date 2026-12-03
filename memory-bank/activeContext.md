@@ -65,7 +65,7 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - `AGENTS.md` is the behavior contract; product facts belong in `memory-bank/domains/`.
 - Raw evidence belongs in dated `.omp/report/` archives; durable conclusions belong in domain
   packs.
-- `Tools/check-ai-boundary.sh` is the executable AI-boundary gate.
+- `.omp/tools/check-ai-boundary.sh` is the executable AI-boundary gate.
 - Dependency updates follow `memory-bank/techContext.md`; minimum macOS is 27.0 and CI uses
   `xcode-27`.
 - `AGENTS.md` adds plan-status sync (R2), task-boundary gates (R8), and shader verification (R22);
@@ -91,6 +91,21 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - Complete Task 5 report with full code diff:
   `.omp/report/2026-12-03/restoration-a/task5-complete-report.md`.
   Phase A is sealed and pushed; the crispness limit is accepted for Phase A.
-- Phase B plan revised after review: clamped CAS second pass, early-stop, corrected B/A+B definitions,
-  Metal fp16 bridge, and async runtime interface; no code is authorized.
+- Phase B plan approved 2026-12-03: clamped CAS second pass, early-stop, corrected B/A+B definitions,
+  Metal fp16 bridge, and async runtime interface. Tasks 0-2A complete; no training code yet.
+- Task 0 report: `.omp/report/2026-12-03/restoration-b/attribution.md`. Window stretch and Classic
+  are ruled out as softening sources; the remaining gap is pre-restoration capture/HEVC and possibly
+  PS5 upstream, which the current evidence cannot separate.
+- Phase B Task 1: token-bound `FramePacketPairing` and stride-safe, testable `CopiedFrame`; the async
+  dump queue holds only owned bytes. Plane 1 copies both Cb/Cr channels and ten-bit codes shift 6.
+- Phase B Task 2: `clampedCasFrag` is a separate 1080p pass with sqrt-perceptual weights, shared
+  RGB delta, strict 3x3 clamp, and `sharpenedP >= 0`; strength 0 is exact identity.
+- Phase B Task 2A: GO to Task 3 with gap. CAS raises HEVC top1% gradient 1.093x and PSNR to
+  29.966 dB but stays below GT `0.7051` vs `0.6081`; report:
+  `.omp/report/2026-12-03/restoration-b/early-stop.md`.
+- Review findings fixed with RED→GREEN regressions: padded biplanar copy, ten-bit code shift, dark
+  center edge inversion. Full suite passes; Task 1-2A changes remain uncommitted pending user review.
 - `Left` is shiftX=+0.25, shiftY=0; only a future `TopLeft` capture needs a vertical field.
+- 新边界 R23：除 `memory-bank/` 外，AI 产物统一放 `.omp/`；技能/harness 的路径要求不得覆盖此规则。
+- 旧 `Tools/relight/` 等 AI-only 路径已迁入 `.omp/tools/`；`.research/`、`.superpowers/` 已删除。
+- 整理完成：raw evidence 在 `.omp/research/`，AI 脚本在 `.omp/tools/`，参考路径已统一改写。

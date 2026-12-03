@@ -69,7 +69,7 @@ No placeholder domains are allowed. Every domain file must carry real project fa
 
 ### 5. Executable gate
 
-Add `Tools/check-ai-boundary.sh` on `develop`. It must fail when:
+Add `.omp/tools/check-ai-boundary.sh` on `develop`. It must fail when:
 
 - `master` contains AI-only paths.
 - public files reference AI-only paths.
@@ -86,7 +86,7 @@ This turns branch purity and knowledge shape from prose into a cheap local check
 - `.omp/README.md` is the only authority for working artifact layout.
 - Root `plans/` and `docs/` are gone from `develop`.
 - `.omp/report/README.md` has no broken links and an explicit open-questions section.
-- `Tools/check-ai-boundary.sh` passes on `develop`.
+- `.omp/tools/check-ai-boundary.sh` passes on `develop`.
 - `git diff --check` passes.
 - No product code changes are required.
 

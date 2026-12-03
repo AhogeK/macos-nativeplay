@@ -1,6 +1,6 @@
 #!/bin/bash
 # Controlled HDR-idle watchdog. Run only during the Stage 0 memory experiment.
-# Usage: Tools/hdr-idle-watchdog.sh <PS5Stream PID> [WindowServer PID]
+# Usage: .omp/tools/hdr-idle-watchdog.sh <PS5Stream PID> [WindowServer PID]
 #
 # Sampling is intentionally split:
 #   - every 2 s: ps RSS + vm.swapusage + compressor pages (cheap, no suspension)

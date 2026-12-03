@@ -58,7 +58,7 @@ The full 1815-line diff is embedded in the appendix below and also saved as
 | `swift build` | pass |
 | Focused tests | 27 pass across RestorationMode, BudgetPolicy, ShaderCompile, ClearChroma, OutputResolution |
 | Full suite | 121 XCTest + 17 Swift Testing pass |
-| `Tools/check-ai-boundary.sh` | 3 PASS |
+| `.omp/tools/check-ai-boundary.sh` | 3 PASS |
 | `git diff --check` | clean |
 | Classic strength=0 | 0 ULP / 0.000 LSB on Gate 0 scenes |
 | Offline PSNR/SSIM vs GT | Grainless deband frame 0 29.7263/0.970293 above Off 29.6976/0.968604 |

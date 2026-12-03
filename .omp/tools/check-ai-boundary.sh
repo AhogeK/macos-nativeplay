@@ -6,7 +6,7 @@ root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 cd "$root"
 fail=0
 
-ai_re='^(AGENTS\.md|SKILL_GRAPH\.md|memory-bank/|\.omp/|Tools/relight/|Tools/gen-fsrcnnx\.py|Tools/hdr-idle-watchdog\.sh|Tools/check-ai-boundary\.sh)'
+ai_re='^(AGENTS\.md|SKILL_GRAPH\.md|memory-bank/|\.omp/)'
 
 if git show-ref --verify --quiet refs/heads/master; then
   leaked=$(git ls-tree -r --name-only master | grep -E "$ai_re" || true)
@@ -130,7 +130,7 @@ else:
 # Public files must not reference AI-only files.
 forbidden = [
     "AGENTS.md", "SKILL_GRAPH.md", "memory-bank/", ".omp/", "plans/", "docs/",
-    "Tools/relight/", "Tools/gen-fsrcnnx.py",
+    ".research/", ".superpowers/", "Tools/relight/", "Tools/gen-fsrcnnx.py",
     "Tools/hdr-idle-watchdog.sh", "Tools/check-ai-boundary.sh",
 ]
 public = [Path("README.md")]

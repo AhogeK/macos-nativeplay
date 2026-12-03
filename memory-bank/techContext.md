@@ -10,7 +10,7 @@
 ## Development-only paths
 
 - `AGENTS.md`, `memory-bank/**`, `.omp/**`.
-- `Tools/relight/**`, `Tools/gen-fsrcnnx.py`, `Tools/hdr-idle-watchdog.sh`, `Tools/check-ai-boundary.sh`.
+- `.omp/tools/` holds AI helpers; all former root `Tools/` AI paths moved there.
 
 ## Public paths
 
@@ -25,7 +25,7 @@
 - `swift test --filter ShaderCompileTests`: compiles the Clear shader and asserts `clearfrag` is an
   entry point.
 - `swift build --product EnhancementProbe`: builds the offline research executable.
-- `Tools/check-ai-boundary.sh`: AI structure and branch boundary gate.
+- `.omp/tools/check-ai-boundary.sh`: AI structure and branch boundary gate.
 
 ## Verification snapshot
 
@@ -75,7 +75,7 @@ not a release note.
 6. Review `git diff` and `git status`. A dependency diff must not change `swift-tools-version`, the
    deployment target, the target list, linker flags, or release tags. Do not update `README.md`
    version numbers as part of a dependency change.
-7. Run `git diff --check` and `Tools/check-ai-boundary.sh`.
+7. Run `git diff --check` and `.omp/tools/check-ai-boundary.sh`.
 8. Commit the dependency change as `chore(deps): ...` (subject <= 72 characters). Commit memory-bank
    updates separately; do not mix AI context with dependency code. Do not push without current-turn
    authorization.

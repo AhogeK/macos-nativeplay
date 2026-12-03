@@ -8,12 +8,12 @@
 
 ## 0. 覆盖行（可审计）
 
-`tier=deep; rounds=0–3; routes=ghq/node/python3/gh; sources=33; sub-questions=5; channels=10; resource classes=6 (paper, repo, code, docs, artifact, observation); primary-class resources=6; own observations=9; floor met except q1 lineage; artifacts=.research/20261202-1410-true-sr/{evidence.jsonl,routes.txt,coverage.txt,displays.txt,refresh.txt,hardware.txt}; report=.omp/report/2026-12-02/sr-research/report.md`
+`tier=deep; rounds=0–3; routes=ghq/node/python3/gh; sources=33; sub-questions=5; channels=10; resource classes=6 (paper, repo, code, docs, artifact, observation); primary-class resources=6; own observations=9; floor met except q1 lineage; artifacts=.omp/research/20261202-1410-true-sr/{evidence.jsonl,routes.txt,coverage.txt,displays.txt,refresh.txt,hardware.txt}; report=.omp/report/2026-12-02/sr-research/report.md`
 
 - 已读取 33 条来源；`verify_sources.mjs`：**33 verified，0 unverified，0 missing**。SPAN/SAFMN/EGVSR 的 arXiv 页面抓取失败后，改用 `r.jina.ai` 与 arXiv PDF 正文补齐，不再把这三篇留作未验证线索。
 - 新增本机 `EnhancementProbe` 观测：FSRCNNX HQ 1080p→2160p 为 15.64–19.21 ms，Fast 为 4.52–7.10 ms，EWA 基线为 0.69–0.94 ms；这是合成帧、离线探针、未做真实视频画质盲测，见 §2.4。
 - `coverage.py` 的子问题数、来源数、观察数、资源类、每问来源数全部通过；唯一警告是 **q1 只有 Veyra 一个 lineage**。这会在 §4 作为缺口写出，不用第二个同源网页冒充独立证据。
-- 本地观察：`system_profiler`、`NSScreen`、Apple VT 4x 探针、低延迟 SR 探针；产物均在 `.research/20261202-1410-true-sr/` 或 `.omp/report/2026-12-02/sr-research/`。
+- 本地观察：`system_profiler`、`NSScreen`、Apple VT 4x 探针、低延迟 SR 探针；产物均在 `.omp/research/20261202-1410-true-sr/` 或 `.omp/report/2026-12-02/sr-research/`。
 - 克隆（用户要求用 `ghq get`，不是 `gh api`）：
   - `/Users/ahogek/ghq/github.com/hongyuanyu/SPAN`
   - `/Users/ahogek/ghq/github.com/sunny2109/SAFMN`
@@ -95,7 +95,7 @@
 
 ## 3. 证据表
 
-> 完整机读表：`.research/20261202-1410-true-sr/evidence.jsonl`。**33 行全部 verified**；`where` 是原文中的可核对片段，不是搜索摘要。完整表见同目录 `evidence.jsonl`，下面只列直接承载结论的行。
+> 完整机读表：`.omp/research/20261202-1410-true-sr/evidence.jsonl`。**33 行全部 verified**；`where` 是原文中的可核对片段，不是搜索摘要。完整表见同目录 `evidence.jsonl`，下面只列直接承载结论的行。
 
 | q | 结论/用途 | class | where（原文/产物） | source | status |
 |---|---|---|---|---|---|
@@ -120,13 +120,13 @@
 | q3 | SAFMN 面向低功耗设备的高效 SR | primary | `low-power devices` | `papers/2302.13800.jina.txt` | verified |
 | q3 | EGVSR 明确面向实时 4K VSR | primary | `real-time VSR system` | `papers/2107.05307.txt` | verified |
 | q3 | SPAN 代码 Apache-2.0 | primary | `released under the Apache 2.0 license` | `ghq/.../SPAN/LICENSE/README.md` | verified |
-| q4 | 2K 目标是 3440×1440 | observation | `3440 x 1440 (UWQHD - Ultra-Wide Quad HD)` | `.research/.../displays.txt` | verified |
-| q4 | 2K 显示器 120 Hz | observation | `Mi Monitor\|3440x1440\|120Hz` | `.research/.../refresh.txt` | verified |
-| q4 | 主机是 38-core M2 Max | observation | `Total Number of Cores: 38` | `.research/.../displays.txt` | verified |
+| q4 | 2K 目标是 3440×1440 | observation | `3440 x 1440 (UWQHD - Ultra-Wide Quad HD)` | `.omp/research/.../displays.txt` | verified |
+| q4 | 2K 显示器 120 Hz | observation | `Mi Monitor\|3440x1440\|120Hz` | `.omp/research/.../refresh.txt` | verified |
+| q4 | 主机是 38-core M2 Max | observation | `Total Number of Cores: 38` | `.omp/research/.../displays.txt` | verified |
 | q4 | Apple 官方 38-core GPU 规格 | primary | `38-core GPU` | Apple newsroom, 2023-01-17 | verified |
-| q4 | FSRCNNX HQ 2x 约 15.6–19.2 ms | observation | `cnn  19.21 ms` | `.research/.../fsrcnnx-1080p-2x.log` | verified |
-| q4 | FSRCNNX Fast 2x 约 4.5–7.1 ms | observation | `cnn   4.52 ms` | `.research/.../fsrcnnx-fast-1080p-2x.log` | verified |
-| q4 | EWA 2x 基线约 0.69–0.94 ms | observation | `ewa   0.69 ms` | `.research/.../fsrcnnx-1080p-2x.log` | verified |
+| q4 | FSRCNNX HQ 2x 约 15.6–19.2 ms | observation | `cnn  19.21 ms` | `.omp/research/.../fsrcnnx-1080p-2x.log` | verified |
+| q4 | FSRCNNX Fast 2x 约 4.5–7.1 ms | observation | `cnn   4.52 ms` | `.omp/research/.../fsrcnnx-fast-1080p-2x.log` | verified |
+| q4 | EWA 2x 基线约 0.69–0.94 ms | observation | `ewa   0.69 ms` | `.omp/research/.../fsrcnnx-1080p-2x.log` | verified |
 | q5 | 当前 Clear 是 EWA Lanczos + RCAS | primary | `EWA Lanczos and RCAS only` | `README.md` | verified |
 | q5 | 运行时 shader 是 EWA Lanczos | primary | `ewaLanczos` | `Sources/RenderShaders/ClearShaderSource.swift` | verified |
 | q5 | 已有 luma-only FSRCNNX Metal 探针 | primary | `Only luma goes through the network` | `Sources/EnhancementProbe/NeuralUpscaler.swift` | verified |
@@ -200,20 +200,20 @@ Mi Monitor 3440x1440 120Hz
 27B1 1920x1080 60Hz
 ```
 
-- `system_profiler SPDisplaysDataType`：`.research/20261202-1410-true-sr/displays.txt`
-- `NSScreen.maximumFramesPerSecond`：`.research/20261202-1410-true-sr/refresh.txt`
+- `system_profiler SPDisplaysDataType`：`.omp/research/20261202-1410-true-sr/displays.txt`
+- `NSScreen.maximumFramesPerSecond`：`.omp/research/20261202-1410-true-sr/refresh.txt`
 - Apple VT 4x 探针：`.omp/report/2026-12-02/sr-research/apple-vtsr-4x.txt`
 - Apple 低延迟 SR 探针：`.omp/report/2026-12-02/sr-feasibility/probe.txt`
-- 证据表：`.research/20261202-1410-true-sr/evidence.jsonl`
-- 覆盖检查：`.research/20261202-1410-true-sr/coverage.txt`
-- 路由：`.research/20261202-1410-true-sr/routes.txt`
+- 证据表：`.omp/research/20261202-1410-true-sr/evidence.jsonl`
+- 覆盖检查：`.omp/research/20261202-1410-true-sr/coverage.txt`
+- 路由：`.omp/research/20261202-1410-true-sr/routes.txt`
 - 克隆：`/Users/ahogek/ghq/github.com/hongyuanyu/SPAN`、`/Users/ahogek/ghq/github.com/sunny2109/SAFMN`
 - 临时 `/tmp/vtsr_probe.swift`/二进制已删除；`/tmp` 无本任务残留。
 
 ### 7.2 仓库状态
 
 - 分支 `develop`，HEAD `7010b19`，领先 `origin/develop` 2 个提交（`e553fab` controller、`7010b19` Native SDR transfer）。
-- 本报告与 `.research/` 未提交；不改变运行时代码。
+- 本报告与 `.omp/research/` 未提交；不改变运行时代码。
 - 相关现有路径：
   - `README.md:16`：Clear 输出为 EWA Lanczos + RCAS。
   - `Sources/RenderShaders/ClearShaderSource.swift:203`：`ewaLanczos`。
@@ -282,7 +282,7 @@ Mi Monitor 3440x1440 120Hz
 - 本机：
   - `.omp/report/2026-12-02/sr-research/apple-vtsr-4x.txt`
   - `.omp/report/2026-12-02/sr-feasibility/probe.txt`
-  - `.research/20261202-1410-true-sr/`
+  - `.omp/research/20261202-1410-true-sr/`
 - 论文：
   - FSRCNN `https://arxiv.org/abs/1608.00367`
   - ESPCN `https://arxiv.org/abs/1609.05158`

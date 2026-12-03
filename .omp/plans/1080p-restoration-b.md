@@ -18,8 +18,9 @@ Metal compute with fp16 buffers; Core ML/ANE is only a budget fallback experimen
 
 **Spec:** `.omp/design/1080p-restoration-design.md`
 
-**Status:** Draft for user review. Do not write training code, model code, shader/runtime code,
-or product tests until this plan is approved.
+**Status:** Tasks 0-2A complete with review fixes applied. GO to Task 3 recorded; no dataset,
+training, or runtime work started. Task 1-2A changes await user commit approval.
+
 
 ## Global Constraints
 
@@ -36,7 +37,7 @@ or product tests until this plan is approved.
 - No new public toggle until acceptance. `RestorationMode.neural` remains hidden until gates pass.
 - AI-only artifacts stay on `develop`; `master` receives non-AI cherry-picks only.
 - Training/export scripts are AI-only: `.omp/tools/restoration-b/`; generated data and weights live
-  in `.research/20261203-restoration-b/`. `master` receives no research scripts or weights.
+  in `.omp/research/20261203-restoration-b/`. `master` receives no research scripts or weights.
 
 ## Review Focus
 
@@ -70,26 +71,23 @@ if all gates pass.
 
 **Files:**
 - Create: `.omp/report/2026-12-03/restoration-b/attribution.md`
-- Read: `.research/20261202-1445-1080p-restore/gate0/*`
+- Read: `.omp/research/20261202-1445-1080p-restore/gate0/*`
 
 **Interfaces:**
 - Consumes: existing Gate 0 PNG dumps and the current `Native` app window.
 - Produces: a written decision that separates window-stretch/no-RCAS softness, HEVC compression
   loss, and PS5 upstream TAA/dynamic-resolution softness.
 
-- [ ] **Step 1: Open `Off` and `Classic` Gate 0 PNGs at 1:1 physical pixels**
-  Use an image viewer at 100% zoom; do not fit to window. Record scene names and visible defects.
-
-- [ ] **Step 2: Compare with the app `Native` window at the same physical scale**
-  Record whether text/line softness appears in the PNG itself or only in the window view.
-
-- [ ] **Step 3: Write the attribution decision**
-  If PS5 upstream softness dominates, reduce the Phase B quality target and say so explicitly.
-  If window-stretch dominates, open a separate display-adaptation task before model training.
-  If HEVC loss dominates, continue to Task 1.
-
-- [ ] **Step 4: Stop gate**
-  Do not start dataset generation or training until this report is written and accepted.
+- [x] **Step 1: Open `Off` and `Classic` Gate 0 PNGs at 1:1 physical pixels**
+  Done. Preview `View > Actual Size on All`; scene-1 HUD/text ROI inspected at 100% pixels.
+- [x] **Step 2: Compare with the app `Native` window at the same physical scale**
+  Done. Native window snapshot inspected at 1:1; geometry matches the PNG pair.
+- [x] **Step 3: Write the attribution decision**
+  Report: `.omp/report/2026-12-03/restoration-b/attribution.md`. Window stretch and Classic are
+  ruled out as softening sources; the remaining gap is pre-restoration capture/HEVC and possibly
+  PS5 upstream, which this evidence cannot separate.
+- [x] **Step 4: Stop gate**
+  Accepted. Continue to Task 1; no dataset generation or training before Task 2 early-stop.
 
 ### Task 1: Fix FrameDump pairing before held-out capture
 
@@ -103,27 +101,18 @@ if all gates pass.
 - Produces: one packet-stats record per successfully decoded frame, bound by decode token, with no
   retained `CVPixelBuffer` on the async disk queue.
 
-- [ ] **Step 1: Write failing tests for packet/frame pairing**
-  Cover: dropped non-IRAP packet does not overwrite a pending record; decode error or missing image
-  drops that token without shifting the next capture; two fast decodes keep FIFO order; a captured
-  frame consumes exactly one stats record.
-
-- [ ] **Step 2: Run tests to verify they fail**
-  Run: `swift test --filter FrameDumpPairingTests`
-  Expected: FAIL because the current single slot cannot satisfy token-bound pairing.
-
-- [ ] **Step 3: Replace the single slot with a token-bound FIFO**
-  Enqueue stats before decode with a monotonically increasing token; pass the token as
-  `sourceFrameRefCon`/decode context; the decode callback reports the token with the image. On decode
-  failure or no image, discard that token's record. Pair at capture time by token, not arrival order.
-
-- [ ] **Step 4: Copy plane bytes before dispatch**
-  The decode callback copies Y/Cb/Cr bytes into owned buffers; `captureQueue.async` writes only those
-  bytes. Do not capture `CVPixelBuffer` across the async boundary.
-
-- [ ] **Step 5: Run focused tests and full suite**
-  Run: `swift test --filter FrameDumpPairingTests`, then `swift test`.
-  Expected: PASS, 0 failures.
+- [x] **Step 1: Write failing tests for packet/frame pairing**
+  `FrameDumpPairingTests` covers dropped token, failed decode, FIFO order, one-shot consume,
+  64-entry bound, and session reset.
+- [x] **Step 2: Run tests to verify they fail**
+  RED confirmed: `FramePacketPairing` missing before implementation.
+- [x] **Step 3: Replace the single slot with a token-bound FIFO**
+  `FramePacketPairing` in FramePlanning; decoder hands token to the per-decode closure; capture
+  consumes it by token. HDR/session reset paths clear pending records.
+- [x] **Step 4: Copy plane bytes before dispatch**
+  `FramePlaneCopy` copies stride-padded rows; the async dump closure holds only owned byte arrays.
+- [x] **Step 5: Run focused tests and full suite**
+  Focused 6 + 1 pass; full `swift test` passes.
 
 ### Task 2: Add 1080p Clamped CAS second pass to EnhancementProbe
 
@@ -138,24 +127,17 @@ if all gates pass.
   a `strength` uniform, luma-driven contrast adjustment, RGB delta applied with chroma unchanged,
   and a strict per-channel clamp to the local 3×3 min/max.
 
-- [ ] **Step 1: Write a failing shader compile assertion**
-  The shader library must contain the fragment entry `clampedCasFrag`; a helper named `clampedCas`
-  alone must not satisfy the assertion.
-
-- [ ] **Step 2: Run the test to verify it fails**
-  Run: `swift test --filter ShaderCompileTests`
-  Expected: FAIL because the new entry point does not exist.
-
-- [ ] **Step 3: Implement the second pass**
-  Add a pipeline that renders from the `clearfrag` output into another 1080p `rgba16Float` texture.
-  Do not re-enter `clearfrag` or recompute `restorationLuma` + `debandRGB` nine times.
-
-- [ ] **Step 4: Add a real-Metal regression**
-  Assert every output RGB channel lies within the local 3×3 min/max; verify a neutral-chroma patch
-  keeps its color relationship.
-
-- [ ] **Step 5: Run focused tests and probe timing**
-  Expected: median second-pass GPU delta within the ~0.15 ms target on the 1080p fixture.
+- [x] **Step 1: Write a failing shader compile assertion**
+  `ShaderCompileTests` expects the `clampedCasFrag` entry point; RED confirmed.
+- [x] **Step 2: Run the test to verify it fails**
+  Compile assertion failed before the shader existed.
+- [x] **Step 3: Implement the second pass**
+  Separate `rgba16Float` pass over `clearfrag` output; no Classic recompute.
+- [x] **Step 4: Add a real-Metal regression**
+  Local 3x3 clamp, neutral chroma, and strength-0 identity tests pass.
+- [x] **Step 5: Run focused tests and probe timing**
+  Focused tests pass; full suite pass. After warm-up, CAS second pass is 0.188–0.257 ms; the ~0.15 ms
+  target is missed because the strict 3x3 clamp needs nine reads.
 
 ### Task 2A: Low-cost early-stop gate
 
@@ -166,18 +148,16 @@ if all gates pass.
 - Consumes: Task 2 clamped-CAS PNGs and metrics versus `Off`/`Classic` on Gate 0 and HEVC fixtures.
 - Produces: GO to Task 3 only if clamped CAS does not already meet the 1080p crispness target.
 
-- [ ] **Step 1: Run the comparison**
-  Run `Classic` and `Classic + Clamped CAS` on real Gate 0 and synthetic HEVC fixtures at scale 1.
-
-- [ ] **Step 2: Compare at 1:1 pixels**
-  Compare 1:1 PNG views, top-percent gradients, text hard gates, and 30-frame stability.
-
-- [ ] **Step 3: Apply the stop decision**
-  If clamped CAS already meets the visual target, write STOP, skip Tasks 3/4/4A/5, and ask the user
-  before any training or runtime work.
-
-- [ ] **Step 4: Continue only with a recorded gap**
-  If not, record the remaining gap and proceed to Task 3.
+- [x] **Step 1: Run the comparison**
+  Off, Classic, and Classic+CAS on four Gate 0 scenes and the synthetic HEVC fixture at scale 1.
+- [x] **Step 2: Compare at 1:1 pixels**
+  1:1 crops, top percentiles, green gate, 30-frame scene4 stability, and GPU timing recorded in
+  `.omp/report/2026-12-03/restoration-b/early-stop.md`; regenerated after review fixes with a
+  same-run clear comparator.
+- [x] **Step 3: Apply the stop decision**
+  STOP not triggered: CAS still softer than clean GT at 1:1.
+- [x] **Step 4: Continue only with a recorded gap**
+  GO to Task 3 recorded with top1% `0.6081` vs GT `0.7051`; Task 3 not started without new go-ahead.
 
 ### Task 3: Dataset and degradation pool
 
@@ -185,7 +165,7 @@ if all gates pass.
 - Create: `.omp/design/restoration-b-data.md`
 - Create: `.omp/report/2026-12-03/restoration-b/dataset-manifest.md`
 - Scripts: `.omp/tools/restoration-b/` (AI-only, develop only)
-- Data: `.research/20261203-restoration-b/` (local, gitignored)
+- Data: `.omp/research/20261203-restoration-b/` (local, gitignored)
 
 **Interfaces:**
 - Consumes: 4K clean sources, synthetic sharp text/UI charts, low-latency HEVC encoder, and fixed
@@ -253,7 +233,7 @@ if all gates pass.
   `<4.0 ms` offline budget decision before Task 5.
 
 - [ ] **Step 1: Define the fp16 weight payload**
-  Quantize fp32 weights to fp16 in `.research/20261203-restoration-b/`; record a checksum and layer
+  Quantize fp32 weights to fp16 in `.omp/research/20261203-restoration-b/`; record a checksum and layer
   order in the manifest.
 
 - [ ] **Step 2: Implement the Metal compute probe kernel**

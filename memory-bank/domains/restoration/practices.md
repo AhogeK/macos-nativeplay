@@ -50,3 +50,10 @@ scene1/3 and preserves top-1%/5% text gradients. Do not re-add grain or run the 
 Check strong-edge (top 1%/5% GT mask) text gradient >= off, full PSNR/SSIM >= off, 0 ULP, and
 <1.5 ms; re-run all four Gate 0 scenes. GT is sharper than off on strong edges, so "classic >= GT"
 is not a denoiser gate; Option A uses `>= off`.
+
+## Keep clamped CAS as a separate probe pass
+
+`clampedCasFrag` consumes the `clearfrag` `rgba16Float` output; never recompute Classic inside it.
+Use `sqrt` luma for perceptual contrast weights, add one shared RGB delta to preserve chroma, and
+clamp every channel to the local 3x3 min/max. Strength 0 must remain exact identity. The early-stop
+gate records a GO gap, not a STOP: CAS improves gradients but stays visibly softer than clean GT.

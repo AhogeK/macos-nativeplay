@@ -36,17 +36,13 @@ AI-only 路径：
 - `SKILL_GRAPH.md`
 - `memory-bank/**`
 - `.omp/**`
-- `Tools/relight/**`
-- `Tools/gen-fsrcnnx.py`
-- `Tools/hdr-idle-watchdog.sh`
-- `Tools/check-ai-boundary.sh`
 
 非 AI 路径：`README.md`、`.github/**`、`Sources/**`、`Tests/**`、`assets/**`、`patches/**`、`vendor/**`、根构建脚本。
 
 - `Sources/EnhancementProbe` 是非 AI 的研究工具，按当前决定保留在 `master`。
 - 禁止在 `README.md`、`.github/**`、源码或公开测试里引用 AI-only 路径。
 - `master` 只接收逐个 cherry-pick 的非 AI 提交；禁止整分支合并 `develop`。
-- cherry-pick 前和落地后都跑 `Tools/check-ai-boundary.sh`。
+- cherry-pick 前和落地后都跑 `.omp/tools/check-ai-boundary.sh`。
 
 ### R4: Git 授权（强制）
 
@@ -268,7 +264,7 @@ AI-only 路径：
 
 | 改动 | 检查 |
 |---|---|
-| 仅 AI 结构 | `Tools/check-ai-boundary.sh` + `git diff --check` |
+| 仅 AI 结构 | `.omp/tools/check-ai-boundary.sh` + `git diff --check` |
 | Swift 逻辑 | 聚焦测试，再跑调用方测试 |
 | 打包 | `swift test` + `Tools/make-app.sh` |
 | shader 源码/行为 | `swift test --filter ShaderCompileTests`；行为变更另需离线 fixture 或真实画面证据 |
@@ -278,6 +274,15 @@ AI-only 路径：
 - 没检查到改动行为，不得报成功。
 - 汇报写：改了什么、为什么、影响谁、怎么验证、还有什么未确认。
 - 不贴原始输出；不把“已完成”说成用户已验收。
+
+### R23: AI 产物统一入口（强制）
+
+用户约束：AI 产物不得分散到多个根目录；除 `memory-bank/` 记忆模块外，统一放 `.omp/`。
+旧 `Tools/relight/` 等 AI-only 路径已迁入 `.omp/tools/`，不再作为分散例外。
+技能、harness 或模板若要求写到 `.omp/research/`、`.superpowers/`、`plans/`、`docs/` 等位置，
+用户指令优先：把产物改放 `.omp/` 对应子目录；确实无法适配时停下说明，不静默新建根目录。
+目录约定：计划 `.omp/plans/`、报告 `.omp/report/`、设计 `.omp/design/`、研究 `.omp/research/`、
+脚本 `.omp/tools/`；`.omp/` 顶层只放 `README.md`，大体积原始证据放 `.omp/research/` 并按需忽略。
 
 ## 执行流程
 

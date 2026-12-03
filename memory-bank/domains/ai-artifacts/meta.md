@@ -8,7 +8,7 @@ This domain owns the classification, naming, archival, and branch boundary of AI
 
 - `.omp/**`
 - `memory-bank/domains/ai-artifacts/**`
-- `Tools/check-ai-boundary.sh`
+- `.omp/tools/check-ai-boundary.sh`
 
 ## Reading order
 

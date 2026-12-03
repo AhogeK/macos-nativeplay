@@ -29,9 +29,16 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
   Classic and Off, not to restoration.
 - Phase A sealed: two commits pushed to develop and master; master received only the 12
   non-AI cherry-picks. `Task 7` is now the next gate.
-- Phase B Task 7 plan revised after review: second-pass Clamped CAS, early-stop, corrected arm
-  definitions, training/export bridge with Metal fp16 numeric and budget gates, and async runtime
-  interface. Awaiting re-review; no code written.
+- Phase B Tasks 0-2A delivered: token-bound FrameDump, separate clamped-CAS probe pass, and early-stop
+  GO with recorded GT gap. No training, model, or runtime integration started.
+- Review fixes: biplanar CbCr copy uses tight rows and both channels; ten-bit codes shift right 6;
+  CAS dark-edge inversion clamped; decoder token moved past guards; CAS timing warmed up.
+- CAS second pass costs 0.188-0.257 ms after warm-up; strict 3x3 clamp kept over ~0.15 ms target.
+- HEVC arms: Off 29.6976/0.968604, Classic 29.7263/0.970293, CAS 29.9663/0.970272 PSNR/SSIM;
+  CAS top1% 0.6081 vs GT 0.7051.
+- Task 0 attribution accepted: 1:1 Off/Classic/Native comparison; Classic and window stretch ruled
+  out as softening sources; continue to Task 1. Report:
+  `.omp/report/2026-12-03/restoration-b/attribution.md`.
 - Review fixes: shader strength is applied once after deband; `strength=0` skips the branch.
   README `V` row restored. New regression failed before the fix and passes after.
   121 XCTest + 17 Swift Testing pass. Diagnostic/probe secondary gaps are deferred and documented.

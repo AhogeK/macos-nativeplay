@@ -24,7 +24,7 @@
 ## Review Focus
 
 - `docs/` on `master`: must be absent, including the design and plan docs.
-- `.omp/`, `plans/`, `Tools/relight/`, `Tools/gen-fsrcnnx.py`, `Tools/hdr-idle-watchdog.sh` on `master`: must be absent.
+- `.omp/`, `plans/`, `.omp/tools/relight/`, `.omp/tools/gen-fsrcnnx.py`, `.omp/tools/hdr-idle-watchdog.sh` on `master`: must be absent.
 - `.gitignore` on `master`: must have no `.omp-report`, `.omp/report`, or `Tools/relight` rules.
 - `README.md` and `.github/workflows/build.yml`: no stale `main` trigger or removed-directory reference.
 - AI content on `develop`: all develop-only paths must remain present.
@@ -86,7 +86,7 @@ Expected: both paths printed.
 - Modify: `README.md:202`
 - Modify: `README.md:212`
 - Modify: `.gitignore`
-- Delete: `.omp/`, `plans/`, `docs/`, `Tools/relight/`, `Tools/gen-fsrcnnx.py`, `Tools/hdr-idle-watchdog.sh`
+- Delete: `.omp/`, `plans/`, `docs/`, `.omp/tools/relight/`, `.omp/tools/gen-fsrcnnx.py`, `.omp/tools/hdr-idle-watchdog.sh`
 
 **Interfaces:**
 - Consumes: `develop` doc commit and original commit `f8ce164`.
@@ -125,9 +125,9 @@ Remove:
 - `.omp/`
 - `plans/`
 - `docs/`
-- `Tools/relight/`
-- `Tools/gen-fsrcnnx.py`
-- `Tools/hdr-idle-watchdog.sh`
+- `.omp/tools/relight/`
+- `.omp/tools/gen-fsrcnnx.py`
+- `.omp/tools/hdr-idle-watchdog.sh`
 
 Remove these `.gitignore` lines/comments:
 - `# Local historical review archives, not part of the tracked report index`
@@ -135,8 +135,8 @@ Remove these `.gitignore` lines/comments:
 - `# Large report screenshots; keep the markdown and regenerate images locally`
 - `.omp/report/**/clear-metal/`
 - `# Neural grade training environment, data and model cache (Tools/relight)`
-- `Tools/relight/.venv/`
-- `Tools/relight/data/`
+- `.omp/tools/relight/.venv/`
+- `.omp/tools/relight/data/`
 
 - [ ] **Step 5: Commit AI/internal deletion**
 
@@ -173,7 +173,7 @@ Expected: no conflict; `develop` still contains all AI/internal paths.
 
 ```bash
 git status --short --branch
-git ls-tree -r --name-only HEAD -- docs .omp plans Tools/relight Tools/gen-fsrcnnx.py Tools/hdr-idle-watchdog.sh | head -20
+git ls-tree -r --name-only HEAD -- docs .omp plans Tools/relight .omp/tools/gen-fsrcnnx.py .omp/tools/hdr-idle-watchdog.sh | head -20
 ```
 
 Expected: clean tree; listed paths exist.
@@ -244,7 +244,7 @@ Expected: no remote/local `main` remains.
 ```bash
 git switch master
 git status --short --branch
-git ls-tree -r --name-only HEAD | grep -E '^\.omp/|^docs/|^plans/|^Tools/relight/|^Tools/gen-fsrcnnx\.py$|^Tools/hdr-idle-watchdog\.sh$' && exit 1 || true
+git ls-tree -r --name-only HEAD | grep -E '^\.omp/|^docs/|^plans/|^.omp/tools/relight/|^Tools/gen-fsrcnnx\.py$|^Tools/hdr-idle-watchdog\.sh$' && exit 1 || true
 grep -R "branches: \[main\]" .github/workflows/build.yml && exit 1 || true
 grep -n 'docs/, plans/\|push to `main`' README.md && exit 1 || true
 ```
@@ -255,7 +255,7 @@ Expected: no output from grep failure checks; clean status.
 
 ```bash
 git switch develop
-for p in .omp plans docs Tools/relight Tools/gen-fsrcnnx.py Tools/hdr-idle-watchdog.sh; do test -e "$p" || { echo "missing $p"; exit 1; }; done
+for p in .omp plans docs Tools/relight .omp/tools/gen-fsrcnnx.py .omp/tools/hdr-idle-watchdog.sh; do test -e "$p" || { echo "missing $p"; exit 1; }; done
 ```
 
 Expected: all paths exist.

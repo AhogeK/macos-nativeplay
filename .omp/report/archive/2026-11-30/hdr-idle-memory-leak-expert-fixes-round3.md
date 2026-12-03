@@ -62,7 +62,7 @@ WindowServer 卡死、主线程无法执行 `terminate` 时，内核仍会回收
 
 ### 1.5 外部 watchdog
 
-新增 `Tools/hdr-idle-watchdog.sh`（不打包进 app）：
+新增 `.omp/tools/hdr-idle-watchdog.sh`（不打包进 app）：
 
 - 每 2s：只读 `ps -o rss` + `sysctl vm.swapusage`
 - 每 30s：`footprint -p`
@@ -74,7 +74,7 @@ WindowServer 卡死、主线程无法执行 `terminate` 时，内核仍会回收
 - `swift build`：通过
 - `swift test --filter FramePlanningTests`：17 tests / 4 suites 通过
 - `git diff --check`：通过
-- `Tools/hdr-idle-watchdog.sh`：`bash -n` 通过
+- `.omp/tools/hdr-idle-watchdog.sh`：`bash -n` 通过
 - `Tools/make-app.sh`：`build/PS5Stream.app` build 41
 - 本地 `--file` smoke：exit 0，无 `ps5stream-*` 残留
 - 未跑真实 HDR idle
@@ -1093,12 +1093,12 @@ enum MemoryGuard {
 
 ```
 
-### `Tools/hdr-idle-watchdog.sh`
+### `.omp/tools/hdr-idle-watchdog.sh`
 
 ```bash
 #!/bin/bash
 # Controlled HDR-idle watchdog. Run only during the Stage 0 memory experiment.
-# Usage: Tools/hdr-idle-watchdog.sh <PS5Stream PID> [WindowServer PID]
+# Usage: .omp/tools/hdr-idle-watchdog.sh <PS5Stream PID> [WindowServer PID]
 #
 # Sampling is intentionally split:
 #   - every 2 s: ps RSS + vm.swapusage only (cheap, does not suspend the target)

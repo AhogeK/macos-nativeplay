@@ -1,7 +1,7 @@
 # HDR idle 内存事故：压测前收尾（Round 4）
 
-日期：2026-11-30  
-范围：修复 Round 3 diff 中专家指出的 VSync 遥测回归、遮挡防抖漏通知、Swap 绝对阈值误杀，并加强 `Tools/hdr-idle-watchdog.sh`。  
+日期：2026-11-30
+范围：修复 Round 3 diff 中专家指出的 VSync 遥测回归、遮挡防抖漏通知、Swap 绝对阈值误杀，并加强 `.omp/tools/hdr-idle-watchdog.sh`。
 状态：代码与 script 已通过构建/单测；**尚未跑真实 HDR idle 场景 A/B**。
 
 ## 1. 结论
@@ -12,7 +12,7 @@
 - `presentReady()` 的 `nextDrawable() == nil`、尺寸不匹配、command buffer/encoder 失败路径顺序统一为“先还 slot，再减 reservation / signal”。
 - 遮挡 1s 防抖的 WorkItem 到期时重新读取 `window.occlusionState.contains(.visible)`；若窗口实际可见则取消暂停，修复 `--test-overlay` 等不发遮挡通知的路径。
 - `MemoryGuard` 的 12GB 绝对 Swap 条件现在要求会话净增量 `>= 512 MB`，避免重度办公机启动瞬间误杀。
-- `Tools/hdr-idle-watchdog.sh` 增加每 2s 的 `vm_stat` compressor 采样、每 15s 的 `top MEM/CMPRS`、每 30s 的 app + WindowServer `footprint`；触发时抓 `vmmap` + heartbeat + top。
+- `.omp/tools/hdr-idle-watchdog.sh` 增加每 2s 的 `vm_stat` compressor 采样、每 15s 的 `top MEM/CMPRS`、每 30s 的 app + WindowServer `footprint`；触发时抓 `vmmap` + heartbeat + top。
 
 ## 2. 具体修改
 
@@ -84,7 +84,7 @@ if let baselineSwapMB {
 
 ### 2.4 Watchdog
 
-`Tools/hdr-idle-watchdog.sh` 现在：
+`.omp/tools/hdr-idle-watchdog.sh` 现在：
 
 - 每 2s：`ps rss`、`vm.swapusage`、`vm_stat` compressor pages；红线 `compressor +4096MB`；
 - 每 15s：`top -l 1 -stats pid,command,mem,cmprs -o mem -n 20 | grep PS5Stream|WindowServer`；
@@ -96,7 +96,7 @@ if let baselineSwapMB {
 
 - `swift build`：通过
 - `swift test --filter FramePlanningTests`：17 tests / 4 suites 通过
-- `bash -n Tools/hdr-idle-watchdog.sh`：通过
+- `bash -n .omp/tools/hdr-idle-watchdog.sh`：通过
 - `compressor_mb` 实测返回 4320 MB（当前系统）
 - `git diff --check`：通过
 - `Tools/make-app.sh`：`build/PS5Stream.app` build 41
@@ -1111,12 +1111,12 @@ enum MemoryGuard {
 
 ```
 
-### `Tools/hdr-idle-watchdog.sh`
+### `.omp/tools/hdr-idle-watchdog.sh`
 
 ```bash
 #!/bin/bash
 # Controlled HDR-idle watchdog. Run only during the Stage 0 memory experiment.
-# Usage: Tools/hdr-idle-watchdog.sh <PS5Stream PID> [WindowServer PID]
+# Usage: .omp/tools/hdr-idle-watchdog.sh <PS5Stream PID> [WindowServer PID]
 #
 # Sampling is intentionally split:
 #   - every 2 s: ps RSS + vm.swapusage + compressor pages (cheap, no suspension)

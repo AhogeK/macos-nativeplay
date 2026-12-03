@@ -10,9 +10,11 @@ samples/
 
 .DS_Store
 
-# Neural grade training environment, data and model cache (Tools/relight)
-Tools/relight/.venv/
-Tools/relight/data/
+# Local raw AI research data and generated tool environments
+/.omp/research/*/
+!/.omp/research/archive/
+/.omp/tools/relight/.venv/
+/.omp/tools/relight/data/
 # Local historical review archives, not part of the tracked report index
 .omp/report/local/
 
@@ -24,6 +26,3 @@ Tools/relight/data/
 
 # SwiftPM/Xcode generated workspace; deleting it while Xcode is open triggers a workspace dialog
 .swiftpm/
-
-# Local raw research evidence (frame dumps, papers, probe inputs); summaries stay in .omp/report
-/.research/

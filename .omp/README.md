@@ -11,7 +11,8 @@ Only `README.md` lives at the root. Every other artifact belongs in a category d
 - `plans/`: active implementation plans. Historical plans go to `plans/archive/`.
 - `design/`: active design documents. Superseded designs go to `design/archive/`.
 - `report/`: investigation and review reports, with `README.md` as the report index. Raw history goes to `report/archive/`.
-- `research/archive/`: raw research memos and probes; durable conclusions belong in `memory-bank/`.
+- `research/`: raw research evidence and generated probes; `research/archive/` holds durable memos.
+- `tools/`: AI-only helper scripts and training tools.
 - `requirements/`: requirement drafts by date.
 - `delivery/`: delivery records.
 - `qa/`: manual QA notes and visual decision queues.

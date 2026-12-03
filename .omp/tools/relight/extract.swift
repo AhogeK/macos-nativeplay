@@ -1,6 +1,6 @@
 // Pulls training frames out of PS5Stream recordings (~/Movies, R key) for the neural grade.
 //
-//   swift Tools/relight/extract.swift <out dir> <recording.mp4>... [--every 0.5]
+//   swift .omp/tools/relight/extract.swift <out dir> <recording.mp4>... [--every 0.5]
 //
 // Uses only the part of each frame the app didn't alter: in split-screen recordings (C) the left,
 // standard half; otherwise the whole frame. The top band is dropped when the fps counter (F) is

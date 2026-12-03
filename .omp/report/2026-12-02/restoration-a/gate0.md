@@ -10,10 +10,10 @@ Each capture is 30 decoded frames plus one `packets.jsonl` record per frame.
 
 | Scene | Directory | Frames | Mean Y (frame 15) | Avg packet | Max packet |
 |---|---|---:|---:|---:|---:|
-| 1 HUD/text (PS5 settings) | `.research/20261202-1445-1080p-restore/gate0/scene1-hud` | 30 | 87.2 | 0.6 KB | 0.8 KB |
-| 2 saturated UI (PS5 home) | `.research/20261202-1445-1080p-restore/gate0/scene2-saturated-ui` | 30 | 51.4 | 1.5 KB | 3.4 KB |
-| 3 dark gradient (night scene) | `.research/20261202-1445-1080p-restore/gate0/scene3-dark` | 30 | 47.3 | 5.5 KB | 9.8 KB |
-| 4 motion/vegetation (day) | `.research/20261202-1445-1080p-restore/gate0/scene4-motion` | 30 | 77.4 | 44.2 KB | 90.5 KB |
+| 1 HUD/text (PS5 settings) | `.omp/research/20261202-1445-1080p-restore/gate0/scene1-hud` | 30 | 87.2 | 0.6 KB | 0.8 KB |
+| 2 saturated UI (PS5 home) | `.omp/research/20261202-1445-1080p-restore/gate0/scene2-saturated-ui` | 30 | 51.4 | 1.5 KB | 3.4 KB |
+| 3 dark gradient (night scene) | `.omp/research/20261202-1445-1080p-restore/gate0/scene3-dark` | 30 | 47.3 | 5.5 KB | 9.8 KB |
+| 4 motion/vegetation (day) | `.omp/research/20261202-1445-1080p-restore/gate0/scene4-motion` | 30 | 77.4 | 44.2 KB | 90.5 KB |
 
 Scene 3: 97.4% of luma samples are below code 64; confirmed dark. Scene 4: mean absolute frame
 difference 9.89 for frames 1–15 and 8.79 for 15–30; 23.3% / 18.0% of samples changed by more

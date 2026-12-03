@@ -190,7 +190,7 @@ Full feature:
 
 ## Evidence
 
-Ledger: `.research/20261202-1445-1080p-restore/evidence.jsonl` (27 sources, 27 verified, 0 unverified; deep coverage, 6 channels, 6 resource classes).
-Coverage: `.research/20261202-1445-1080p-restore/coverage.txt`.
+Ledger: `.omp/research/20261202-1445-1080p-restore/evidence.jsonl` (27 sources, 27 verified, 0 unverified; deep coverage, 6 channels, 6 resource classes).
+Coverage: `.omp/research/20261202-1445-1080p-restore/coverage.txt`.
 
 Key local facts: `HEVCDecoder.swift` (420v/x420), `ClearShaderSource.swift` (`debandRGB`, grain), `Renderer.swift` (`cleaned = cleaning && !info.isTenBit`), `NeuralUpscaler.swift` (Metal compute), `FrameDump.swift` (raw-plane diagnostic).

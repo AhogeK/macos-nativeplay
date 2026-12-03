@@ -34,7 +34,7 @@ Contract details: `memory-bank/domains/restoration/`.
 ## AI knowledge flow
 
 `AGENTS.md` binds behavior. `memory-bank/index.yaml` routes. Domain packs carry durable knowledge. `.omp/` carries work
-products and archives. `Tools/check-ai-boundary.sh` enforces the boundary.
+products and archives. `.omp/tools/check-ai-boundary.sh` enforces the boundary.
 
 ## Pattern rule
 

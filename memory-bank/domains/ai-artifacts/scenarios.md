@@ -18,8 +18,8 @@ Write or update the owning domain pack. Do not append durable facts to a report.
 
 ## Preparing a master cherry-pick
 
-Classify every changed path. Cherry-pick only non-AI commits. Run `Tools/check-ai-boundary.sh` against the resulting
-tree.
+Classify every changed path. Cherry-pick only non-AI commits. Run the boundary checker on the
+resulting tree.
 
 ## Large superseded report
 

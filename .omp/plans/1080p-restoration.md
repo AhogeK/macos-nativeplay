@@ -3,7 +3,7 @@
 Date: 2026-12-02
 Status: completed — Phase A sealed and pushed to develop/master; Phase B moves to a separate plan
 Design: `.omp/design/1080p-restoration-design.md`
-Evidence ledger: `.research/20261202-1445-1080p-restore/evidence.jsonl`
+Evidence ledger: `.omp/research/20261202-1445-1080p-restore/evidence.jsonl`
 
 Gate 0 report: `.omp/report/2026-12-02/restoration-a/gate0.md`
 
@@ -174,7 +174,7 @@ Gate 0 execution (real machine, SDR, Frame generation off):
 
 - Run `build/PS5Stream.app` without `--hdr` (SDR is the default) and with `--dump-sequence 30`.
 - Capture four 30-frame scenes: sharp HUD/text, saturated red/blue UI, dark gradient, fast motion.
-- Keep artifacts in `.research/20261202-1445-1080p-restore/gate0/<scene>/`.
+- Keep artifacts in `.omp/research/20261202-1445-1080p-restore/gate0/<scene>/`.
 - Analyze NAL structure, IRAP frequency, bytes, blocking/ringing at 1:1 and 2x; record counts and representative
   frames.
 - **Stop here.** Do not write Task 3's shader parameters until the Gate 0 findings are recorded.
@@ -313,7 +313,7 @@ Acceptance:
   regression-covered.
 
 Fixture status (2026-12-02): synthetic 4K chart, 1080p GT, HEVC round-trip, four 30-frame Gate 0
-scenes, and a constant-chroma fixture are built under `.research/20261202-1445-1080p-restore/task4/`.
+scenes, and a constant-chroma fixture are built under `.omp/research/20261202-1445-1080p-restore/task4/`.
 The 4K chart is synthetic, not user-provided; Gate 0 scenes are visual confirmation, not GT scoring.
 
 ## Task 5 — Renderer integration, HDR bypass, and non-oscillating fallback
@@ -393,7 +393,7 @@ Only after Gate A:
 
 ```bash
 git diff --check
-Tools/check-ai-boundary.sh
+.omp/tools/check-ai-boundary.sh
 swift test --filter FramePacketStatsTests
 swift test --filter RestorationModeTests
 swift test --filter ShaderCompileTests

@@ -2,8 +2,7 @@
 
 ## AI-only paths
 
-`AGENTS.md`, `memory-bank/**`, `.omp/**`, `Tools/relight/**`, `Tools/gen-fsrcnnx.py`, `Tools/hdr-idle-watchdog.sh`,
-`Tools/check-ai-boundary.sh`.
+`AGENTS.md`, `memory-bank/**`, `.omp/**`, including `.omp/tools/` and `.omp/research/`.
 
 ## Non-AI paths
 

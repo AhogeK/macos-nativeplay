@@ -13,11 +13,11 @@ is uncertain, stop.
 ## Cherry-pick preparation
 
 List commits created in this round, classify each path as AI-only or non-AI, and cherry-pick only non-AI commits. Verify
-the resulting tree with `Tools/check-ai-boundary.sh`.
+the resulting tree with `.omp/tools/check-ai-boundary.sh`.
 
 ## Verification scaling
 
-- AI structure only: `Tools/check-ai-boundary.sh` and `git diff --check`.
+- AI structure only: `.omp/tools/check-ai-boundary.sh` and `git diff --check`.
 - Swift logic: focused tests, then caller tests.
 - Packaging: `Tools/make-app.sh`.
 - UI behavior: inspect the real surface.

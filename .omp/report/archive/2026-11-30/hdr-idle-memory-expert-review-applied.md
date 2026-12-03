@@ -36,7 +36,7 @@ self.updatePauseState()
 
 ### 2.2 watchdog 增加 top MEM 红线
 
-`Tools/hdr-idle-watchdog.sh`：
+`.omp/tools/hdr-idle-watchdog.sh`：
 
 - 启动时记录 `WindowServer top MEM` 基线。
 - 每 15 秒复用已有 `top` 采样，解析 `PS5Stream` / `WindowServer` 的 `MEM`。
@@ -50,7 +50,7 @@ self.updatePauseState()
 
 - `swift build`：通过
 - `swift test --filter FramePlanningTests`：17 tests / 4 suites 通过
-- `bash -n Tools/hdr-idle-watchdog.sh`：通过
+- `bash -n .omp/tools/hdr-idle-watchdog.sh`：通过
 - 假 PID watchdog 采样：`WindowServer top MEM baseline=...`、`top mem app=0MB ws=...` 正常
 - `git diff --check`：通过
 

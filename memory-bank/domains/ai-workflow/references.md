@@ -5,7 +5,7 @@
 - `AGENTS.md` — binding policy.
 - `memory-bank/index.yaml` — locator.
 - `memory-bank/decisions.md` — accepted decisions.
-- `Tools/check-ai-boundary.sh` — AI structure gate.
+- `.omp/tools/check-ai-boundary.sh` — AI structure gate.
 
 ## Rule map
 
@@ -17,7 +17,7 @@
 
 ## Commands
 
-- `Tools/check-ai-boundary.sh`
+- `.omp/tools/check-ai-boundary.sh`
 - `git diff --check`
 - `swift test`
 - `Tools/make-app.sh`
