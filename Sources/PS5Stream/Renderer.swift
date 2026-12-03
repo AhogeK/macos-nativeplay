@@ -1069,9 +1069,9 @@ final class RenderView: NSView {
 
     /// Decoder thread: never blocks on Metal. Copies the picture into the pending queue.
     func submit(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval = CACurrentMediaTime(),
-                receivedAt: CFTimeInterval = 0) {
+                receivedAt: CFTimeInterval = 0, frameToken: UInt64 = 0) {
         // Stage 0: one-shot decoded-plane dump, armed by V or --dump-frame.
-        FrameDump.captureIfArmed(pixelBuffer)
+        FrameDump.captureIfArmed(pixelBuffer, token: frameToken)
         let trace = FrameTrace(receivedAt: receivedAt > 0 ? receivedAt : decodeAt,
                                decodedAt: decodeAt)
         Stage0Trace.shared.received(trace.receivedAt)

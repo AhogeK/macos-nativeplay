@@ -9,8 +9,8 @@ import FramePlanning
 final class HEVCDecoder {
     var onNeedsKeyframe: (() -> Void)?
     var hdrEnabled = false
-    var onFrame: ((CVPixelBuffer, CFTimeInterval, CFTimeInterval) -> Void)?
-    var onPacketStats: ((FramePacketStats) -> Void)?
+    var onFrame: ((CVPixelBuffer, CFTimeInterval, CFTimeInterval, UInt64) -> Void)?
+    var onPacketStats: ((FramePacketStats) -> UInt64)?
     private(set) var lastDecodeMs = 0.0
     private(set) var samplesIn = 0
     private(set) var framesOut = 0
@@ -24,6 +24,9 @@ final class HEVCDecoder {
     private var session: VTDecompressionSession?
 
     deinit { if let session { VTDecompressionSessionInvalidate(session) } }
+    func clearPendingFrameStats() {
+        FrameDump.resetPendingStats()
+    }
 
     /// Splits an Annex-B buffer into NAL units (without start codes).
     private func nalUnits(_ buf: UnsafeBufferPointer<UInt8>) -> [UnsafeBufferPointer<UInt8>] {
@@ -48,6 +51,7 @@ final class HEVCDecoder {
     }
 
     private func rebuildSession() -> Bool {
+        clearPendingFrameStats()
         guard let vps, let sps, let pps else { return false }
         var fmt: CMVideoFormatDescription?
         let status: OSStatus = vps.withUnsafeBytes { v in
@@ -123,7 +127,6 @@ final class HEVCDecoder {
         }
         let stats = FramePacketStats.classify(
             nalTypes: nalTypes, bytes: buf.count, receivedAt: Double(receivedAt))
-        onPacketStats?(stats)
         if recovery.awaitingKeyframe && !stats.isIRAP {
             if paramsChanged || session == nil { _ = rebuildSession() }
             return false
@@ -154,46 +157,33 @@ final class HEVCDecoder {
             sampleSizeArray: &size, sampleBufferOut: &sb) == noErr, let sb
         else { return false }
 
+        let token = onPacketStats?(stats) ?? 0
         samplesIn += 1
         let t0 = CACurrentMediaTime()
         var ok = false
-        // No async flag: the handler runs before DecodeFrame returns.
-        let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sb, flags: [], infoFlagsOut: nil) {
-            [weak self] status, _, image, _, _ in
+        var needKeyframe = false
+        // No async flag: the handler runs before DecodeFrame returns. Swift imports the
+        // output-handler form without sourceFrameRefCon, so the per-decode closure is the token
+        // context; one token is captured for exactly one submitted sample.
+        let status = VTDecompressionSessionDecodeFrame(
+            session, sampleBuffer: sb, flags: [], infoFlagsOut: nil) {
+                status, _, image, _, _ in
             if status == noErr, let image {
                 let decodedAt = CACurrentMediaTime()
                 ok = true
-                guard let self else { return }
                 self.recovery.noteIRAP()
                 self.recovery.recordSuccess()
                 self.framesOut += 1
                 if !self.loggedFormat {
-                    self.loggedFormat = true
-                    let f = CVPixelBufferGetPixelFormatType(image)
-                    let code = String((0..<4).map { Character(UnicodeScalar(UInt8((f >> (24 - $0 * 8)) & 0xff))) })
-                    let tf = CVBufferCopyAttachment(image, kCVImageBufferTransferFunctionKey, nil) as? String ?? "none"
-                    let prim = CVBufferCopyAttachment(image, kCVImageBufferColorPrimariesKey, nil) as? String ?? "none"
-                    let matrix = CVBufferCopyAttachment(image, kCVImageBufferYCbCrMatrixKey, nil) as? String ?? "none"
-                    let mastering = CVBufferCopyAttachment(image, kCVImageBufferMasteringDisplayColorVolumeKey, nil) != nil
-                    let light = CVBufferCopyAttachment(image, kCVImageBufferContentLightLevelInfoKey, nil) != nil
-                    print("decoder: first frame \(CVPixelBufferGetWidth(image))x\(CVPixelBufferGetHeight(image)) format '\(code)' transfer \(tf) primaries \(prim) matrix \(matrix) mastering \(mastering) contentLight \(light)")
-                    if f == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange {
-                        print(self.rawPlaneSummary(image, code: code))
-                    }
+                    self.logFirstFrameFormat(image)
                 }
-                self.onFrame?(image, decodedAt, receivedAt)
+                self.onFrame?(image, decodedAt, receivedAt, token)
             } else if status != noErr {
-                self?.logDecodeError(status)
+                self.logDecodeError(status)
             }
         }
-        lastDecodeMs = (CACurrentMediaTime() - t0) * 1000
-        var needKeyframe = false
-        if status == kVTInvalidSessionErr {
-            self.session = nil
-            recovery.beginAwaitingKeyframe()
-            needKeyframe = true
-        }
         if status != noErr || !ok {
+            FrameDump.discardPendingStats(token: token)
             if recovery.recordFailure(now: CACurrentMediaTime()) {
                 print("decoder: rebuilding session after repeated failures")
                 _ = rebuildSession()
@@ -201,8 +191,33 @@ final class HEVCDecoder {
                 needKeyframe = true
             }
         }
+        lastDecodeMs = (CACurrentMediaTime() - t0) * 1000
+        if status == kVTInvalidSessionErr {
+            self.session = nil
+            recovery.beginAwaitingKeyframe()
+            needKeyframe = true
+        }
         if needKeyframe { onNeedsKeyframe?() }
         return status == noErr && ok
+    }
+
+    private func logFirstFrameFormat(_ image: CVPixelBuffer) {
+        loggedFormat = true
+        let f = CVPixelBufferGetPixelFormatType(image)
+        let bytes: [UInt8] = [
+            UInt8((f >> 24) & 0xff), UInt8((f >> 16) & 0xff),
+            UInt8((f >> 8) & 0xff), UInt8(f & 0xff),
+        ]
+        let code = String(bytes: bytes, encoding: .ascii) ?? String(f)
+        let tf = CVBufferCopyAttachment(image, kCVImageBufferTransferFunctionKey, nil) as? String ?? "none"
+        let prim = CVBufferCopyAttachment(image, kCVImageBufferColorPrimariesKey, nil) as? String ?? "none"
+        let matrix = CVBufferCopyAttachment(image, kCVImageBufferYCbCrMatrixKey, nil) as? String ?? "none"
+        let mastering = CVBufferCopyAttachment(image, kCVImageBufferMasteringDisplayColorVolumeKey, nil) != nil
+        let light = CVBufferCopyAttachment(image, kCVImageBufferContentLightLevelInfoKey, nil) != nil
+        print("decoder: first frame \(CVPixelBufferGetWidth(image))x\(CVPixelBufferGetHeight(image)) format '\(code)' transfer \(tf) primaries \(prim) matrix \(matrix) mastering \(mastering) contentLight \(light)")
+        if f == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange {
+            print(rawPlaneSummary(image, code: code))
+        }
     }
 
     private func rawPlaneSummary(_ image: CVPixelBuffer, code: String) -> String {

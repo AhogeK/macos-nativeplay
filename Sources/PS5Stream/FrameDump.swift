@@ -14,12 +14,13 @@ import CoreVideo
 import Foundation
 import FramePlanning
 
+
 enum FrameDump {
     private static var armed = false
     private static var sequenceRemaining = 0
     private static var sequenceIndex = 0
     private static var sequenceDirectory: URL?
-    private static var latestPacketStats: FramePacketStats?
+    private static var pairing = FramePacketPairing()
     private static let lock = NSLock()
     private static let captureQueue = DispatchQueue(
         label: "PS5Stream.FrameDump", qos: .utility)
@@ -38,7 +39,7 @@ enum FrameDump {
         sequenceRemaining = bounded
         sequenceIndex = 1
         sequenceDirectory = dir
-        latestPacketStats = nil
+        pairing.reset()
         lock.unlock()
         let readme = """
         PS5Stream Gate 0 sequence capture
@@ -52,41 +53,60 @@ enum FrameDump {
         print("dump: armed sequence \(bounded); writing \(dir.path)")
     }
 
-    static func notePacketStats(_ stats: FramePacketStats) {
+    /// Stores stats before decode and returns the token carried through the callback.
+    @discardableResult
+    static func notePacketStats(_ stats: FramePacketStats) -> UInt64 {
         lock.lock()
-        latestPacketStats = stats
+        defer { lock.unlock() }
+        return pairing.enqueue(stats)
+    }
+
+    static func discardPendingStats(token: UInt64) {
+        guard token != 0 else { return }
+        lock.lock()
+        pairing.discard(token)
+        lock.unlock()
+    }
+
+    static func resetPendingStats() {
+        lock.lock()
+        pairing.reset()
         lock.unlock()
     }
 
     /// Captures and disarms the one-shot, or advances the sequence. Returns true when written.
     @discardableResult
-    static func captureIfArmed(_ pb: CVPixelBuffer) -> Bool {
+    static func captureIfArmed(_ pb: CVPixelBuffer, token: UInt64 = 0) -> Bool {
         lock.lock()
         if armed {
             armed = false
             lock.unlock()
+            discardPendingStats(token: token)
             let dir = TempArtifacts.newDumpDirectory()
             capture(pb, directory: dir, prefix: "d1", diagnostics: true)
             return true
         }
         guard let dir = sequenceDirectory, sequenceRemaining > 0 else {
             lock.unlock()
+            discardPendingStats(token: token)
             return false
         }
         let index = sequenceIndex
         sequenceIndex += 1
         sequenceRemaining -= 1
-        let stats = latestPacketStats
-        latestPacketStats = nil
+        let stats = token != 0 ? pairing.take(token) : nil
         let finished = sequenceRemaining == 0
         if finished {
             sequenceDirectory = nil
         }
         lock.unlock()
 
+        guard let frame = CopiedFrame(pb) else {
+            discardPendingStats(token: token)
+            return false
+        }
         captureQueue.async {
-            capture(pb, directory: dir, prefix: String(format: "frame-%03d", index),
-                    diagnostics: false)
+            capture(frame, directory: dir, prefix: String(format: "frame-%03d", index))
             appendPacket(index: index, stats: stats, to: dir)
             if finished {
                 print("dump: sequence complete; wrote \(index) frames to \(dir.path)")
@@ -147,7 +167,8 @@ enum FrameDump {
                 for x in 0..<pw {
                     let v: Int
                     if isTenBit {
-                        v = Int(row.withMemoryRebound(to: UInt16.self, capacity: pw) { $0[x] })
+                        let raw = row.withMemoryRebound(to: UInt16.self, capacity: pw) { $0[x] }
+                        v = Int(FrameSample.tenBitCode(raw))
                     } else {
                         v = Int(row[x])
                     }
@@ -186,8 +207,8 @@ enum FrameDump {
                     let vcr: Int
                     if isTenBit {
                         let p = row.assumingMemoryBound(to: UInt16.self)
-                        vcb = Int(p[x * 2])
-                        vcr = Int(p[x * 2 + 1])
+                        vcb = Int(FrameSample.tenBitCode(p[x * 2]))
+                        vcr = Int(FrameSample.tenBitCode(p[x * 2 + 1]))
                     } else {
                         let p = row.assumingMemoryBound(to: UInt8.self)
                         vcb = Int(p[x * 2])
@@ -209,6 +230,21 @@ enum FrameDump {
                             atomically: true, encoding: .utf8)
         }
         print("dump: wrote \(directory.path) (\(prefix), \(fourCC(format)), \(w)x\(h))")
+    }
+
+    private static func capture(_ frame: CopiedFrame, directory: URL, prefix: String) {
+        guard frame.planes.count >= 2 else { return }
+        let maxCode = frame.isTenBit ? 1023 : 255
+        let luma = frame.lumaPixels()
+        writePGM(directory.appendingPathComponent("\(prefix)-y.pgm"), pixels: luma,
+                 width: frame.planes[0].width, height: frame.planes[0].height,
+                 maxValue: maxCode)
+
+        let chroma = frame.chromaPixels()
+        writePGM(directory.appendingPathComponent("\(prefix)-cbcr.pgm"), pixels: chroma,
+                 width: frame.planes[1].width * 2, height: frame.planes[1].height,
+                 maxValue: maxCode)
+        print("dump: wrote \(directory.path) (\(prefix), copied planes)")
     }
 
     private static func appendPacket(index: Int, stats: FramePacketStats?, to directory: URL) {
