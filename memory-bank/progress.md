@@ -27,8 +27,11 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
   Gate A partial: Classic resolves banding; no flicker/ghosting/texture smoothing; GPU <1 ms;
   text readable but not crisp; 55–60 fps traced to upstream arrival cadence (`in` = 58) in both
   Classic and Off, not to restoration.
-- Complete restoration report assembled with full code diff from `7010b19`.
-  Open options: seal, further gap measurement, or a new sharpening workstream.
+- Phase A sealed: two commits pushed to develop and master; master received only the 12
+  non-AI cherry-picks. `Task 7` is now the next gate.
+- Phase B Task 7 plan revised after review: second-pass Clamped CAS, early-stop, corrected arm
+  definitions, training/export bridge with Metal fp16 numeric and budget gates, and async runtime
+  interface. Awaiting re-review; no code written.
 - Review fixes: shader strength is applied once after deband; `strength=0` skips the branch.
   README `V` row restored. New regression failed before the fix and passes after.
   121 XCTest + 17 Swift Testing pass. Diagnostic/probe secondary gaps are deferred and documented.

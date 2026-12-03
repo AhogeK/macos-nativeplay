@@ -90,5 +90,7 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   Low latency shows `pacer_hold`, VSync shows `no_pend`; GPU stays <1.3 ms.
 - Complete Task 5 report with full code diff:
   `.omp/report/2026-12-03/restoration-a/task5-complete-report.md`.
-  Crispness target and sealing remain user decisions.
+  Phase A is sealed and pushed; the crispness limit is accepted for Phase A.
+- Phase B plan revised after review: clamped CAS second pass, early-stop, corrected B/A+B definitions,
+  Metal fp16 bridge, and async runtime interface; no code is authorized.
 - `Left` is shiftX=+0.25, shiftY=0; only a future `TopLeft` capture needs a vertical field.

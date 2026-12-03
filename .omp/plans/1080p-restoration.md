@@ -1,7 +1,7 @@
 # Plan: 1080p Restoration — Gate 0 + Phase A (revised)
 
 Date: 2026-12-02
-Status: in-progress — Task 5 wired with grainless deband; live Gate A frame-rate cause closed; visual text judgement open
+Status: completed — Phase A sealed and pushed to develop/master; Phase B moves to a separate plan
 Design: `.omp/design/1080p-restoration-design.md`
 Evidence ledger: `.research/20261202-1445-1080p-restore/evidence.jsonl`
 
@@ -15,9 +15,9 @@ Gate 0 report: `.omp/report/2026-12-02/restoration-a/gate0.md`
 | 2 Mode, migration, UI | Done | Commit `2197e87`; `RestorationModeTests` |
 | 3 Shader primitives | Done | Chroma fixed; bilateral classic; zero residual and strong-edge text pass |
 | 4 Offline probe | Done | Report `.omp/report/2026-12-02/restoration-a/task4-probe.md`; Option A accepted |
-| 5 Renderer integration | Wired + grainless deband | Reports `.omp/report/2026-12-03/restoration-a/task5-wiring.md` and `task5-complete-report.md`; Gate A partial |
-| 6 Gate A live | Partial | 1080p60 SDR: banding/flicker/texture/GPU pass; 55–60 traced to upstream `in` cadence in both modes; text still needs user judgement; HDR/resolution/120 Hz deferred |
-| 7 Phase B plan | Blocked | After Gate A |
+| 5 Renderer integration | Done | Reports `.omp/report/2026-12-03/restoration-a/task5-wiring.md` and `task5-complete-report.md` |
+| 6 Gate A live | Done | 1080p60 SDR: banding/flicker/texture/GPU pass; 55–60 traced to upstream `in` cadence; text limit accepted |
+| 7 Phase B plan | Next | Write `.omp/plans/1080p-restoration-b.md`; do not add model code to this plan |
 
 ## Review outcome (2026-12-02)
 
