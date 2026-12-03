@@ -15,16 +15,48 @@ SCENES = ("hud_text", "saturated_ui", "dark_gradient", "motion_vegetation")
 # Tears of Steel 4K PNG shots; train and validation use disjoint shots and motion seeds.
 TOS_SOURCES = {
     "train": {
-        "hud_text": "04_thom_newspaper.png",
-        "saturated_ui": "09_capt_thom_djengis.png",
-        "dark_gradient": "12_celia.png",
-        "motion_vegetation": "23_barley_explosion.png",
+        "hud_text": {
+            "train_hud_text_00": "04_thom_newspaper.png",
+            "train_hud_text_01": "02_dome.png",
+            "train_hud_text_02": "03_captain_brain.png",
+            "train_hud_text_03": "07_thom_church.png",
+        },
+        "saturated_ui": {
+            "train_saturated_ui_00": "09_capt_thom_djengis.png",
+            "train_saturated_ui_01": "08_captain_thom.png",
+            "train_saturated_ui_02": "14_captain.png",
+            "train_saturated_ui_03": "24_captain_djengis.png",
+        },
+        "dark_gradient": {
+            "train_dark_gradient_00": "12_celia.png",
+            "train_dark_gradient_01": "15_scientists.png",
+            "train_dark_gradient_02": "17_techhead.png",
+            "train_dark_gradient_03": "29_barley.png",
+        },
+        "motion_vegetation": {
+            "train_motion_vegetation_00": "23_barley_explosion.png",
+            "train_motion_vegetation_01": "05_thom_barley.png",
+            "train_motion_vegetation_02": "06_barley.png",
+            "train_motion_vegetation_03": "19_barley_shooting.png",
+        },
     },
     "validation": {
-        "hud_text": "18_celia.png",
-        "saturated_ui": "21_scientists_church.png",
-        "dark_gradient": "01_thom_celia_bridge.png",
-        "motion_vegetation": "26_thom_robot.png",
+        "hud_text": {
+            "val_hud_text_00": "18_celia.png",
+            "val_hud_text_01": "25_thom_robot.png",
+        },
+        "saturated_ui": {
+            "val_saturated_ui_00": "21_scientists_church.png",
+            "val_saturated_ui_01": "28_credit.png",
+        },
+        "dark_gradient": {
+            "val_dark_gradient_00": "01_thom_celia_bridge.png",
+            "val_dark_gradient_01": "20_scientist.png",
+        },
+        "motion_vegetation": {
+            "val_motion_vegetation_00": "26_thom_robot.png",
+            "val_motion_vegetation_01": "10_thom_robot.png",
+        },
     },
 }
 OVERLAY_SOURCES = {
@@ -46,11 +78,12 @@ TEXT_ROIS = {
 }
 
 PILOT_LIMITS = (
-    "Pilot for pipeline validation and initial loss ablation. Four 4K stills per split are "
-    "animated by a constant 7/11 px horizontal pan, so the encoder can predict much of each P "
-    "frame with one global motion vector. The dark-gradient shot is not a guaranteed banded "
-    "8-bit source. Expand shots, motion, and real dark-gradient captures before the Task 5 "
-    "Clamped CAS duel if Task 4 shows a positive signal."
+    "Expanded pilot for data-contract and loss-ablation validation. Twenty-four distinct "
+    "Tears of Steel 4K shots (16 train, 8 validation) are animated by short pans with four "
+    "QP bands. Two high-seed clips pan into letterboxed source regions, leaving 13/16 unique "
+    "GT frames and 14-15/16 unique decoded frames; this is a pilot limitation. Motion is still "
+    "constant per shot and 8-bit banding sources are not guaranteed; expand with real captures "
+    "before a runtime neural candidate is reconsidered."
 )
 
 # Low-latency x265 proxy: all-P, no lookahead, no scene-cut reordering. The four QP bands cover
@@ -68,8 +101,10 @@ X265_LOW_LATENCY = (
 )
 
 SPLITS = {
-    "train": {scene: (f"train_{scene}_00",) for scene in SCENES},
-    "validation": {scene: (f"val_{scene}_00",) for scene in SCENES},
+    "train": {scene: tuple(f"train_{scene}_{index:02d}" for index in range(4))
+              for scene in SCENES},
+    "validation": {scene: tuple(f"val_{scene}_{index:02d}" for index in range(2))
+                   for scene in SCENES},
     "heldout": {
         "hud_text": ("scene1-hud",),
         "saturated_ui": ("scene2-saturated-ui",),

@@ -110,7 +110,25 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - Task 3 second review: overlay stays full-range RGB with one final tv conversion; HUD white is 235,
   range 16..235; canonical PSNR `20*log10(219/rmse)` gives 43.038/40.075/37.732/34.881 dB
   (MAE 1.135/1.594/2.092/2.729); offset 0 is uniquely best; text ROIs are in `dataset.json`.
-  Manifest `.omp/report/2026-12-03/restoration-b/dataset-manifest.md`; 11 tests pass; no commit or Task 4.
+  Manifest `.omp/report/2026-12-03/restoration-b/dataset-manifest.md`; 11 tests pass. Task 3 was
+  committed locally as `8eeeac3`; no push.
+- Phase B Task 4 route 1 delivered (prior rejection withdrawn; see 2026-12-04 note):
+  exact step/cosine/full-frame+ROI training, and 9 converged 25-epoch runs (tiny/base/wide x
+  Charbonnier/L1/L1+gradient). Corrected delta-domain PSNR: Off 39.3772, CAS 39.0474, models
+  39.2511–39.3774 dB; identity arms equal Off exactly. CAS edge 0.36435 vs best model 0.35496.
+  Report: `.omp/report/2026-12-03/restoration-b/loss-ablation.md`.
+- Held-out 420v gates: base/wide Charbonnier pass all four gates; tiny fails overshoot at 4.29 codes.
+  Wide has scene1 MAD 1.154; base is the stable comparison at max overshoot 1.96 and MAD 1.004.
+  Task 4A remains deferred; keep Classic + Clamped CAS and test it at runtime before retraining.
+- Measurement regressions fixed: held-out overshoot uses 219 limited-range codes; baseline PNG
+  positions map back to manifest frames; model output uses the shared SDR encode/decode adapter.
+  Checkpoint evaluator: `.omp/tools/restoration-b/evaluate_checkpoints.py`.
+- 2026-12-04 route decision: the Task 4A rejection is withdrawn because the absolute probe adapter
+  penalized an effectively identity model by 0.593 dB. Fix is delta mapping
+  `clip(off_probe + encode(model) - encode(degraded), 0, 1)`; validation must span all QP bands.
+- Route scope is now strictly 1080p 1x Native SDR. Fixed 1440p/4K EWA+RCAS is removed as a goal;
+  existing scaling code stays untouched this round. Next design:
+  `.omp/design/classic-clamped-cas-runtime.md`.
 - `Left` is shiftX=+0.25, shiftY=0; only a future `TopLeft` capture needs a vertical field.
 - 新边界 R23：除 `memory-bank/` 外，AI 产物统一放 `.omp/`；技能/harness 的路径要求不得覆盖此规则。
 - 旧 `Tools/relight/` 等 AI-only 路径已迁入 `.omp/tools/`；`.research/`、`.superpowers/` 已删除。

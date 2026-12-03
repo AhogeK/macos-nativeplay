@@ -71,3 +71,23 @@ dithering is the fallback, not pre-scale grain.
 The current unit is restoration of the 1080p60 SDR source stream. HDR, 1440p/4K output, and
 120 Hz frame generation are later rework; including them in Gate A confounds the result. The
 HDR bypass remains in code, but it is not a Gate A item.
+
+## 2026-12-03 · Reject Task 4A neural export (superseded 2026-12-04)
+
+Route 1 required a measured win over Off and Classic+Clamped CAS before spending the fp16 budget.
+Nine converged models stayed below Off in the shared 8-bit SDR probe domain (best 38.8822 dB vs
+Off 39.3772 dB; CAS 39.0474 dB) and below CAS on text ROI edge gradient. Base and wide Charbonnier
+passed the written held-out gates; tiny failed overshoot and wide showed a scene1 MAD of 1.154.
+Keep Classic + Clamped CAS as the Task 5 baseline and do not export these weights.
+
+## 2026-12-04 · Keep the route at 1080p 1x Native
+
+Fixed 1440p/4K intermediates are not super-resolution and add a second compositor resample when a
+macOS window changes size. The main line is 1080p 1x source restoration with controlled sharpening.
+Existing scaling code stays in place and untouched until a separate decision opens that scope.
+
+## 2026-12-04 · Withdraw Task 4A rejection
+
+The absolute `encode_probe_luma` adapter lost 0.593 dB on an effectively identity checkpoint.
+The corrected comparison applies the encoded model-minus-degraded delta to the probe-derived Off
+reference. Validation selection must span all QP bands before any future retrain.

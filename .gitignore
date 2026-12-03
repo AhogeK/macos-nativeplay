@@ -18,6 +18,10 @@ samples/
 # Local historical review archives, not part of the tracked report index
 .omp/report/local/
 
+# Python bytecode from AI research tools
+__pycache__/
+*.pyc
+
 # Large report screenshots; keep the markdown and regenerate images locally
 .omp/report/**/clear-metal/
 

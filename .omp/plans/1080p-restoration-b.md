@@ -18,8 +18,8 @@ Metal compute with fp16 buffers; Core ML/ANE is only a budget fallback experimen
 
 **Spec:** `.omp/design/1080p-restoration-design.md`
 
-**Status:** Tasks 0-3 complete; Task 1-2A sealed locally. Task 3 v3 review fixes are delivered
-but uncommitted; Task 4 awaits user review. No training, model, or runtime integration started.
+**Status:** Tasks 0-3 complete and committed locally. Task 4 rejection is withdrawn after the delta
+adapter audit; next step is the Native 1080p Classic + Clamped CAS runtime design and PS5 A/B.
 
 
 ## Global Constraints
@@ -197,26 +197,23 @@ if all gates pass.
 - Consumes: Task 3 manifest and a fixed evaluation split.
 - Produces: chosen compact network shape, loss function, exported fp32 weights, and hard gates.
 
-- [ ] **Step 1: Specify network candidates**
-  Start with 3–5 layer ARCNN/DCAD/DnCNN-style residual models. NAFNet/SCUNet/Restormer are quality
-  ceilings, not first runtime choices.
+- [x] **Step 1: Specify network candidates**
+  Screened 3-layer/16-channel and 4-layer/24-channel residual models; both stay within the fp16
+  budget shape. NAFNet/SCUNet/Restormer were not first runtime choices.
+- [x] **Step 2: Define loss arms**
+  Compared Charbonnier, L1, and L1 + Sobel gradient/edge loss; no perceptual network was used.
+- [x] **Step 3: Define hard gates**
+  Text edge retention, stroke-invention limit, 3x3 overshoot, and scene4 30-frame stability gates
+  are implemented in `evaluate_heldout.py`.
+- [x] **Step 4: Run the ablation**
+  Recorded PSNR/SSIM/MAE overall and by QP 22 vs 34/40, plus text ROI gradients and overshoot for
+  Off, Classic+ClampedCAS, and each model.
+- [x] **Step 5: Write the report**
+  The v4 rerun used 24 distinct shots, 9 converged models, shared-domain probe metrics, and
+  four-clip held-out gates. The original rejection was withdrawn after the delta adapter audit;
+  the report is being refreshed from existing checkpoints.
 
-- [ ] **Step 2: Define loss arms**
-  Compare Charbonnier/L1 alone against L1 + gradient/edge loss; a light perceptual term is optional
-  only if it does not create hallucinated strokes.
-
-- [ ] **Step 3: Define hard gates**
-  Reject any candidate that invents text strokes, exceeds local min/max ringing limits on sharp UI,
-  or hurts 30-frame temporal stability.
-
-- [ ] **Step 4: Run the ablation**
-  Run both loss arms on the fixed split and record PSNR/SSIM, gradient preservation, text hard-gate
-  results, and blind preference notes.
-
-- [ ] **Step 5: Write the report**
-  Name the selected model, loss, and fp32 weights path for Task 4A.
-
-### Task 4A: Weight export and Metal fp16 probe bridge
+### Task 4A: Weight export and Metal fp16 probe bridge — deferred, not started
 
 **Files:**
 - Create: `.omp/tools/restoration-b/export_weights.py`

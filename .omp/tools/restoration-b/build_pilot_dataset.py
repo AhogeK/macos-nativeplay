@@ -28,7 +28,7 @@ TOS = SOURCE / "tos"
 OVERLAYS = SOURCE / "overlays"
 GATE0 = ROOT / ".omp/research/20261202-1445-1080p-restore/gate0"
 TASK4 = ROOT / ".omp/research/20261202-1445-1080p-restore/task4"
-FRAMES = 10
+FRAMES = 16
 Y_BYTES = WIDTH * HEIGHT
 FRAME_BYTES = Y_BYTES * 3 // 2
 TOS_BASE = "https://download.blender.org/mango/4k/"
@@ -68,34 +68,39 @@ def split_nv12(path, out):
     return frames
 
 
-def crop_to_full_rgb(role):
-    seed = MOTION_SEEDS[role]
+def crop_to_full_rgb(seed):
+    vertical = max(1, seed // 3)
     return (
-        f"crop=3048:1714:(iw-ow)/2+mod(n*{seed}\\,iw-ow):0:exact=1,"
+        f"crop=3048:1714:(iw-ow)/2+mod(n*{seed}\\,iw-ow):"
+        f"(ih-oh)/2+mod(n*{vertical}\\,ih-oh):exact=1,"
         "scale=1920:1080:flags=lanczos,format=rgb24"
     )
+
+
+def clip_seed(role, clip):
+    return MOTION_SEEDS[role] + 13 * int(clip.rsplit("_", 1)[-1])
 
 
 def to_limited_yuv():
     return "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p"
 
 
-def build_gt(clip_dir, role, scene):
-    shot = TOS_SOURCES[role][scene]
+def build_gt(clip_dir, role, scene, clip):
+    shot = TOS_SOURCES[role][scene][clip]
     source = TOS / shot
     if not source.exists():
         raise RuntimeError(f"missing 4K source {source}")
     out = clip_dir / "gt"
     out.mkdir(parents=True, exist_ok=True)
     nv12 = out / "gt.nv12"
-    base = crop_to_full_rgb(role)
+    seed = clip_seed(role, clip)
+    base = crop_to_full_rgb(seed)
     limited = to_limited_yuv()
 
     if scene in OVERLAY_SOURCES:
         overlay = OVERLAYS / OVERLAY_SOURCES[scene][role]
         if not overlay.exists():
             raise RuntimeError(f"missing overlay {overlay}")
-        seed = MOTION_SEEDS[role]
         graph = (f"[0:v]{base}[bg];[1:v]format=rgba[ov];"
                  f"[bg][ov]overlay=x='{40 + seed}+mod(n*{seed}\\,60)':y=60:"
                  f"shortest=1:format=rgb,{limited}[out]")
@@ -147,7 +152,7 @@ def build_synthetic():
         for scene in SCENES:
             for clip in plan[role][scene]:
                 clip_dir = PILOT / role / scene / clip
-                gt_files, shot = build_gt(clip_dir, role, scene)
+                gt_files, shot = build_gt(clip_dir, role, scene, clip)
                 for band in DEGRADATIONS:
                     degraded = degrade(clip_dir, band)
                     entries.append({
@@ -180,7 +185,9 @@ def build_heldout():
             dest = HELDOUT / clip
             dest.mkdir(parents=True, exist_ok=True)
             shutil.copy2(GATE0 / packet_name / "packets.jsonl", dest / "packets.jsonl")
-            shutil.copy2(source_dir / "meta.json", dest / "meta.json")
+            meta = json.loads((source_dir / "meta.json").read_text())
+            meta["pixelFormat"] = 875704438  # SDR decoder requests 420v, not 420f
+            (dest / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
             packets = [json.loads(line) for line in
                        (dest / "packets.jsonl").read_text().splitlines() if line.strip()]
             frames = sorted(source_dir.glob("frame-*.bin"))[:len(packets)]
@@ -210,9 +217,8 @@ def main():
     if PILOT.exists():
         shutil.rmtree(PILOT)
     PILOT.mkdir(parents=True)
-    HELDOUT.mkdir(parents=True, exist_ok=True)
     manifest = {
-        "version": 3,
+        "version": 4,
         "scope": "1080p60 SDR limited-range BT.709 420v luma restoration",
         "pilot_limits": PILOT_LIMITS,
         "scale": "raw Y codes [16, 235] normalized by (code - 16) / 219",

@@ -15,6 +15,7 @@
 - `.omp/tools/restoration-b/` (dataset spec, metrics, and pilot builder; develop only)
 - `.omp/tools/restoration-b/metrics.py` (canonical PSNR/MAE and 2D gradient)
 - `.omp/tools/restoration-b/audit_dataset.py` (PSNR, MAE, frame-offset, and Y-range audit)
+- `.omp/tools/restoration-b/train.py`, `probe_luma.py`, `prepare_baselines.py`, `evaluate_heldout.py`
 
 ## Contracts
 
@@ -33,6 +34,9 @@
 - Dataset PSNR is `20*log10(219/rmse)` on code values; never quote ad-hoc PSNR. Text
   detection ROIs live in `dataset.json.text_rois`; the default Task 2A ROI does not cover
   validation HUD text.
+- Task 4 model is a 3-5 layer / 16-32 channel residual CNN with no BatchNorm. Its STOP
+  recommendation is withdrawn; see the Task 4 diagnostic report. Neutral-gray Clamped CAS has full
+  local luma headroom, not zero headroom.
 
 ## Work products
 
@@ -44,6 +48,8 @@
 - Dataset design: `.omp/design/restoration-b-data.md`
 - Dataset manifest: `.omp/report/2026-12-03/restoration-b/dataset-manifest.md`
 - Machine dataset: `.omp/research/20261203-restoration-b/dataset/dataset.json`
+- Task 4 model design: `.omp/design/restoration-b-model.md`
+- Task 4 loss report: `.omp/report/2026-12-03/restoration-b/loss-ablation.md`
 
 ## Verification commands
 

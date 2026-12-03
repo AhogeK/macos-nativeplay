@@ -30,7 +30,7 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
 - Phase A sealed: two commits pushed to develop and master; master received only the 12
   non-AI cherry-picks. `Task 7` is now the next gate.
 - Phase B Tasks 0-2A delivered: token-bound FrameDump, separate clamped-CAS probe pass, and early-stop
-  GO with recorded GT gap. No training, model, or runtime integration started.
+  GO with recorded GT gap; training and model work are recorded in later Task 4 entries.
 - Review fixes: biplanar CbCr copy uses tight rows and both channels; ten-bit codes shift right 6;
   CAS dark-edge inversion clamped; decoder token moved past guards; CAS timing warmed up.
 - CAS second pass costs 0.188-0.257 ms after warm-up; strict 3x3 clamp kept over ~0.15 ms target.
@@ -53,7 +53,16 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
 - Task 3 second review: corrected double range compression, added encoder input color flags, moved
   PSNR/MAE into `metrics.py`, added text ROIs and pilot-limit notes. Dataset v3 SHA
   `8fb04488…`, 11 contract tests pass, white peak 235, range 16..235, PSNR medians
-  43.038/40.075/37.732/34.881 dB, frame offset 0 wins. No commit, no Task 4.
+  43.038/40.075/37.732/34.881 dB, frame offset 0 wins; committed locally as `8eeeac3`.
+- Task 4 artifacts delivered with decision withdrawn pending diagnostic: ablation trained only
+  200 updates (20 batches/epoch) with zero-init residual head and epoch-1 checkpoints; Off/CAS used
+  different evaluation paths and held-out metadata conflicts with the 420v decoder contract.
+  Diagnostic: `.omp/report/2026-12-03/restoration-b/task4-diagnostic.md`; no Task 4A.
+- Task 4 route 1 delivered (prior rejection withdrawn; next entry records the correction):
+  v4 dataset, 9 converged ablations, delta-domain same-domain metrics, and four-clip held-out gates.
+  Report: `.omp/report/2026-12-03/restoration-b/loss-ablation.md`.
+- Task 4 rejection withdrawn after adapter audit; route 1 is Native 1080p Classic + Clamped CAS.
+  Fixed 1440p/4K scaling is no longer a goal; no scaling code is removed in this round.
 
 ## Planned versions
 

@@ -14,6 +14,9 @@ This is the authority for report archives. Raw reports are evidence, not active 
 - [2026-12-03 restoration Phase B early stop](2026-12-03/restoration-b/early-stop.md) — clamped CAS improves gradients/PSNR but stays below GT; GO to Task 3 with gap.
 - [2026-12-03 restoration Phase B Task 3](2026-12-03/restoration-b/dataset-manifest.md) — v3 pilot
   with one range conversion, corrected PSNR/MAE, split text ROIs, and historical held-out data.
+- [2026-12-03 restoration Phase B Task 4](2026-12-03/restoration-b/loss-ablation.md) — v4 ablations;
+  absolute-adapter rejection withdrawn; delta-domain refresh keeps Task 4A deferred.
+- [2026-12-03 restoration Phase B Task 4 diagnostic](2026-12-03/restoration-b/task4-diagnostic.md) — 200-update ablation, Off/CAS path mismatch, held-out 420f metadata, and CAS headroom correction.
 
 ## Archived clusters
 
