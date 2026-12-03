@@ -19,20 +19,45 @@ The experiment patch is preserved at
 Plan: `.omp/plans/1080p-restoration.md`; design: `.omp/design/1080p-restoration-design.md`.
 Phase A starts with Gate 0, not with a filter.
 
+Current validation scope is the 1080p60 SDR source path only. HDR, output resolution (1440p/4K),
+and 120 Hz frame generation are deferred to later rework and must not be mixed into Gate A.
+
 - Task 1 implements `FramePacketStats`, per-packet NAL/IRAP/IDR stats in `HEVCDecoder`,
   `FrameDump.armSequence`, `packets.jsonl`, and `--dump-sequence` on `develop`.
 - Four real SDR Gate 0 sequences were captured (HUD/text, saturated UI, dark gradient, motion);
   packet and 8x8 blockiness analysis is in `.omp/report/2026-12-02/restoration-a/gate0.md`.
 - Task 2 implements `RestorationMode`, cleanup migration, and the one-row Restoration control;
   `swift test` passes 106 XCTest cases plus 17 Swift Testing cases, and build 76 packages.
-- Task 3 adds the Phase A shader primitives (`restorationLuma`, `restorationChroma`,
-  `restorationMode`/`restorationStrength` uniforms) and the `clearfrag` entry-point test. Review
+- Task 3 adds the Phase A shader primitives (`restorationLuma`; `restorationChroma` was later
+  removed), `restorationMode`/`restorationStrength` uniforms, and the `clearfrag` entry-point test. Review
   aligned the chroma probe to the chroma sample position and made the gate return base bicubic
-  chroma; live wiring was reverted. `Classic` still runs the legacy deband branch; Task 4 owns the
-  strength-0 LSB measurement and Task 5 owns the live mode wiring.
+  chroma; live wiring was reverted during Task 3. Task 5 now wires it: Classic runs the bilateral
+  branch and `cleanup` is no longer a live selector.
+- Task 4 added `--restore off|legacyClear|classic`, `--restore-strength`, `--repeat`, GPU medians,
+  16F ULP/LSB residual, and fixtures (synthetic 4K chart, 1080p GT, 3 Mbps HEVC, four corrected
+  Gate 0 scenes, constant-chroma). Report: `.omp/report/2026-12-02/restoration-a/task4-probe.md`.
+- Task 4 gates: classic strength 0 is 0 ULP/0 LSB on five corrected Gate 0 frames; final classic
+  deltas are 0.114–0.125 ms (max 0.247 Gate 0, 0.472 on the 30-frame scene4 run). The chroma fix
+  and regression are in place; constant-chroma off is (235,217,238), rows 308/310 (146,136,148).
+  The Left phase is correct (shiftX=+0.25, shiftY=0).
+- Classic is luma-only: `baseChroma`, `restorationChroma` removed, 3x3 bilateral
+  `exp(-(d*d)/0.0006)` with flat gate 0.003–0.02, then a grainless wide-tap deband (Task 5).
+  Gate0 classic/off gradient ratios are 0.9943/0.9919/0.9865/0.9803; HEVC PSNR/SSIM
+  29.7036–29.8092 / 0.9706–0.9772, at least off; strong text edges are identical to off; scene4
+  30f `mad` ratio 0.985 (bilateral baseline).
+- Grainless deband retained on reproducible HEVC evidence: frame 0 PSNR 29.7263 vs bilateral-only
+  29.5636 and off 29.6976; SSIM 0.970293 vs 0.945553 and off 0.968604. Earlier ad-hoc plateau,
+  top-5%, and high-pass table values are withdrawn. GPU +0.134–0.724 ms; strength 0 is 0 ULP.
+- Shader strength is applied once after deband; `strength=0` skips the branch. `V` is documented in
+  README. Diagnostic FrameDump pairing and probe-only secondary gaps are deferred, non-blocking.
+- Settings popups skip mutation while `NSMenu` is tracking and normalize to exactly one
+  checkmark after close; this fixes stale/duplicate dropdown checks.
+- The first Gate 0 fixture was malformed (side-by-side Cb/Cr); the earlier "classic loses the green
+  UI indicator" conclusion is retracted. Classic/legacy magenta is correct. Option A (strong-edge
+  `>= off`) is accepted; Task 5 is wired.
 - No strong block-boundary signal was found; Phase A should target deringing, edge protection,
-  and chroma reconstruction, not a deblocking pass.
-- No commit or push for this restoration work.
+  and chroma preservation, not a deblocking pass.
+- The Task 5 wiring, chroma fix, classic bilateral, tests, and this memory update are uncommitted; no push.
 
 ## AI engineering direction
 
@@ -60,3 +85,10 @@ Phase A starts with Gate 0, not with a filter.
 - HDR white-edge and pairing behavior remain separate units; do not claim them from this change.
 - A future 120 fps optimization must preserve the restored 1080p baseline and be measured against
   the same `in/shown/no_pend` log fields before it replaces it.
+- Gate A: banding, flicker/texture, and GPU pass. Text/HUD readable but not "very crisp".
+  55–60 fps is upstream: `in` drops to 58 at RX ≈35–41 Mbit/s in both Classic and Off;
+  Low latency shows `pacer_hold`, VSync shows `no_pend`; GPU stays <1.3 ms.
+- Complete Task 5 report with full code diff:
+  `.omp/report/2026-12-03/restoration-a/task5-complete-report.md`.
+  Crispness target and sealing remain user decisions.
+- `Left` is shiftX=+0.25, shiftY=0; only a future `TopLeft` capture needs a vertical field.

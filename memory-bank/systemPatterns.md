@@ -25,8 +25,10 @@ reasoning about flicker or artifacts.
 ## SDR restoration
 
 SDR restoration is a pre-scale branch in `Sources/RenderShaders/ClearShaderSource.swift`; HDR
-returns before it. The shader takes `restorationMode`/`restorationStrength`, and the live renderer
-still routes `Classic` through the legacy `cleanup` deband path until the Phase A gates pass.
+returns before it. The renderer resolves `RestorationMode.effective` (SDR, requested Classic,
+unlocked), sends `restorationMode`/`restorationStrength` only then, and runs it from the pre-render
+queue at source cadence. Classic composes the luma bilateral with a grainless wide-tap deband;
+legacy/offline keeps grain. A whole-`preRender` budget lock is one-way for the session.
 Contract details: `memory-bank/domains/restoration/`.
 
 ## AI knowledge flow

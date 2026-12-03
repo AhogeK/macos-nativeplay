@@ -7,6 +7,9 @@ This is the authority for report archives. Raw reports are evidence, not active 
 - [AI engineering design](../design/ai-engineering-design.md)
 - [AI engineering plan](../plans/ai-engineering.md)
 - [2026-12-02 true SR research](2026-12-02/sr-research/report.md) — Apple/Veyra/paper evidence and target-aware 2K/4K SR plan.
+- [2026-12-02 restoration Task 4](2026-12-02/restoration-a/task4-probe.md) — chromaBicubic fixed; classic luma-only bilateral passes full PSNR/SSIM and texture; Option A gate accepted.
+- [2026-12-03 restoration Task 5](2026-12-03/restoration-a/task5-wiring.md) — Renderer wiring, HDR bypass, 60 Hz cadence, one-way budget lock, grainless deband included; focused tests pass.
+- [2026-12-03 restoration complete report](2026-12-03/restoration-a/task5-complete-report.md) — full change inventory, code diff from `7010b19`, evidence, and open options.
 
 ## Archived clusters
 
@@ -21,6 +24,7 @@ This is the authority for report archives. Raw reports are evidence, not active 
 - [Renderer latency](../../memory-bank/domains/renderer-latency/)
 - [Frame generation](../../memory-bank/domains/frame-generation/)
 - [HDR pipeline](../../memory-bank/domains/hdr-pipeline/)
+- [Restoration](../../memory-bank/domains/restoration/)
 - [AI workflow](../../memory-bank/domains/ai-workflow/)
 - [AI artifacts](../../memory-bank/domains/ai-artifacts/)
 

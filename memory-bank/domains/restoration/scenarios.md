@@ -2,14 +2,14 @@
 
 ## User selects Classic
 
-Read the current renderer before describing behavior. Today `cleanup = restorationMode != .off`,
-so `Classic` runs the legacy `debandRGB` path. After Task 5 wiring it runs the restoration branch.
-Do not claim the new branch is live before that wiring lands.
+`RestorationMode.effective` returns Classic only for SDR, requested Classic, and an unlocked budget.
+`preRender` sends mode 1 and strength 1; the shader runs the luma bilateral plus the grainless
+wide-tap deband on the 60 Hz decoded frame. `cleanup` is no longer a live selector.
 
 ## HDR stream
 
-`isTenBit` forces `cleaned = false`; `clearfrag` returns after the base YCbCr→RGB conversion. Do not
-add an HDR restoration path in Phase A.
+`isTenBit` makes `effective` return off and `clearfrag` returns after the base YCbCr→RGB conversion.
+Do not add an HDR restoration path in Phase A.
 
 ## Old profile with cleanup=true
 
@@ -23,10 +23,25 @@ not expose it in the settings panel.
 
 ## Strength-zero check
 
-Set mode 1 and strength 0; the output must equal off. This is structural today; the Gate 0 fixture
-LSB measurement belongs to Task 4.
+Set mode 1 and strength 0; the output must equal off. Task 4 measured 0 ULP / 0 LSB and
+bit-identical PNGs on five Gate 0 frames.
 
 ## Text or chroma regresses
 
-Check the luma probe offset, the gated return value, and whether the base path used
-`chromaBicubic`. Do not fix by weakening the flatness threshold without fixture evidence.
+Task 4 fixed the off-path bug: the old `chromaBicubic` fallback invented green at high-contrast
+luma; the continuous bilinear blend keeps constant chroma magenta. Classic/legacy bilinear chroma
+was correct. `Left` is shiftX=+0.25, shiftY=0. Classic's 3x3 bilateral keeps top-1%/5% text edges
+identical to off; the whole-ROI average can drop when flat ripples are removed. GT is sharper than
+off; do not gate on classic >= GT.
+
+## Budget lock
+
+After 3 consecutive whole-`preRender` frames over 16.7 ms, `RestorationBudgetPolicy` enters
+`.degradedLocked`; restoration stays off for the session. It recovers only on a user mode change or
+stream reconnect (`startStream`, busy retry, HDR switch). Never add off-state-time recovery.
+
+## Dark gradients still band
+
+Classic's grainless deband reduces flat plateaus but does not add dither. On an 8-bit display,
+residual bands belong to the output stage; do not claim they are fixed. The fallback is ordered
+dithering after scaling and RCAS, not more pre-scale restoration.

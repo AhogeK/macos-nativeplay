@@ -3,30 +3,42 @@
 ## Current sources
 
 - `Sources/FramePlanning/RestorationMode.swift`
+- `Sources/FramePlanning/RestorationBudgetPolicy.swift`
 - `Sources/FramePlanning/SettingsMigration.swift`
 - `Sources/RenderShaders/ClearShaderSource.swift`
 - `Sources/PS5Stream/Renderer.swift`
+- `Sources/PS5Stream/main.swift`
 - `Tests/FramePlanningTests/RestorationModeTests.swift`
+- `Tests/FramePlanningTests/RestorationBudgetPolicyTests.swift`
 - `Tests/FramePlanningTests/ShaderCompileTests.swift`
+- `Sources/EnhancementProbe/main.swift` (`--restore` probe arm)
 
 ## Contracts
 
-- Modes: `off`, `classic`, `neural` (disabled), `legacyClear` (internal).
-- Shader values: `0=off`, `1=classic`, `2=legacyClear`; `restorationStrength` 0...1.
+- Modes: `off`, `classic`, `neural` (hidden), `legacyClear` (internal).
+- Shader values: `0=off`, `1=classic`, `2=legacyClear`; `neural` resolves 0; `restorationStrength` 0...1.
 - Migration: absent -> off; `cleanup=true` -> classic; `cleanup=false` -> off; invalid -> off.
-- HDR bypass: `cleaned = cleaning && !isTenBit`.
-- Planned budget: single pass < 1.5 ms; total `preRender` < 16.7 ms; lock after 3 over-budget
-  frames.
+- HDR bypass: `RestorationMode.effective` returns off for `isTenBit`; `clearfrag` also returns early.
+- Budget: single pass < 1.5 ms; total `preRender` < 16.7 ms; lock after 3 over-budget frames;
+  reset only on user mode change or stream reconnect.
+- Chroma regression: constant `Cb=Cr=134` plus a white luma line must stay magenta; green means
+  the `chromaBicubic` fallback or `ClearChromaRegressionTests` is broken. `Left` is `shiftX=+0.25`,
+  `shiftY=0`.
+
+- Classic: `baseChroma`, 3x3 bilateral `exp(-(d*d)/0.0006)`, flat gate 0.003–0.02, then a grainless
+  wide-tap `debandRGB`; grain is legacy-only. `restorationChroma` is removed.
 
 ## Work products
 
 - Plan: `.omp/plans/1080p-restoration.md`
 - Design: `.omp/design/1080p-restoration-design.md`
 - Gate 0 report: `.omp/report/2026-12-02/restoration-a/gate0.md`
+- Task 4 report: `.omp/report/2026-12-02/restoration-a/task4-probe.md`
+- Task 5 report: `.omp/report/2026-12-03/restoration-a/task5-wiring.md`
 - Evidence ledger: `.research/20261202-1445-1080p-restore/evidence.jsonl`
 
 ## Verification commands
 
-- `swift test --filter RestorationModeTests`
-- `swift test --filter ShaderCompileTests`
+- `swift test --filter 'Restoration|ShaderCompile|ClearChroma|OutputResolution'`
 - `swift build --product EnhancementProbe`
+- `.build/debug/EnhancementProbe --input DIR --output DIR --scale 1 --restore classic --repeat 5`

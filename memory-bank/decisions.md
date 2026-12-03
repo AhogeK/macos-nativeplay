@@ -48,3 +48,26 @@ Phase A shader primitives and the compile test land without activating the live 
 keeps the legacy deband path. The new branch is activated only after Task 4 records the strength-0
 residual and GPU cost and Task 5 adds the one-way budget lock. This keeps an unmeasured filter off
 the live path.
+
+## 2026-12-03 · Restoration text gate is strong-edge >= off
+
+The as-written "classic >= GT" gate is unmet because GT is sharper than the 8-bit decode; no
+denoiser can satisfy it. Option A accepts strong-edge gradients identical to off, full PSNR/SSIM
+>= off, 0 ULP, and <1.5 ms. No pre-scale sharpening is added. Task 5 wires Classic with SDR-only,
+source-cadence, one-way budget lock, and Off/Classic UI.
+
+## 2026-12-03 · Classic includes the grainless wide-tap deband
+
+The scene3/scene1 comparison showed lower plateau density and low-pass step amplitude with top
+1%/5% text gradients equal to off, 0 ULP at strength 0, and <0.73 ms extra GPU. HEVC PSNR improved
+(frame 0 29.7263 vs classic 29.7113 and off 29.6976 dB); SSIM is 0.0003 below classic but 0.0016
+above off. Scene4 texture is preserved.
+Classic therefore composes the bilateral with `debandRGB(applyGrain: false)`; the legacy/offline
+mode keeps grain. Residual 8-bit banding remains a Gate A visual check; output-level ordered
+dithering is the fallback, not pre-scale grain.
+
+## 2026-12-03 · Gate A is 1080p60 SDR only
+
+The current unit is restoration of the 1080p60 SDR source stream. HDR, 1440p/4K output, and
+120 Hz frame generation are later rework; including them in Gate A confounds the result. The
+HDR bypass remains in code, but it is not a Gate A item.

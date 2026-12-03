@@ -25,23 +25,23 @@ This is restoration, not detail invention. When the encoder has removed informat
 ## Current-code facts
 
 - `HEVCDecoder.swift` requests `420v` for SDR and `x420` for HDR; luma is 1920×1080, chroma is 960×540.
-- `Renderer.swift` computes `cleaned = cleaning && !info.isTenBit`; HDR is **not** cleaned today. `clearfrag` runs before the EWA scale pass.
-- `ClearShaderSource.swift` has `debandRGB` only; it adds `grain` at line ~175 and returns `rec + grain * w * gate`. This is pre-scale synthetic grain.
-- `OutputResolution.cleanup` is a boolean product setting; `SettingsPanel` exposes one “Artifact clean-up” row. It is not a multi-mode restoration control. The old boolean is migrated, not duplicated.
+- `Renderer.swift` resolves `RestorationMode.effective`; HDR/10-bit and budget-locked frames resolve `off`. `clearfrag` runs before the EWA scale pass.
+- `ClearShaderSource.swift` `debandRGB` supports optional grain. Classic calls it with grain off after the bilateral; legacy is the only path that adds grain.
+- `OutputResolution.cleanup` is a storage/migration alias only; `SettingsPanel` exposes the restoration mode row, not a second clean-up switch.
 - `NeuralUpscaler.swift` is hand-written Metal compute (`MTLComputePipelineState` + `makeLibrary`), with a Metal 4 tensor path; it is **not** Core ML or MPSGraph.
 - `FrameDump` already exists for raw decoded-plane inspection.
 
 ## Switch semantics (chosen: Option 2)
 
-Use **one** `Restoration` row with `Off / Classic / Neural`; do not add a second visible toggle.
+Use **one** `Restoration` row with `Off / Classic`; `Neural` is hidden until Phase B. Do not add a second visible toggle.
 
 - `off`: no restoration; current `cleaning == false` behavior.
 - `legacyClear`: old `debandRGB + grain`; debug/offline comparison only, not in the user UI.
-- `classic`: phase A restoration.
+- `classic`: luma-only 3×3 bilateral + grainless wide-tap deband; `strength=0` is an exact identity.
 - `neural`: phase B luma model; automatic downgrade only as a one-way session lock.
 - Default for a new profile: `off` until Gate A passes. Migration: old `cleanup=false → off`, `cleanup=true → classic`; absent/invalid → `off`; no automatic jump to `neural`.
 - `OutputResolution.cleanup` remains a migration alias only; the UI stores the new mode.
-- `ClearUniforms` carries `restorationMode` (`0=off`, `1=classic`, `2=legacyClear`) and `restorationStrength` (0...1); `strength=0` is a zero-residual identity check.
+- `ClearUniforms` carries `restorationMode` (`0=off`, `1=classic`, `2=legacyClear`; `neural` resolves 0) and `restorationStrength` (0...1); `strength=0` is a zero-residual identity check.
 
 ## Goals
 
@@ -71,6 +71,17 @@ Use **one** `Restoration` row with `Off / Classic / Neural`; do not add a second
 ### A. Classical artifact-aware restoration
 
 A Metal pass at 1080p that estimates local edge strength, applies edge-protected deringing and low-gradient smoothing, and performs luma-guided chroma reconstruction. It is deterministic, cheap, and easy to fall back from. It cannot restore lost texture, and VideoToolbox already applies in-loop DBF/SAO; it must be validated, not assumed.
+
+**Task 4 update (2026-12-02):** the probe found and fixed a low-level `chromaBicubic` weight
+collapse: the old `c / max(wsum, 0.0001)` returned chroma `(0,0)` at high contrast, producing green
+fringes around white text. The continuous bilinear blend and `ClearChromaRegressionTests` cover it.
+`Left` is `shiftX=+0.25`, `shiftY=0`; no vertical shift is missing. Classic is a luma-only bilateral
+(`baseChroma`; `exp(-(d*d)/0.0006)`; flat gate 0.003–0.02) plus a grainless wide-tap deband. Full
+PSNR/SSIM is at least off, scene4 texture is preserved, strong-edge text is identical, and temporal
+is stable. The as-written GT-gradient text gate is unmet because GT is sharper than off; Option A
+(strong-edge `>= off`) is accepted. Task 5 wired on 2026-12-03. The grainless-deband comparison on
+2026-12-03 reduced scene3 plateaus and improved HEVC PSNR/SSIM; it is included. Residual visible
+banding remains a Gate A check.
 
 ### B. Learned 1x restoration
 
