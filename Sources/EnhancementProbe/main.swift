@@ -73,6 +73,40 @@ private struct FrameMetrics: Codable {
     let psnrVsCatmull: Double?
     let inputMaxNits: Double?
 }
+
+private enum RestoreMode: String, Equatable {
+    case off
+    case legacyClear
+    case classic
+
+    init?(cli: String) {
+        switch cli {
+        case "off": self = .off
+        case "legacyClear", "legacy": self = .legacyClear
+        case "classic": self = .classic
+        default: return nil
+        }
+    }
+
+    var cleanup: Float { self == .legacyClear ? 1 : 0 }
+    var shaderMode: UInt32 { self == .classic ? 1 : 0 }
+}
+
+private struct RestoreMetrics: Codable {
+    let frame: Int
+    let mode: String
+    let strength: Float
+    let gpuMsMedian: Double
+    let gpuMsMin: Double
+    let gpuMsMax: Double
+    let gpuMsRuns: [Double]
+    let deltaMs: Double
+    let gradient: Double
+    let psnrVsOff: Double?
+    let residualMaxULP: Int
+    let residualMaxLSB: Double
+    let residualChangedChannels: Int
+}
 private struct TemporalSample: Codable {
     let frame: Int
     let catmullDelta: Double
@@ -107,6 +141,9 @@ private final class Probe {
     let cnnPreset: String
     let temporal: Bool
     let rcasSharpness: Float
+    let restore: RestoreMode?
+    let restoreStrength: Float
+    let repeatCount: Int
     let isHDR: Bool
 
     let device: MTLDevice
@@ -134,7 +171,9 @@ private final class Probe {
     let uniforms: Uniforms
 
     init(input: URL, output: URL, scale: Float, limit: Int, stride: Int, pngEvery: Int,
-         useHDRLinear: Bool, strength: Float, cnnPreset: String, temporal: Bool, rcasSharpness: Float) throws {
+         useHDRLinear: Bool, strength: Float, cnnPreset: String, temporal: Bool,
+         rcasSharpness: Float, restore: RestoreMode?, restoreStrength: Float,
+         repeatCount: Int) throws {
         self.input = input
         self.output = output
         self.scale = scale
@@ -146,6 +185,9 @@ private final class Probe {
         self.cnnPreset = cnnPreset
         self.temporal = temporal
         self.rcasSharpness = rcasSharpness
+        self.restore = restore
+        self.restoreStrength = restoreStrength
+        self.repeatCount = max(1, repeatCount)
         let metaURL = input.appendingPathComponent("meta.json")
         guard let metaData = try? Data(contentsOf: metaURL) else {
             throw ProbeError.missing("missing \(metaURL.path)")
@@ -297,6 +339,10 @@ private final class Probe {
         let available = meta.frames
         let selected = (0..<min(limit, available)).map { $0 * stride }.filter { $0 < available }
         guard !selected.isEmpty else { throw ProbeError.unsupported("no frames selected") }
+        if let restore {
+            try runRestore(selected: selected, mode: restore)
+            return
+        }
         if temporal {
             try runTemporal(selected: selected)
             return
@@ -444,6 +490,117 @@ private final class Probe {
         let data = try JSONEncoder().encode(all)
         try data.write(to: output.appendingPathComponent("metrics.json"), options: .atomic)
         print("probe: wrote \(output.path)/metrics.json")
+    }
+
+    private struct ClearRun {
+        let ms: Double
+        let runs: [Double]
+        let pixels: [Float]
+        let bits: [UInt16]
+    }
+
+    private func runRestore(selected: [Int], mode: RestoreMode) throws {
+        guard !isHDR else {
+            throw ProbeError.unsupported("--restore is SDR-only; HDR keeps the existing path")
+        }
+        guard abs(scale - 1) < 0.001 else {
+            throw ProbeError.unsupported("--restore requires --scale 1, got \(scale)")
+        }
+        let strength = mode == .classic ? restoreStrength : 0
+        print("probe: restore \(mode.rawValue) strength \(strength) repeat \(repeatCount) on \(selected.count) frames")
+        var all: [RestoreMetrics] = []
+        for index in selected {
+            let frame = try loadFrame(index)
+            let (y, c) = try makeSourceTextures(frame)
+            let off = try runClearMode(y: y, c: c, mode: .off, strength: 0)
+            let selectedRun = mode == .off
+                ? off
+                : try runClearMode(y: y, c: c, mode: mode, strength: strength)
+            let offMetrics = measure(frame: index, arm: "restore-off", gpuMs: off.ms,
+                                     pixels: off.pixels)
+            let selectedMetrics = measure(frame: index, arm: "restore-\(mode.rawValue)",
+                                          gpuMs: selectedRun.ms, pixels: selectedRun.pixels,
+                                          reference: mode == .off ? nil : off.pixels)
+            let residual = mode == .off
+                ? (maxULP: 0, maxLSB: 0.0, changed: 0)
+                : compareHalf(off.bits, selectedRun.bits)
+            let tag = mode == .classic
+                ? String(format: "classic-s%.2f", strength)
+                : mode.rawValue
+            let metrics = RestoreMetrics(
+                frame: index, mode: mode.rawValue, strength: strength,
+                gpuMsMedian: selectedRun.ms,
+                gpuMsMin: selectedRun.runs.min() ?? selectedRun.ms,
+                gpuMsMax: selectedRun.runs.max() ?? selectedRun.ms,
+                gpuMsRuns: selectedRun.runs,
+                deltaMs: selectedRun.ms - off.ms,
+                gradient: selectedMetrics.gradient,
+                psnrVsOff: mode == .off ? nil : selectedMetrics.psnrVsCatmull,
+                residualMaxULP: residual.maxULP,
+                residualMaxLSB: residual.maxLSB,
+                residualChangedChannels: residual.changed)
+            all.append(metrics)
+            try writePNG(off.pixels, name: String(format: "frame-%03d-off.png", index))
+            if mode != .off {
+                try writePNG(selectedRun.pixels, name: String(format: "frame-%03d-\(tag).png", index))
+            }
+            print(String(format:
+                "frame %3d  off %6.3f ms  %@ %6.3f ms  delta %+6.3f ms  grad %.4f/%.4f  psnr %5.2f  residual %d ULP / %.3f LSB",
+                index, off.ms, tag, selectedRun.ms, selectedRun.ms - off.ms,
+                offMetrics.gradient, selectedMetrics.gradient,
+                selectedMetrics.psnrVsCatmull ?? 99, residual.maxULP, residual.maxLSB))
+        }
+        let data = try JSONEncoder().encode(all)
+        try data.write(to: output.appendingPathComponent("restore-metrics.json"), options: .atomic)
+        print("probe: wrote \(output.path)/restore-metrics.json")
+    }
+
+    private func runClearMode(y: MTLTexture, c: MTLTexture, mode: RestoreMode,
+                              strength: Float) throws -> ClearRun {
+        let out = try makeOutputTexture()
+        _ = try encodeClear(y: y, c: c, output: out, cleanup: mode.cleanup,
+                            restorationMode: mode.shaderMode, strength: strength)
+        var runs: [Double] = []
+        runs.reserveCapacity(repeatCount)
+        for _ in 0..<repeatCount {
+            runs.append(try encodeClear(y: y, c: c, output: out, cleanup: mode.cleanup,
+                                        restorationMode: mode.shaderMode, strength: strength))
+        }
+        let sorted = runs.sorted()
+        return ClearRun(ms: sorted[sorted.count / 2], runs: runs,
+                        pixels: readPixels(out), bits: readHalfBits(out))
+    }
+
+    private func readHalfBits(_ texture: MTLTexture) -> [UInt16] {
+        var raw = [UInt16](repeating: 0, count: outWidth * outHeight * 4)
+        raw.withUnsafeMutableBytes { bytes in
+            texture.getBytes(bytes.baseAddress!, bytesPerRow: outWidth * 8,
+                             from: MTLRegionMake2D(0, 0, outWidth, outHeight), mipmapLevel: 0)
+        }
+        return raw
+    }
+
+    private func compareHalf(_ a: [UInt16], _ b: [UInt16]) -> (maxULP: Int, maxLSB: Double, changed: Int) {
+        var maxULP = 0
+        var maxLSB = 0.0
+        var changed = 0
+        let count = min(a.count, b.count)
+        var i = 0
+        while i + 3 < count {
+            for channel in 0..<3 {
+                let x = a[i + channel]
+                let y = b[i + channel]
+                if x != y {
+                    changed += 1
+                    maxULP = max(maxULP, abs(Int(x) - Int(y)))
+                    let fx = Float(Float16(bitPattern: x))
+                    let fy = Float(Float16(bitPattern: y))
+                    maxLSB = max(maxLSB, Double(abs(fx - fy)) * 255.0)
+                }
+            }
+            i += 4
+        }
+        return (maxULP, maxLSB, changed)
     }
 
     /// The legal HDR reference: peak nits in the un-scaled 1080p RGB conversion.
@@ -682,9 +839,17 @@ private final class Probe {
     }
     private func encodeClearLinear(y: MTLTexture, c: MTLTexture) throws -> MTLTexture {
         let out = try makeOutputTexture()
+        _ = try encodeClear(y: y, c: c, output: out, cleanup: 0,
+                            restorationMode: 0, strength: 0)
+        return out
+    }
+
+    private func encodeClear(y: MTLTexture, c: MTLTexture, output: MTLTexture,
+                             cleanup: Float, restorationMode: UInt32,
+                             strength: Float) throws -> Double {
         let cb = queue.makeCommandBuffer()!
         let rp = MTLRenderPassDescriptor()
-        rp.colorAttachments[0].texture = out
+        rp.colorAttachments[0].texture = output
         rp.colorAttachments[0].loadAction = .clear
         rp.colorAttachments[0].storeAction = .store
         let enc = cb.makeRenderCommandEncoder(descriptor: rp)!
@@ -693,15 +858,16 @@ private final class Probe {
         enc.setFragmentTexture(c, index: 1)
         var u = ClearUniforms(matrix: uniforms.matrix, offset: uniforms.offset,
                               chroma: uniforms.chroma, scale: uniforms.scale,
-                              hdr: 0, cleanup: 0, restorationMode: 0,
-                              restorationStrength: 0)
+                              hdr: 0, cleanup: cleanup,
+                              restorationMode: restorationMode,
+                              restorationStrength: strength)
         enc.setFragmentBytes(&u, length: MemoryLayout<ClearUniforms>.stride, index: 0)
         enc.setFragmentBuffer(forwardLut, offset: 0, index: 1)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
         cb.commit()
         cb.waitUntilCompleted()
-        return out
+        return elapsed(cb)
     }
 
     private func encodeEWA(input: MTLTexture, output: MTLTexture, thin: Bool) throws -> Double {
@@ -911,7 +1077,7 @@ private final class Probe {
     }
 }
 
-private func parseArguments() -> (input: URL, output: URL, scale: Float, limit: Int, stride: Int, pngEvery: Int, hdrLinear: Bool, strength: Float, cnn: String, temporal: Bool, rcasSharpness: Float)? {
+private func parseArguments() -> (input: URL, output: URL, scale: Float, limit: Int, stride: Int, pngEvery: Int, hdrLinear: Bool, strength: Float, cnn: String, temporal: Bool, rcasSharpness: Float, restore: RestoreMode?, restoreStrength: Float, repeatCount: Int)? {
     var args = Array(CommandLine.arguments.dropFirst())
     var input: String?
     var output: String?
@@ -924,6 +1090,9 @@ private func parseArguments() -> (input: URL, output: URL, scale: Float, limit: 
     var cnn = "hq"
     var temporal = false
     var rcasSharpness: Float = 0.7
+    var restore: RestoreMode?
+    var restoreStrength: Float = 1.0
+    var repeatCount = 5
     while !args.isEmpty {
         let key = args.removeFirst()
         switch key {
@@ -945,16 +1114,35 @@ private func parseArguments() -> (input: URL, output: URL, scale: Float, limit: 
         case "--temporal": temporal = true
         case "--rcas-sharpness":
             if let v = args.first, let n = Float(v) { rcasSharpness = min(1, max(0, n)); args.removeFirst() }
+        case "--restore":
+            if let v = args.first {
+                guard let mode = RestoreMode(cli: v) else {
+                    fputs("probe: invalid --restore \(v); use off|legacyClear|classic\n", stderr)
+                    return nil
+                }
+                restore = mode
+                args.removeFirst()
+            }
+        case "--restore-strength":
+            if let v = args.first, let n = Float(v) {
+                restoreStrength = min(1, max(0, n))
+                args.removeFirst()
+            }
+        case "--repeat":
+            if let v = args.first, let n = Int(v) { repeatCount = max(1, n); args.removeFirst() }
         default: break
         }
     }
     guard let input, let output else { return nil }
-    return (URL(fileURLWithPath: input), URL(fileURLWithPath: output), scale, limit, max(1, stride), pngEvery, hdrLinear, strength, cnn, temporal, rcasSharpness)
+    return (URL(fileURLWithPath: input), URL(fileURLWithPath: output), scale, limit,
+            max(1, stride), pngEvery, hdrLinear, strength, cnn, temporal, rcasSharpness,
+            restore, restoreStrength, repeatCount)
 }
 
-let parsed = parseArguments()
+private let parsed = parseArguments()
 guard let parsed else {
     print("usage: EnhancementProbe --input DIR --output DIR [--scale 2.0] [--limit 12] [--stride 10]")
+    print("       EnhancementProbe --input DIR --output DIR --scale 1 --restore off|legacyClear|classic [--restore-strength 1.0] [--repeat 5]")
     exit(2)
 }
 do {
@@ -962,7 +1150,8 @@ do {
                           limit: parsed.limit, stride: parsed.stride, pngEvery: parsed.pngEvery,
                           useHDRLinear: parsed.hdrLinear, strength: parsed.strength,
                           cnnPreset: parsed.cnn, temporal: parsed.temporal,
-                          rcasSharpness: parsed.rcasSharpness)
+                          rcasSharpness: parsed.rcasSharpness, restore: parsed.restore,
+                          restoreStrength: parsed.restoreStrength, repeatCount: parsed.repeatCount)
     try probe.run()
 } catch {
     fputs("probe: \(error)\n", stderr)

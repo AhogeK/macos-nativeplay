@@ -28,10 +28,26 @@ final class SettingsPanel: NSVisualEffectView {
     private let sharpnessNote = NSTextField(labelWithString: "")
     private let reset = NSButton(title: "Reset to defaults", target: nil, action: nil)
     private var sharpnessRow: NSView?
+    private var trackingMenus = Set<ObjectIdentifier>()
+    private var menuObservers: [NSObjectProtocol] = []
 
     init(renderView: RenderView) {
         self.renderView = renderView
         super.init(frame: .zero)
+        let center = NotificationCenter.default
+        menuObservers = [
+            center.addObserver(forName: NSMenu.didBeginTrackingNotification,
+                               object: nil, queue: .main) { [weak self] notification in
+                guard let self, let menu = notification.object as? NSMenu else { return }
+                self.trackingMenus.insert(ObjectIdentifier(menu))
+            },
+            center.addObserver(forName: NSMenu.didEndTrackingNotification,
+                               object: nil, queue: .main) { [weak self] notification in
+                guard let self, let menu = notification.object as? NSMenu else { return }
+                self.trackingMenus.remove(ObjectIdentifier(menu))
+                if self.trackingMenus.isEmpty { self.refresh() }
+            },
+        ]
         material = .hudWindow
         blendingMode = .withinWindow
         state = .active
@@ -68,10 +84,6 @@ final class SettingsPanel: NSVisualEffectView {
         mode.target = self
         mode.action = #selector(modeChanged)
         restoration.addItems(withTitles: RestorationMode.displayCases.map(\.label))
-        if let neural = restoration.menu?.item(withTitle: RestorationMode.neural.label) {
-            neural.isEnabled = false
-            neural.toolTip = "Neural restoration (Phase B) is not available yet."
-        }
         restoration.target = self
         restoration.action = #selector(restorationChanged)
 
@@ -153,24 +165,19 @@ final class SettingsPanel: NSVisualEffectView {
 
     func refresh() {
         guard let v = renderView else { return }
-        if let index = RestorationMode.displayCases.firstIndex(of: v.restorationMode),
-           restoration.indexOfSelectedItem != index {
-            restoration.selectItem(at: index)
+        if let index = RestorationMode.displayCases.firstIndex(of: v.restorationMode) {
+            setPopupSelection(restoration, index: index)
         }
 
         hud.state = v.hudEnabled ? .on : .off
         hudOpacity.floatValue = Float(v.hudOpacity)
         hudNote.stringValue = String(format: "Opacity %.0f%% · applies live", v.hudOpacity * 100)
-        // refresh runs while a popup menu may be tracking. Re-selecting an open popup can
-        // leave duplicate checkmarks, so only change the selection when it is stale.
-        if let index = StreamMode.allCases.firstIndex(of: v.streamMode),
-           mode.indexOfSelectedItem != index {
-            mode.selectItem(at: index)
+        if let index = StreamMode.allCases.firstIndex(of: v.streamMode) {
+            setPopupSelection(mode, index: index)
         }
         modeNote.stringValue = v.streamMode.note
-        if let index = OutputResolution.allCases.firstIndex(of: v.outputResolution),
-           outputResolution.indexOfSelectedItem != index {
-            outputResolution.selectItem(at: index)
+        if let index = OutputResolution.allCases.firstIndex(of: v.outputResolution) {
+            setPopupSelection(outputResolution, index: index)
         }
         sharpness.floatValue = Float(v.sharpness)
         sharpnessRow?.isHidden = v.outputResolution == .native
@@ -250,11 +257,34 @@ final class SettingsPanel: NSVisualEffectView {
         vibrationNote.stringValue = String(format: "Haptics %.0f%%", vibration.floatValue * 100)
     }
 
+    /// Never mutate a popup while its menu is tracking: AppKit can leave the old and new
+    /// items checked. Closing the menu refreshes once and applies the desired selection.
+    private func setPopupSelection(_ popup: NSPopUpButton, index: Int) {
+        guard trackingMenus.isEmpty else { return }
+        if popup.indexOfSelectedItem != index {
+            popup.selectItem(at: index)
+        }
+        normalizePopup(popup)
+    }
+
+    /// Exactly one checked item, even if AppKit left a stale duplicate checkmark.
+    private func normalizePopup(_ popup: NSPopUpButton) {
+        let selected = popup.indexOfSelectedItem
+        for (offset, item) in popup.itemArray.enumerated() {
+            let wanted: NSControl.StateValue = offset == selected ? .on : .off
+            if item.state != wanted { item.state = wanted }
+        }
+    }
+
     @objc private func hide() { renderView?.onToggleSettings?() }
 
     private func done() {
-        refresh()
         if let v = renderView { window?.makeFirstResponder(v) }
+        DispatchQueue.main.async { [weak self] in self?.refresh() }
+    }
+
+    deinit {
+        for observer in menuObservers { NotificationCenter.default.removeObserver(observer) }
     }
 }
 
