@@ -259,7 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         client.decoder.onPacketStats = { stats in
             FrameDump.notePacketStats(stats)
         }
-        client.onQuit = { [weak self] reason in
+        client.onQuit = { [weak self, weak view] reason in
             guard let self else { return }
             if self.intentionalStop {
                 self.intentionalStop = false
@@ -274,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 print("stream: console busy, retrying in 3 s (\(self.retries)/5)")
                 self.client.stop()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    view?.resetRestorationBudget()
                     _ = self.client.start(host: host, pairing: pairing,
                                           dualsense: self.options.dualsense, bitrateKbps: self.options.bitrate,
                                           hdr: self.options.hdr)
@@ -367,6 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             DispatchQueue.main.async {
+                view.resetRestorationBudget()
                 guard let self else { return }
                 guard self.client.start(host: host, pairing: pairing, dualsense: dualsense,
                                         bitrateKbps: bitrate, hdr: self.options.hdr) else {
@@ -375,11 +377,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.streaming = true
                 print("stream: DualSense features \(dualsense ? "on" : "off (--no-dualsense)")\(dualsense && !Input.dualSensePresent ? " (controller not seen yet)" : "")")
                 print("stream: connecting to \(host) (1920x1080@60 requested, \(bitrate) kbps, \(self.options.hdr ? "HDR10 requested" : "SDR"))\(dualsense ? ", DualSense features" : "")")
-                self.scheduleHDRSwitch(host: host, pairing: pairing)
+                self.scheduleHDRSwitch(host: host, pairing: pairing, view: view)
             }
         }
     }
-    private func scheduleHDRSwitch(host: String, pairing: Pairing) {
+    private func scheduleHDRSwitch(host: String, pairing: Pairing, view: RenderView) {
         guard let delay = options.hdrSwitchAfter, !hdrSwitchScheduled else { return }
         hdrSwitchScheduled = true
         print("test: HDR request switches after \(delay) s")
@@ -393,6 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.client.stop()
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.intentionalStop = false }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                view.resetRestorationBudget()
                 let ok = self.client.start(host: host, pairing: pairing,
                                            dualsense: self.options.dualsense,
                                            bitrateKbps: self.options.bitrate,

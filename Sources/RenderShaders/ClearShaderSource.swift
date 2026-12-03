@@ -102,6 +102,7 @@ static float2 chromaBicubic(texture2d<float> chroma, texture2d<float> luma,
     float2 f = coord - base;
     float2 lumaDelta = lumaUV - chromaUV;
     float centerLuma = luma.sample(linear_s, lumaUV).r;
+    float2 linearC = chroma.sample(linear_s, chromaUV).rg;
     float2 c = float2(0.0);
     float2 lo = float2(1.0);
     float2 hi = float2(0.0);
@@ -121,7 +122,10 @@ static float2 chromaBicubic(texture2d<float> chroma, texture2d<float> luma,
             wsum += w;
         }
     }
-    float2 outColor = c / max(wsum, 0.0001);
+    // Constant chroma must stay constant. When high-contrast luma collapses every guide
+    // weight, blend continuously toward the bilinear base instead of dividing by 1e-4.
+    const float eps = 1e-4;
+    float2 outColor = (c + eps * linearC) / (wsum + eps);
     return hdr > 0.5 ? clamp(outColor, lo, hi) : clamp(outColor, 0.0, 1.0);
 }
 static float debandHash(float2 p) {
@@ -136,15 +140,16 @@ static float3 sampleEncodedRGB(texture2d<float> luma, texture2d<float> chroma,
     return clamp(u.m * ycc, 0.0, 1.0);
 }
 
-// RGB-domain deband on the 1080p stream before BT.1886 / sigmoidize. Four
-// symmetric wide-radius samples straddle HEVC's flat gradient steps; a sample
-// outside threshold protects text and icon edges without a 3x3 fetch loop.
+// RGB-domain deband on the 1080p stream before BT.1886 / sigmoidize. Four wide-radius
+// samples straddle flat gradient steps; a sample outside the threshold protects text and
+// icon edges. `center` is the RGB to keep at edges; `applyGrain` is false for Classic and
+// true only for the offline legacy comparison.
 static float3 debandRGB(texture2d<float> luma, texture2d<float> chroma,
-                        float2 uv, constant ClearUniforms &u) {
+                        float2 uv, constant ClearUniforms &u,
+                        float3 center, bool applyGrain) {
     float2 size = float2(luma.get_width(), luma.get_height());
     float2 texel = 1.0 / size;
     float2 pixel = floor(uv * size);
-    float3 center = sampleEncodedRGB(luma, chroma, uv, u);
     float3 lo = center, hi = center;
     for (int yy = -1; yy <= 1; ++yy) {
         for (int xx = -1; xx <= 1; ++xx) {
@@ -174,67 +179,39 @@ static float3 debandRGB(texture2d<float> luma, texture2d<float> chroma,
     float3 edge = 1.0 - step(float3(threshold), maxDiff);
     float3 w = t * edge;
     float3 rec = mix(center, avg, w);
-    float grain = (debandHash(pixel + 43.0) - 0.5) * 2.0 * 0.006;
+    float grain = applyGrain ? (debandHash(pixel + 43.0) - 0.5) * 2.0 * 0.006 : 0.0;
     float gate = step(2.0 / 255.0, dot(center, float3(0.2126, 0.7152, 0.0722)));
     return clamp(rec + grain * w * gate, 0.0, 1.0);
 }
 
-// Phase A luma restoration: a soft-gated 3x3 average. The flatness gate keeps
-// text and hard edges out of the filter; the strength is applied again by the
-// caller so strength=0 is exactly the base image.
-static float restorationLuma(texture2d<float> luma, float2 uv, float2 texel,
-                             float strength) {
+// Phase A luma restoration: a soft-gated 3x3 bilateral. Spatial weights are a
+// smooth 1-2-1 kernel; range weights are a continuous Gaussian. The flatness
+// gate keeps text and hard edges out of the filter. Strength is applied once by
+// the caller after deband, so this helper returns the fully filtered result.
+static float restorationLuma(texture2d<float> luma, float2 uv, float2 texel) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
+    const float twoSigmaSq = 0.0006;
     float center = luma.sample(s, uv).r;
-    float sum = center;
+    float sum = center * 4.0;
+    float weight = 4.0;
     float lo = center, hi = center;
     for (int yy = -1; yy <= 1; ++yy) {
         for (int xx = -1; xx <= 1; ++xx) {
             if (xx == 0 && yy == 0) { continue; }
             float v = luma.sample(s, uv + float2(float(xx), float(yy)) * texel).r;
-            sum += v;
+            float spatial = (xx == 0 || yy == 0) ? 2.0 : 1.0;
+            float d = v - center;
+            float wr = exp(-(d * d) / twoSigmaSq);
+            sum += v * spatial * wr;
+            weight += spatial * wr;
             lo = min(lo, v);
             hi = max(hi, v);
         }
     }
     float range = hi - lo;
-    float flatGate = 1.0 - smoothstep(0.035, 0.12, range);
-    float mean = sum / 9.0;
-    return mix(center, mean, clamp(strength, 0.0, 1.0) * flatGate);
-}
-
-// Chroma is reconstructed at its native 960x540 resolution and only averaged
-// across samples whose luma is close. The luma probe sits at the chroma
-// sample's own position, so a luma jump or a restored edge returns the base
-// bicubic chroma instead of bleeding colour across text and saturated UI.
-static float2 restorationChroma(texture2d<float> luma, texture2d<float> chroma,
-                                float2 uv, float2 cuv, float2 baseChroma,
-                                float restoredLuma, float strength) {
-    constexpr sampler s(filter::linear, address::clamp_to_edge);
-    float centerLuma = luma.sample(s, uv).r;
-    float2 center = chroma.sample(s, cuv).rg;
-    if (abs(restoredLuma - centerLuma) > 0.02) { return baseChroma; }
-    float2 sum = center;
-    float2 lo = center, hi = center;
-    int count = 1;
-    float2 ctexel = 1.0 / float2(chroma.get_width(), chroma.get_height());
-    for (int yy = -1; yy <= 1; ++yy) {
-        for (int xx = -1; xx <= 1; ++xx) {
-            if (xx == 0 && yy == 0) { continue; }
-            float2 offset = float2(float(xx), float(yy));
-            float nl = luma.sample(s, uv + offset * ctexel).r;
-            if (abs(nl - centerLuma) > 0.04) { continue; }
-            float2 nc = chroma.sample(s, cuv + offset * ctexel).rg;
-            sum += nc;
-            lo = min(lo, nc);
-            hi = max(hi, nc);
-            count += 1;
-        }
-    }
-    float range = max(hi.x - lo.x, hi.y - lo.y);
-    float flatGate = 1.0 - smoothstep(0.04, 0.16, range);
-    float2 mean = sum / float(count);
-    return mix(baseChroma, mean, clamp(strength, 0.0, 1.0) * flatGate);
+    float flatGate = 1.0 - smoothstep(0.003, 0.02, range);
+    float filtered = sum / weight;
+    return mix(center, filtered, flatGate);
 }
 
 fragment float4 clearfrag(VOut in [[stage_in]],
@@ -253,16 +230,20 @@ fragment float4 clearfrag(VOut in [[stage_in]],
     rgb = clamp(rgb, 0.0, 1.0);
     if (u.restorationMode == 1u) {
         float strength = clamp(u.restorationStrength, 0.0, 1.0);
-        float2 texel = 1.0 / float2(luma.get_width(), luma.get_height());
-        float rl = restorationLuma(luma, in.uv, texel, strength);
-        float2 rc = restorationChroma(luma, chroma, in.uv, cuv, baseChroma, rl, strength);
-        if (u.chroma.y > 0.5) { rc = float2(0.5); }
-        float3 rycc = float3(rl, rc.r, rc.g) * u.scale - u.offset;
-        float3 restored = clamp(u.m * rycc, 0.0, 1.0);
-        rgb = mix(rgb, restored, strength);
+        if (strength > 0.0) {
+            float2 texel = 1.0 / float2(luma.get_width(), luma.get_height());
+            float rl = restorationLuma(luma, in.uv, texel);
+            float2 rc = baseChroma;
+            if (u.chroma.y > 0.5) { rc = float2(0.5); }
+            float3 rycc = float3(rl, rc.r, rc.g) * u.scale - u.offset;
+            float3 restored = clamp(u.m * rycc, 0.0, 1.0);
+            float3 debanded = debandRGB(luma, chroma, in.uv, u, restored, false);
+            rgb = mix(rgb, debanded, strength);
+        }
     } else if (u.restorationMode == 2u || u.cleanup > 0.5) {
-        // `cleanup` keeps Classic on the legacy deband path; mode 2 is the offline comparison.
-        rgb = debandRGB(luma, chroma, in.uv, u);
+        // Offline comparison only (legacy deband with grain). Live paths send mode 0 or 1.
+        rgb = debandRGB(luma, chroma, in.uv, u,
+                        sampleEncodedRGB(luma, chroma, in.uv, u), true);
     }
     float3 lin = float3(forward[clamp(uint(rgb.r * 4095.0), 0u, 4095u)],
                         forward[clamp(uint(rgb.g * 4095.0), 0u, 4095u)],

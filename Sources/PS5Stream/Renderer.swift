@@ -215,6 +215,12 @@ final class RenderView: NSView {
     /// Beats the drain rule lets past the presentation gate.
     private var nativeDrainBeats = 0
     private let frameInterpolator = FrameInterpolator()
+
+    /// Whole-frame budget state; a lock persists until a mode change or stream reconnect.
+    private var restorationBudget = RestorationBudgetPolicy.State()
+    private var restorationEpoch = 0
+    /// Source frames arrive at 60 Hz. Only the pre-render queue observes this budget.
+    private static let restorationFrameBudgetMs = 1000.0 / 60.0
     private var memoryGuardTripped = false
 
     /// Bounded rings keep a long run flat in memory; capacity covers about a minute at 60 fps.
@@ -250,11 +256,23 @@ final class RenderView: NSView {
 
     func setRestorationMode(_ mode: RestorationMode) {
         let supported = RestorationMode.publicCases.contains(mode) ? mode : .off
+        lock.lock()
         restorationMode = supported
+        restorationBudget = RestorationBudgetPolicy.reset()
+        restorationEpoch += 1
+        lock.unlock()
         UserDefaults.standard.set(supported.rawValue, forKey: "restorationMode")
         UserDefaults.standard.set(supported != .off, forKey: "cleanup")
         print("render: restoration \(supported.label)")
         onSettingsChanged?()
+    }
+
+    /// Fresh budget for a new stream session; user mode changes reset it too.
+    func resetRestorationBudget() {
+        lock.lock()
+        restorationBudget = RestorationBudgetPolicy.reset()
+        restorationEpoch += 1
+        lock.unlock()
     }
 
 
@@ -1301,7 +1319,8 @@ final class RenderView: NSView {
 
 
     /// Pre-render: decoded planes -> Clear colour conversion at 1080p -> one output-sized step.
-    /// Native copies the encoded RGB result unchanged; Clear uses EWA Lanczos into 1440p/4K.
+    /// Only the pre-render queue calls this after popping a decoded frame; displayLinkTick only
+    /// presents ready frames, so restoration stays on the 60 Hz source cadence.
     private func preRender(frame: QueuedFrame, slot: ReadyTexturePool.Slot,
                            out: (width: Int, height: Int), resolution: OutputResolution) -> ReadyFrame? {
         let native = resolution == .native
@@ -1310,7 +1329,9 @@ final class RenderView: NSView {
         frame.trace.markRenderStarted(CACurrentMediaTime())
         lock.lock()
         taken += 1
-        let cleaning = cleanup
+        let requestedRestoration = restorationMode
+        let budgetLocked = restorationBudget.status == .degradedLocked
+        let budgetEpoch = restorationEpoch
         lock.unlock()
         guard let info = describe(pb) else {
             if !warnedFormat {
@@ -1322,7 +1343,9 @@ final class RenderView: NSView {
             lock.unlock()
             return nil
         }
-        let cleaned = cleaning && !info.isTenBit
+        let effectiveRestoration = RestorationMode.effective(
+            requestedRestoration, isTenBit: info.isTenBit, budgetLocked: budgetLocked)
+        let cleaned = effectiveRestoration == .classic
 
         let srcW = CVPixelBufferGetWidth(pb), srcH = CVPixelBufferGetHeight(pb)
         let tenBit = info.isTenBit
@@ -1381,7 +1404,9 @@ final class RenderView: NSView {
             return nil
         }
         var clearUniforms = info.clearUniforms
-        clearUniforms.cleanup = cleaned ? 1 : 0
+        clearUniforms.cleanup = 0
+        clearUniforms.restorationMode = effectiveRestoration.shaderValue
+        clearUniforms.restorationStrength = cleaned ? 1 : 0
         decodeEncoder.setRenderPipelineState(clearPipeline)
         decodeEncoder.setFragmentTexture(luma, index: 0)
         decodeEncoder.setFragmentTexture(chroma, index: 1)
@@ -1436,9 +1461,11 @@ final class RenderView: NSView {
 
         let outSize = (outW, outH)
         let modeLine = "native \(srcH)p60 \(info.isHDR ? "HDR10" : "SDR")"
-            + (cleaned ? " clean" : "") + " · "
+            + (cleaned ? " classic" : "") + " · "
             + (native ? "\(resolution.label) \(resolution.size.width)x\(resolution.size.height)"
                       : "Clear \(resolution.label) \(outW)x\(outH)")
+        let observedRestoration = cleaned
+        let observedEpoch = budgetEpoch
         cb.addCompletedHandler { [weak self] cb in
             _ = (lumaRef, chromaRef, pb)
             let gpuStart = cb.gpuStartTime
@@ -1453,7 +1480,20 @@ final class RenderView: NSView {
                 self.lastCBStatus = String(describing: cb.status)
                 self.lastCBError = cb.error.map { String(describing: $0) } ?? "none"
                 if cb.status != .completed { self.cbStatusErrors += 1 }
+                var degraded = false
+                if observedRestoration, cb.status == .completed, ms > 0,
+                   observedEpoch == self.restorationEpoch {
+                    let before = self.restorationBudget.status
+                    self.restorationBudget = RestorationBudgetPolicy.observe(
+                        self.restorationBudget, totalGpuMs: ms,
+                        budgetMs: RenderView.restorationFrameBudgetMs)
+                    degraded = before != .degradedLocked
+                        && self.restorationBudget.status == .degradedLocked
+                }
                 self.lock.unlock()
+                if degraded {
+                    print("render: restoration degraded locked")
+                }
                 self.preRenderWake.signal()
             }
             self?.telemetryQueue.async { [weak self] in

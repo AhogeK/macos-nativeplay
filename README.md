@@ -34,7 +34,7 @@ Low latency and frame generation are intentionally not combinable. Frame generat
 - **Hardware decode.** VideoToolbox decodes 1080p60 HEVC from chiaki-ng: 8-bit `420v` for SDR, 10-bit `x420` PQ for HDR10.
 - **HDR through macOS.** PQ frames use `extendedLinearITUR_2020` and HDR10 EDR metadata. macOS owns tone mapping; the app does not apply a custom Rec.2020→sRGB rolloff.
 - **Clean output scaling.** The Clear shader converts YCbCr to RGB, then EWA Lanczos scales native 1080p into 1440p or 4K. RCAS sharpness is adjustable for non-native output.
-- **Restoration.** `Off` or `Classic`; Classic applies the existing edge-protected SDR deband. It is off for new profiles, migrates old `cleanup=true` to Classic, and is disabled for 10-bit HDR. Neural is reserved for Phase B.
+- **Restoration.** `Off` or `Classic`; Classic applies a luma-only 3×3 bilateral plus a grainless wide-tap deband that preserves strong edges and adds no pre-scale grain. It is off for new profiles, migrates old `cleanup=true` to Classic, and is bypassed for 10-bit HDR. Neural is hidden until Phase B.
 - **Real telemetry.** The HUD shows chip, source cadence, FPS, display Hz, GPU time, CPU, memory, frame time, Dec→Screen latency p50/p95, upscale label, HDR/SDR state, and frame-generation status. The window title and log add network rate, FEC, decode errors, callback timing, and queue fields.
 - **Offline research probe.** A separate `EnhancementProbe` executable experiments with FSRCNNX and temporal super-resolution. It is not part of the runtime app.
 
@@ -109,7 +109,7 @@ Press **S** or **⌘,** to open settings.
 | Row | Control |
 |---|---|
 | **Stream** | Read-only source cadence readout |
-| **Restoration** | `Off`, `Classic`, or disabled `Neural` |
+| **Restoration** | `Off` or `Classic`; Neural is hidden until Phase B |
 | **Mode** | `VSync 60`, `Low latency`, or `Frame generation 60→120` |
 | **Resolution** | `Native`, `1440p`, or `4K` |
 | **Sharpness** | RCAS sharpness, 0…1; hidden for `Native` |
@@ -126,6 +126,7 @@ Defaults: VSync, 4K output, sharpness 0.50, restoration off for new profiles, HU
 |---|---|
 | `S` / `⌘,` | Show or hide settings |
 | `D` | Toggle Restoration between `Off` and `Classic` |
+| `V` | Arm the next decoded frame dump |
 | `M` | Toggle microphone |
 | `⌃⌘F` | Toggle full screen |
 | `⌘Q` | Quit, unless `--on-quit`, `--seconds`, or a saved choice skips the prompt |
@@ -168,7 +169,7 @@ The log is at `~/Library/Logs/PS5Stream.log`. It prints a stats line every secon
 | No paired console | Pair the PS5 in chiaki-ng first. |
 | Remote Play already in use | Close the other session; the app retries while the console releases it. |
 | Stutter or blocky picture | Use Ethernet or lower `--bitrate`; check `lost`, decode errors, and emit gap in the title. |
-| Dark gradients show steps | Select Restoration `Classic`. The SDR source is 8-bit; HDR disables restoration. |
+| Dark gradients show steps | The 8-bit SDR source can band; Classic applies a grainless deband but does not add dither. HDR bypasses restoration. |
 | HDR looks wrong | Confirm the Mac display supports HDR and launch with `--hdr`. HDR tone mapping is handled by macOS. |
 | Frame generation unavailable | Use a ≥100 Hz display and select `Frame generation 60→120`; it is disabled in Low latency mode. |
 | Picture is letterboxed | Native 1080p and 16:9 content are aspect-fitted; non-16:9 windows show bars instead of stretching. |
