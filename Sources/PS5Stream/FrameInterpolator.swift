@@ -14,17 +14,20 @@ import QuartzCore
 /// decode thread.
 final class FrameInterpolator {
     struct Output {
+        let token: UInt64
         let interpolated: CVPixelBuffer
         let real: CVPixelBuffer
         let interpolatedPTS: CMTime
         let realPTS: CMTime
         let realReceivedAt: CFTimeInterval
+        let producedAt: CFTimeInterval
+        let format: Phase0TraceFormat
+        let fiMs: Double
         let isInterpolated: Bool
     }
 
     var onOutput: ((Output) -> Void)?
-    var onRealOnly: ((CVPixelBuffer, CMTime, CFTimeInterval) -> Void)?
-    var onTiming: ((Double) -> Void)?
+    var onRealOnly: ((CVPixelBuffer, CMTime, CFTimeInterval, UInt64) -> Void)?
 
     private let queue = DispatchQueue(label: "ps5stream.fi", qos: .userInitiated)
     private let lock = NSLock()
@@ -44,8 +47,11 @@ final class FrameInterpolator {
     private(set) var lastLatencyMs: Double = 0
 
     private var lastAttachmentLogAt: CFTimeInterval = 0
-    private var queuedFrame: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval, receivedAt: CFTimeInterval)?
-    private var queuedPrevious: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval)?
+    private var queuedFrame: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval,
+                              receivedAt: CFTimeInterval, token: UInt64,
+                              format: Phase0TraceFormat)?
+    private var queuedPrevious: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval,
+                                 token: UInt64)?
 
     private let width = 1920
     private let height = 1080
@@ -125,27 +131,32 @@ final class FrameInterpolator {
     /// Called from the decoder thread. Never waits for VideoToolbox; a busy interpolator falls
     /// back to the real frame so a long ANE call cannot add another source interval of latency.
     func submit(_ pixelBuffer: CVPixelBuffer, decodedAt: CFTimeInterval,
-                receivedAt: CFTimeInterval) {
+                receivedAt: CFTimeInterval, token: UInt64) {
         let pts = CMTime(seconds: decodedAt, preferredTimescale: 600)
+        let format: Phase0TraceFormat =
+            UInt32(CVPixelBufferGetPixelFormatType(pixelBuffer)) == FrameGenerationSource.tenBit420v
+            ? .hdrProxy : .sdr420v
         lock.lock()
         guard active, processor != nil, canAcceptLocked(pixelBuffer) else {
             lock.unlock()
-            onRealOnly?(pixelBuffer, pts, receivedAt)
+            onRealOnly?(pixelBuffer, pts, receivedAt, token)
             return
         }
         if busy {
             if let old = queuedFrame {
-                queuedPrevious = (old.buffer, old.pts, old.decodedAt)
+                queuedPrevious = (old.buffer, old.pts, old.decodedAt, old.token)
                 previousBuffer = old.buffer
                 previousPTS = old.pts
                 lastDecodeAt = old.decodedAt
-                queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt)
+                queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt, token, format)
+                let oldReceivedAt = old.receivedAt
+                let oldToken = old.token
                 lock.unlock()
                 // Renderer expands this real frame to every display beat it owes.
-                onRealOnly?(old.buffer, old.pts, old.receivedAt)
+                onRealOnly?(old.buffer, old.pts, oldReceivedAt, oldToken)
                 return
             }
-            queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt)
+            queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt, token, format)
             lock.unlock()
             return
         }
@@ -155,7 +166,8 @@ final class FrameInterpolator {
 
         queue.async { [weak self] in
             self?.process(pixelBuffer, pts: pts, decodedAt: decodedAt,
-                          receivedAt: receivedAt, generation: generation)
+                          receivedAt: receivedAt, token: token, format: format,
+                          generation: generation)
         }
     }
 
@@ -203,6 +215,7 @@ final class FrameInterpolator {
 
     private func process(_ pixelBuffer: CVPixelBuffer, pts: CMTime,
                          decodedAt: CFTimeInterval, receivedAt: CFTimeInterval,
+                         token: UInt64, format: Phase0TraceFormat,
                          generation: Int) {
         lock.lock()
         let isCurrent = active && generation == self.generation
@@ -227,7 +240,7 @@ final class FrameInterpolator {
             lastDecodeAt = decodedAt
             self.staticBypass = false
             lock.unlock()
-            onRealOnly?(pixelBuffer, pts, receivedAt)
+            onRealOnly?(pixelBuffer, pts, receivedAt, token)
             finish(generation: generation)
             return
         }
@@ -249,7 +262,7 @@ final class FrameInterpolator {
             self.previousPTS = pts
             lastDecodeAt = decodedAt
             lock.unlock()
-            onRealOnly?(pixelBuffer, pts, receivedAt)
+            onRealOnly?(pixelBuffer, pts, receivedAt, token)
             finish(generation: generation)
             return
         }
@@ -262,7 +275,7 @@ final class FrameInterpolator {
 
 
         guard let destination = destinationBuffer() else {
-            onRealOnly?(pixelBuffer, pts, receivedAt)
+            onRealOnly?(pixelBuffer, pts, receivedAt, token)
             finish(generation: generation)
             return
         }
@@ -281,7 +294,7 @@ final class FrameInterpolator {
                 interpolationPhase: [0.5],
                 destinationFrames: [destinationFrame]),
               let processor = currentProcessor() else {
-            onRealOnly?(pixelBuffer, pts, receivedAt)
+            onRealOnly?(pixelBuffer, pts, receivedAt, token)
             finish(generation: generation)
             return
         }
@@ -289,12 +302,12 @@ final class FrameInterpolator {
         let started = CFAbsoluteTimeGetCurrent()
         processor.process(parameters: parameters) { [weak self] _, error in
             guard let self else { return }
+            let completedAt = CACurrentMediaTime()
             let ms = (CFAbsoluteTimeGetCurrent() - started) * 1000
             self.lock.lock()
             self.lastLatencyMs = ms
             let stillCurrent = self.active && generation == self.generation
             self.lock.unlock()
-            self.onTiming?(ms)
             if error == nil, stillCurrent {
                 var interpolated = destination
                 var attachmentSource = sourceForCompare
@@ -311,7 +324,7 @@ final class FrameInterpolator {
                 }
                 if upshiftFailed {
                     self.copyAttachments(from: sourceForCompare, to: destination)
-                    self.onRealOnly?(pixelBuffer, pts, receivedAt)
+                    self.onRealOnly?(pixelBuffer, pts, receivedAt, token)
                 } else {
                     self.copyAttachments(from: attachmentSource, to: interpolated)
                     let attachmentsValid = self.colorAttachmentsMatch(attachmentSource, interpolated)
@@ -326,16 +339,18 @@ final class FrameInterpolator {
                                      ms, sad, attachmentsValid ? "ok" : "mismatch", isHDRSource ? 1 : 0))
                     }
                     if attachmentsValid {
-                        self.onOutput?(Output(interpolated: interpolated, real: pixelBuffer,
-                                              interpolatedPTS: destinationPTS, realPTS: pts,
-                                              realReceivedAt: receivedAt, isInterpolated: true))
+                        self.onOutput?(Output(
+                            token: token, interpolated: interpolated, real: pixelBuffer,
+                            interpolatedPTS: destinationPTS, realPTS: pts,
+                            realReceivedAt: receivedAt, producedAt: completedAt,
+                            format: format, fiMs: ms, isInterpolated: true))
                     } else {
-                        self.onRealOnly?(pixelBuffer, pts, receivedAt)
+                        self.onRealOnly?(pixelBuffer, pts, receivedAt, token)
                     }
                 }
             } else {
                 if let error { print("fi: process failed: \(error)") }
-                self.onRealOnly?(pixelBuffer, pts, receivedAt)
+                self.onRealOnly?(pixelBuffer, pts, receivedAt, token)
             }
             self.finish(generation: generation)
         }
@@ -348,7 +363,8 @@ final class FrameInterpolator {
     }
 
     private func finish(generation: Int) {
-        var next: (CVPixelBuffer, CMTime, CFTimeInterval, CFTimeInterval)?
+        var next: (CVPixelBuffer, CMTime, CFTimeInterval, CFTimeInterval, UInt64,
+                   Phase0TraceFormat)?
         var previousToAdapt: CVPixelBuffer?
         lock.lock()
         if generation == self.generation {
@@ -380,7 +396,8 @@ final class FrameInterpolator {
         if let next {
             queue.async { [weak self] in
                 self?.process(next.0, pts: next.1, decodedAt: next.2,
-                              receivedAt: next.3, generation: generation)
+                              receivedAt: next.3, token: next.4,
+                              format: next.5, generation: generation)
             }
         }
     }

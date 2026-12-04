@@ -81,6 +81,7 @@ private struct DecodeJob {
     let framesLost: Int32
     let recovered: Bool
     let receivedAt: CFTimeInterval
+    var enqueuedAt: CFTimeInterval = 0
 }
 
 /// Serial decode inbox. The chiaki callback only copies bytes into this bounded queue; the
@@ -112,6 +113,8 @@ private final class DecodeInbox {
     func enqueue(_ job: DecodeJob) {
         condition.lock()
         guard !stopped else { condition.unlock(); return }
+        var job = job
+        job.enqueuedAt = CACurrentMediaTime()
         // A compressed H.265 access unit cannot be dropped in the middle of a GOP: the reference
         // chain breaks and every later frame fails until a new IDR arrives. So the unit that just
         // arrived is the one that goes, and the console is asked for a keyframe.
@@ -128,6 +131,7 @@ private final class DecodeInbox {
                 return
             }
             dropped += overflow.dropped
+            condition.broadcast()
             condition.unlock()
             onNeedsKeyframe?()
             return
@@ -429,7 +433,8 @@ final class StreamClient {
                         let started = DispatchTime.now().uptimeNanoseconds
                         let data = buf.map { Data(UnsafeBufferPointer(start: $0, count: size)) } ?? Data()
                         me.decodeInbox.enqueue(DecodeJob(
-                            data: data, framesLost: lost, recovered: recovered, receivedAt: receivedAt))
+                            data: data, framesLost: lost, recovered: recovered,
+                            receivedAt: receivedAt))
                         me.metricsLock.lock()
                         me._videoCallbacks += 1
                         me._bytesReceived += size
@@ -576,6 +581,8 @@ final class StreamClient {
         if job.recovered, job.framesLost == 0 {
             metricsLock.lock(); _recoveredOnly += 1; metricsLock.unlock()
         }
+        let dequeuedAt = CACurrentMediaTime()
+        Stage0Trace.shared.decodeInboxWait(max(0, (dequeuedAt - job.enqueuedAt) * 1000))
         let ok = job.data.withUnsafeBytes {
             decoder.decode($0.bindMemory(to: UInt8.self), receivedAt: job.receivedAt)
         }

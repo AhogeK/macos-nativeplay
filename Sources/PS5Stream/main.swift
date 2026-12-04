@@ -295,9 +295,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             self.input.key(code, down: down)
         }
-        input.onChange = { [weak self] state in
+        input.onChange = { [weak self] state, eventAt in
             guard let self else { return }
             let started = CACurrentMediaTime()
+            Stage0Trace.shared.inputEventToSend(max(0, (started - eventAt) * 1000))
             self.client.send(state)
             Stage0Trace.shared.inputSend((CACurrentMediaTime() - started) * 1000)
         }

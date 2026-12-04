@@ -223,6 +223,7 @@ final class RenderView: NSView {
     /// Hard caps for native resources that are otherwise released by callbacks. If the
     /// compositor stops completing, no new work is admitted until a callback catches up.
     private var preRenderInFlight = 0
+    private var renderInFlight = 0
     private var presentInFlight = 0
     private var lastTextureCacheFlush: CFTimeInterval = 0
     private var gpuMsSum = 0.0
@@ -316,14 +317,27 @@ final class RenderView: NSView {
         defaults.set(streamMode.lowLatency, forKey: "lowLatency")
         defaults.set(streamMode.frameGeneration, forKey: "frameGeneration")
         frameInterpolator.onOutput = { [weak self] output in
-            self?.enqueueInterpolated(output)
+            guard let self else { return }
+            self.lock.lock()
+            let timing = FrameInterpolationTiming(
+                ms: output.fiMs, format: output.format,
+                preRenderInFlight: self.preRenderInFlight,
+                renderInFlight: self.renderInFlight,
+                presentInFlight: self.presentInFlight)
+            self.lock.unlock()
+            Stage0Trace.shared.fiTiming(timing)
+            Stage0Trace.shared.fiPairEnqueue(
+                max(0, (CACurrentMediaTime() - output.producedAt) * 1000))
+            self.enqueueInterpolated(output, timing: timing)
         }
-        frameInterpolator.onRealOnly = { [weak self] pixelBuffer, pts, receivedAt in
+        frameInterpolator.onRealOnly = { [weak self] pixelBuffer, pts, receivedAt, token in
             guard let self else { return }
             self.lock.lock()
             let generationActive = self.isFrameGenerationActive
+            let hdr = self.hdrActive
             self.lock.unlock()
-            let trace = FrameTrace(receivedAt: receivedAt, decodedAt: pts.seconds)
+            let trace = FrameTrace(token: token, format: hdr ? .hdrProxy : .sdr420v,
+                                   receivedAt: receivedAt, decodedAt: pts.seconds)
             let count = FrameGenerationPlan.realOnlyOutputCount(
                 frameGenerationActive: generationActive)
             for _ in 0..<count {
@@ -540,9 +554,9 @@ final class RenderView: NSView {
                         self.releaseSlot(slot)
                         return
                     }
-                    var frame = self.pending.removeFirst()
+                    let frame = self.pending.removeFirst()
                     self.lock.unlock()
-                    frame.emittedAt = CACurrentMediaTime()
+                    frame.trace.markPreRenderDequeued(CACurrentMediaTime())
                     if let readyFrame = self.preRender(frame: frame, slot: slot, out: out, resolution: resolution) {
                         self.lock.lock()
                         guard generation == self.settingsGeneration else {
@@ -1145,36 +1159,50 @@ final class RenderView: NSView {
                 receivedAt: CFTimeInterval = 0, frameToken: UInt64 = 0) {
         // Stage 0: one-shot decoded-plane dump, armed by V or --dump-frame.
         FrameDump.captureIfArmed(pixelBuffer, token: frameToken)
-        let trace = FrameTrace(receivedAt: receivedAt > 0 ? receivedAt : decodeAt,
-                               decodedAt: decodeAt)
-        Stage0Trace.shared.received(trace.receivedAt)
         lock.lock()
+        let hdr = hdrActive
         let useInterpolation = isFrameGenerationActive
         lock.unlock()
+        let trace = FrameTrace(token: frameToken, format: hdr ? .hdrProxy : .sdr420v,
+                               receivedAt: receivedAt > 0 ? receivedAt : decodeAt,
+                               decodedAt: decodeAt)
+        Stage0Trace.shared.received(trace.receivedAt)
         if useInterpolation, frameInterpolator.canAccept(pixelBuffer) {
             frameInterpolator.submit(pixelBuffer, decodedAt: decodeAt,
-                                     receivedAt: receivedAt > 0 ? receivedAt : decodeAt)
+                                     receivedAt: receivedAt > 0 ? receivedAt : decodeAt,
+                                     token: frameToken)
             return
         }
         enqueue(pixelBuffer, decodeAt: decodeAt, trace: trace, isInterpolated: false)
     }
 
-    private func enqueueInterpolated(_ output: FrameInterpolator.Output) {
+    private func enqueueInterpolated(_ output: FrameInterpolator.Output,
+                                     timing: FrameInterpolationTiming) {
         let receivedAt = output.realReceivedAt
-        let interpolatedTrace = FrameTrace(receivedAt: receivedAt,
-                                           decodedAt: output.interpolatedPTS.seconds)
+        let interpolatedTrace = FrameTrace(
+            token: output.token, kind: .generated, format: output.format,
+            receivedAt: receivedAt, decodedAt: output.interpolatedPTS.seconds)
+        interpolatedTrace.markInterpolation(timing)
         enqueue(output.interpolated, decodeAt: output.interpolatedPTS.seconds,
                 trace: interpolatedTrace, isInterpolated: output.isInterpolated)
-        let realTrace = FrameTrace(receivedAt: receivedAt, decodedAt: output.realPTS.seconds)
-        enqueue(output.real, decodeAt: output.realPTS.seconds, trace: realTrace, isInterpolated: false)
+        let realTrace = FrameTrace(token: output.token, format: output.format,
+                                   receivedAt: receivedAt, decodedAt: output.realPTS.seconds)
+        realTrace.markInterpolation(timing)
+        enqueue(output.real, decodeAt: output.realPTS.seconds, trace: realTrace,
+                isInterpolated: false)
     }
 
     private func enqueue(_ pixelBuffer: CVPixelBuffer, decodeAt: CFTimeInterval, trace: FrameTrace,
                          isInterpolated: Bool) {
         let now = CACurrentMediaTime()
-        trace.markEnqueued(now)
         lock.lock()
-        if renderingPaused { lock.unlock(); return }
+        guard !renderingPaused else { lock.unlock(); return }
+        let pendingDepth = pending.count
+        let readyDepth = ready.count
+        let preDepth = preRenderInFlight
+        let presentDepth = presentInFlight
+        trace.markEnqueued(now, pending: pendingDepth, ready: readyDepth,
+                           preRenderInFlight: preDepth, presentInFlight: presentDepth)
         lastWatchdogDecodeAt = decodeAt
         lastWatchdogEmitAt = now
         if frameGapSince > 0 {
@@ -1613,10 +1641,12 @@ final class RenderView: NSView {
     }
 
     private func presentReady(_ ready: ReadyFrame, drawable: CAMetalDrawable) -> Bool {
+        lock.lock(); renderInFlight += 1; lock.unlock()
         if ready.resolution == .native,
            drawable.texture.width != ready.out.width || drawable.texture.height != ready.out.height {
             releaseSlot(ready.slot)
             finishPresentReservation()
+            lock.lock(); renderInFlight = max(0, renderInFlight - 1); lock.unlock()
             return false
         }
         guard let cb = queue.makeCommandBuffer() else {
@@ -1625,6 +1655,7 @@ final class RenderView: NSView {
             lock.unlock()
             releaseSlot(ready.slot)
             finishPresentReservation()
+            lock.lock(); renderInFlight = max(0, renderInFlight - 1); lock.unlock()
             return false
         }
         let pass = MTLRenderPassDescriptor()
@@ -1638,6 +1669,7 @@ final class RenderView: NSView {
             lock.unlock()
             releaseSlot(ready.slot)
             finishPresentReservation()
+            lock.lock(); renderInFlight = max(0, renderInFlight - 1); lock.unlock()
             return false
         }
         let dstW = drawable.texture.width, dstH = drawable.texture.height
@@ -1707,7 +1739,7 @@ final class RenderView: NSView {
                     self.presTimeZeroFallbacks += 1
                     Stage0Trace.shared.presentFallback()
                 }
-                if self.lastPresentSampleAt > 0 {
+                if !fallback, self.lastPresentSampleAt > 0 {
                     let gap = (at - self.lastPresentSampleAt) * 1000
                     if gap > 25 {
                         Stage0Trace.shared.event(String(format: "present gap %.1f ms", gap))
@@ -1726,7 +1758,7 @@ final class RenderView: NSView {
                         if gap < squeezeThresholdMs { self.squeezedPresents += 1 }
                     }
                 }
-                self.lastPresentSampleAt = at
+                if !fallback { self.lastPresentSampleAt = at }
                 self.lock.unlock()
             }
         }
@@ -1740,6 +1772,7 @@ final class RenderView: NSView {
                 self.lastCBStatus = String(describing: cb.status)
                 self.cbCompleted += 1
                 self.presentInFlight = max(0, self.presentInFlight - 1)
+                self.renderInFlight = max(0, self.renderInFlight - 1)
                 let low = self.lowLatency
                 if cb.status != .completed { self.cbStatusErrors += 1 }
                 self.lastCBError = cb.error.map { String(describing: $0) } ?? "none"
@@ -1842,7 +1875,11 @@ final class RenderView: NSView {
         lock.lock()
         let got = received, skipped = dropped, peak = queuePeak
         let realAge = percentilePair(realAgeSamples)
-        let presentGap = percentilePair(presentGapSamples)
+        let presentGapPercentiles = Phase0Percentiles(presentGapSamples)
+        let presentGap = presentGapSamples.isEmpty
+            ? "—"
+            : String(format: "%.1f/%.1f/%.1f", presentGapPercentiles.p10,
+                     presentGapPercentiles.p50, presentGapPercentiles.p95)
         let squeezed = squeezedPresents
         received = 0
         dropped = 0
@@ -1871,6 +1908,9 @@ final class RenderView: NSView {
         let pacerHoldDelta = pacerHoldNow - lastPacerHoldSample
         lastPacerHoldSample = pacerHoldNow
         let gpuAverage = gpuMsSum / Double(max(presented, 1))
+        Stage0Trace.shared.configure(
+            mode: modeName + (frameGenActive ? "+fg" : ""),
+            format: hdrActive ? .hdrProxy : .sdr420v)
         let graph = hudFrameTimes
         lock.unlock()
         var line = clock + " " + mode + " | " + String(
@@ -1878,7 +1918,7 @@ final class RenderView: NSView {
             src.0, src.1, out.0, out.1,
             Double(got) / dt, shownFPS, skipped, gpuAverage, p50, p95, peak)
         // Present-to-present spacing is the picture's own cadence.
-        line += String(format: " | real age %@ ms | present gap %@ ms, squeeze %d", realAge, presentGap, squeezed)
+        line += String(format: " | real age %@ ms | present gap p10/p50/p95 %@ ms, squeeze %d", realAge, presentGap, squeezed)
         line += String(format: " | no_pend %d, throttle %d",
                        noPendingNow - lastNoPendingSample, throttleNow - lastThrottleSample)
         lastNoPendingSample = noPendingNow
