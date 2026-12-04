@@ -90,6 +90,18 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
   level (fallback Medium). Rebuilt UI and full Swift suite verified; committed in `f62edd7`.
 - Added staged-path guard and local pre-commit hook to reject mixed AI/public commits. Synced the
   clean public tree to `master` in `3b1646d`; left the already-pushed mixed `f62edd7` unrewritten.
+- Completed deep research on optional AI perceptual enhancement: audited 55 sources, ran local
+  MPSGraph timing on M2 Max, and approved only an offline 1:1 A/B proof before any runtime work.
+- Approved revised Gate A and targeted 1x photoreal weight search for AI perceptual enhancement.
+  Full 1080p I/O graph, MPSGraph vs Core ML compute plans, 300-frame p50/p95; no training or runtime
+  code yet. Gate B now separates static MAD from flow-warped motion stability.
+- Gate A full-graph benchmark complete: MPSGraph passes at 5x24 and 6x24; Core ML fails all rows.
+  Photoreal 1x weight search found GameSmooth 24x8 as the only clean runtime-shape candidate, but it
+  misses strict p50 by 0.562 ms and has a TAA-domain caveat awaiting user decision.
+- AI perceptual Gate A and Step 1 archived at
+  `.omp/report/2026-12-04/ai-perceptual/gate-a-step1.md`. Heavy photoreal SPAN and RealPLKSR probes
+  found no visible quality ceiling over Classic+CAS; MPSGraph timing passed only at 5x24/6x24.
+  No LPIPS/PatchGAN training or runtime AI option was started.
 
 ## Planned versions
 

@@ -34,6 +34,8 @@ This is the authority for report archives. Raw reports are evidence, not active 
   Metal stays 1:1; a system composite scale remains on HiDPI windows, no app-side bilinear pass.
 - [2026-12-04 Native temporal probe](2026-12-04/restoration-b/native-temporal-probe.md) —
   motion-aligned luma fusion was stable but softer than Classic+CAS; hard STOP.
+- [2026-12-04 AI perceptual Gate A and Step 1](2026-12-04/ai-perceptual/gate-a-step1.md) —
+  compute boundary, weight search, heavy 1x probe, and STOP before perceptual training.
 
 ## Archived clusters
 

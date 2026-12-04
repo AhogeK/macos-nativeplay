@@ -121,3 +121,26 @@ README and the settings note use the same level names and keyboard behavior.
 `f62edd7` mixed AI-only and public paths, which blocks direct cherry-pick to `master`. A staged-path
 guard and local pre-commit hook now fail any mixed commit. Repair the history and sync public
 changes only; keep AI reports, plans, scripts, and memory on `develop`.
+
+## 2026-12-04 · Approve revised Gate A only
+
+The AI perceptual path may proceed only through Gate A: full 1920x1080 graph timing on MPSGraph and
+Core ML, plus a bounded photoreal 1x weight search. A heavy photoreal model is an offline ceiling
+probe only. L1 + LPIPS + PatchGAN training, runtime wiring, and app code are not approved. Gate B
+drops raw motion MAD <= 1.05; static MAD stays hard, and motion uses flow-warped MAD plus 60 fps
+visual boiling arbitration.
+
+## 2026-12-04 · Gate A result
+
+Full 1080p Gate A is complete. MPSGraph GPU passes at 5x24 and 6x24; Core ML passes none. The only
+clean photoreal/game 1x runtime-shape weight is GameSmooth 24x8, but its measured shape misses the
+strict p50 threshold and its training domain is anti-alias clean-up rather than TAA/compressed PS5
+restoration. Gate B and any training remain separate decisions.
+
+## 2026-12-04 · Stop before perceptual training
+
+The heavy photoreal 1x ceiling probe is complete. Neither `1x-SuperScale_SPAN` nor
+`1xDeH264_realplksr` gives a clean visible improvement over `Classic+CAS` on four real PS5 heldout
+clips, and `DeH264` has the worst coarse motion MAD. Combined with Gate A, MPSGraph only passes at
+5x24/6x24 and Core ML fails. Do not start `5x24` LPIPS/PatchGAN training, do not relax the p50 gate
+for GameSmooth, and do not add an AI runtime option or Metal kernel from this evidence.

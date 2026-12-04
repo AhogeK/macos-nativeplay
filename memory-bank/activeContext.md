@@ -2,16 +2,10 @@
 
 ## Previous task (2026-12-02)
 
-The Unit 1 busy-VT fallback and SDR 720p interpolation experiments were rejected and reverted
-to HEAD `25d058c`. The 720p path produced green flicker and still capped at 90 fps.
-
-The restored 1080p baseline was verified by the user and by the log at 13:12:53–13:13:27:
-`fi: session started 1920x1080`, `in 120 fps, shown 120 fps`, `no_pend 0`, with
-`fi: interpolated 15–27 ms` samples. Do not reintroduce the 720p scaler or the Unit 1 fallback
-without a new measured contract.
-
-The experiment patch is preserved at
-`.omp/report/2026-12-02/rollback/720p-unit1.patch`. Plans are marked rejected:
+Unit 1 busy-VT fallback and SDR 720p interpolation were rejected and reverted to `25d058c`:
+green flicker, 90 fps cap. The restored 1080p baseline logged `1920x1080`, `in/shown 120 fps`,
+`no_pend 0`, interpolation 15–27 ms. Do not reintroduce either path without a new measured contract.
+Patch and rejected plans: `.omp/report/2026-12-02/rollback/720p-unit1.patch`,
 `.omp/plans/sdr-frame-generation-jitter.md`, `.omp/plans/sdr-fps-regression.md`.
 
 ## Current task: 1080p restoration
@@ -178,3 +172,28 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - Explicit CAS was committed in `f62edd7`; that public commit mixed AI-only and public paths.
   Its public tree was synced to `master` in clean commit `3b1646d`. Local guard `25382cd` and
   policy docs `211ff2d` now reject mixed staged commits. The published mixed commit was not rewritten.
+- Deep research on AI perceptual enhancement completed at
+  `.omp/research/20261204-1322-ai-perceptual-enhancement/report.md`. Ruling: conditional GO for
+  offline proof only; no runtime implementation yet. Veyra claims were partly wrong: community NR
+  is not certified DLSS 5, RTX20 is unverified rather than fatal, and 118M is NVIDIA's model size,
+  not a proven Veyra payload. Local MPSGraph fp16 conv at 960x540 measured 2.864 ms (5x24) and
+  5.645 ms (8x32); 8x48 measured 15.105 ms. No general photoreal 1x checkpoint was established.
+- User approved the revised Gate A only: full 1920x1080 I/O graph timing on MPSGraph GPU and Core
+  ML, plus a bounded search for photoreal 1x Compact/SPAN/Real-ESRGAN weights. 300 steady frames,
+  full graph p50 <= 6 ms / p95 <= 8 ms. Heavy photoreal weights are offline ceiling probes only.
+- Gate B raw motion MAD <= 1.05 was withdrawn: static HUD/dark MAD stays <= 1.05, while motion uses
+  flow-warped temporal MAD plus 60 fps visual boiling arbitration. C1 perceptual/PatchGAN training
+  remains unapproved until Gate A and the weight search return.
+- Gate A completed: full 1080p graph MPSGraph p50/p95 PASS only at 5x24 (5.410/6.047 ms) and 6x24
+  (5.980/6.623 ms). Candidate photoreal 1x GameSmooth shape 8x24 measured 6.562/7.657 ms, missing
+  strict p50 by 0.562 ms. Core ML never passed; best 8x24 ANE was 9.163/11.002 ms. Native compute plan
+  shows ANE placement for 8x24 but the CVPixelBuffer path is still too slow.
+  No CoreML artifacts found. Gate B/training remain unapproved.
+- Gate A decision after review: GameSmooth exception refused because its Compact 24x8 runtime shape
+  and anti-alias domain do not match PS5 TAA/HEVC softening. User approved the heavy photoreal 1x
+  offline ceiling probe instead: SuperScale SPAN and 1xDeH264_realplksr, no runtime code/training.
+- Gate A and Step 1 are archived at
+  `.omp/report/2026-12-04/ai-perceptual/gate-a-step1.md`; raw evidence stays in ignored research.
+  Probe RGB conversion matches the existing Off luma with MAE 0.000886. Neither weight shows a clean
+  visible advantage over Classic+CAS; DeH264 only adds edge weight and motion temporal MAD is worse.
+  No Step 2 training justified.
