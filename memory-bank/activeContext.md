@@ -175,6 +175,6 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   transient bypass. Settings displays a permanent `CAS` popup plus Native Classic SDR scope note;
   `C` toggles Off to the last non-zero level, falling back to Medium. README and settings agree.
   Rebuilt app AX showed `CAS Medium` and `Native Classic SDR CAS Medium · C disables`.
-- Explicit CAS verification: focused policy/migration/resolution tests passed before the full
-- Explicit CAS was committed in `f62edd7`; the commit mixed AI-only and public paths. A local guard
-  now rejects that combination. Public tree sync to `master` and history repair are in progress.
+- Explicit CAS was committed in `f62edd7`; that public commit mixed AI-only and public paths.
+  Its public tree was synced to `master` in clean commit `3b1646d`. Local guard `25382cd` and
+  policy docs `211ff2d` now reject mixed staged commits. The published mixed commit was not rewritten.

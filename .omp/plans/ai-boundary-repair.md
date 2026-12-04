@@ -1,6 +1,6 @@
 # Plan: Repair mixed commit and sync public tree
 
-Date: 2026-12-04 · Status: in-progress
+Date: 2026-12-04 · Status: completed with history-rewrite exception
 
 ## Objective
 
@@ -34,6 +34,17 @@ paths.
 5. Verify `master` has no AI-only paths and its public tree equals final `develop`.
 6. Push `develop` and `master` with force-with-lease only on `develop`.
 7. Update memory and report, clear todo.
+
+## Execution outcome
+
+- `f62edd7` remains in `develop` history. Rewriting that already-pushed commit was intentionally not
+  performed: the mixed commit is already public, and the only safe repair was to sync its public
+  content to `master` without force-pushing history.
+- `25382cd` added the staged-path guard and hook; `211ff2d` recorded the policy in AI-only files.
+- `master` received one clean public commit, `3b1646d`, whose tree matches `develop` for
+  `README.md`, `Sources/`, `Tests/`, and `.github/`.
+- The mixed-commit criterion remains unmet for old history; the enforced hook prevents recurrence.
+  Do not rewrite `f62edd7` without a separate, explicit user decision.
 
 ## Success criteria
 
