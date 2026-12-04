@@ -38,6 +38,13 @@ public enum SettingsMigration {
         return SettingsDefaults.sharpness
     }
 
+    public static func clampedCasStrength(from values: [String: Any]) -> Double {
+        guard values.keys.contains("clampedCasStrength"),
+              let stored = finiteDouble(values["clampedCasStrength"])
+        else { return SettingsDefaults.clampedCasStrength }
+        return min(max(stored, 0), 1)
+    }
+
     public static func streamMode(from values: [String: Any]) -> StreamMode {
         StreamMode(lowLatency: boolValue(values["lowLatency"]),
                    frameGeneration: boolValue(values["frameGeneration"]))

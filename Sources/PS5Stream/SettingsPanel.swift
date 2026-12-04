@@ -26,6 +26,9 @@ final class SettingsPanel: NSVisualEffectView {
     private let outputResolution = NSPopUpButton(frame: .zero, pullsDown: false)
     private let sharpness = NSSlider(value: 0.50, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let sharpnessNote = NSTextField(labelWithString: "")
+    private let casStrength = NSSlider(value: 0.5, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private let casStrengthNote = NSTextField(labelWithString: "")
+    private var casStrengthRow: NSView?
     private let reset = NSButton(title: "Reset to defaults", target: nil, action: nil)
     private var sharpnessRow: NSView?
     private var trackingMenus = Set<ObjectIdentifier>()
@@ -67,7 +70,7 @@ final class SettingsPanel: NSVisualEffectView {
         let header = NSStackView(views: [title, hint, NSView(), close])
         header.alignment = .firstBaseline
 
-        for note in [hudNote, volumeNote, vibrationNote, modeNote, sharpnessNote] {
+        for note in [hudNote, volumeNote, vibrationNote, modeNote, sharpnessNote, casStrengthNote] {
             note.font = .systemFont(ofSize: 11)
             note.textColor = .secondaryLabelColor
             note.maximumNumberOfLines = 2
@@ -90,6 +93,10 @@ final class SettingsPanel: NSVisualEffectView {
         sharpness.target = self
         sharpness.action = #selector(sharpnessChanged)
         sharpness.isContinuous = true
+        casStrength.target = self
+        casStrength.action = #selector(casStrengthChanged)
+        casStrength.isContinuous = true
+        casStrength.widthAnchor.constraint(equalToConstant: 200).isActive = true
         sharpness.widthAnchor.constraint(equalToConstant: 200).isActive = true
 
         reset.bezelStyle = .rounded
@@ -132,6 +139,8 @@ final class SettingsPanel: NSVisualEffectView {
 
         let sharpnessRow = row("Sharpness", sharpness, sharpnessNote)
         self.sharpnessRow = sharpnessRow
+        let casStrengthRow = row("Crispness", casStrength, casStrengthNote)
+        self.casStrengthRow = casStrengthRow
         let stack = NSStackView(views: [
             header,
             row("Stream", stream),
@@ -139,6 +148,7 @@ final class SettingsPanel: NSVisualEffectView {
             row("Mode", mode, modeNote),
             row("Resolution", outputResolution),
             sharpnessRow,
+            casStrengthRow,
             row("Monitor", hud, hudOpacity, hudNote),
             row("Audio", volume, volumeNote, mic),
             row("Controller", vibration, vibrationNote),
@@ -182,6 +192,10 @@ final class SettingsPanel: NSVisualEffectView {
         sharpness.floatValue = Float(v.sharpness)
         sharpnessRow?.isHidden = v.outputResolution == .native
         sharpnessNote.stringValue = String(format: "Luma RCAS %.2f · Clear", v.sharpness)
+        casStrength.floatValue = Float(v.clampedCasStrength)
+        let casVisible = v.outputResolution == .native && v.restorationMode == .classic
+        casStrengthRow?.isHidden = !casVisible
+        casStrengthNote.stringValue = v.clampedCasNote
 
         let level = audioVolume?() ?? 1
         volume.floatValue = level
@@ -223,6 +237,11 @@ final class SettingsPanel: NSVisualEffectView {
     @objc private func sharpnessChanged() {
         renderView?.setSharpness(Double(sharpness.floatValue))
         sharpnessNote.stringValue = String(format: "Luma RCAS %.2f · Clear", sharpness.floatValue)
+    }
+
+    @objc private func casStrengthChanged() {
+        renderView?.setClampedCasStrength(Double(casStrength.floatValue))
+        casStrengthNote.stringValue = renderView?.clampedCasNote ?? ""
     }
 
     @objc private func resetToDefaults() {

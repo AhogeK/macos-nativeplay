@@ -13,7 +13,7 @@ import QuartzCore
 import MetalFX
 import Darwin
 
-private let shaderSource = renderShaderSource + clearShaderSource
+private let shaderSource = renderShaderSource + clearShaderSource + clampedCasShaderSource
 
 private struct Uniforms {
     var m: simd_float3x3
@@ -34,6 +34,10 @@ private struct ClearUniforms {
 }
 private struct ClearScaleUniforms {
     var hdr: Float
+}
+
+private struct ClampedCasUniforms {
+    var strength: Float
 }
 
 
@@ -58,10 +62,12 @@ final class RenderView: NSView {
     private lazy var queue = device.makeCommandQueue()!
     private let metalLayer = CAMetalLayer()
     private var presentTexture: MTLTexture?
+    private var casTexture: MTLTexture?
     private var textureCache: CVMetalTextureCache!
     private var fitPipeline: MTLRenderPipelineState!
     private var fitPipelineHDR: MTLRenderPipelineState!
     private var clearPipeline: MTLRenderPipelineState!
+    private var clampedCasPipeline: MTLRenderPipelineState!
     private var ewaSDRPipeline: MTLRenderPipelineState!
     private var ewaPipeline: MTLRenderPipelineState!
     private var copyPipeline: MTLRenderPipelineState!
@@ -71,6 +77,22 @@ final class RenderView: NSView {
     private static let initialSettings = UserDefaults.standard.dictionaryRepresentation()
     private(set) var outputResolution = SettingsMigration.outputResolution(from: initialSettings)
     private(set) var sharpness = SettingsMigration.sharpness(from: initialSettings)
+    private var casState = ClampedCasState()
+    var clampedCasStrength: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return casState.storedStrength
+    }
+    var clampedCasBypassed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return casState.temporaryBypass
+    }
+    var clampedCasNote: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return casState.note
+    }
     private var settingsGeneration = 0
     private var displayLink: CADisplayLink?
     private var activity: NSObjectProtocol?
@@ -284,6 +306,8 @@ final class RenderView: NSView {
 
     override init(frame: NSRect) {
         readyPool = ReadyTexturePool(device: device, capacity: 3)
+        casState = ClampedCasState(storedStrength: SettingsMigration.clampedCasStrength(
+            from: UserDefaults.standard.dictionaryRepresentation()))
         super.init(frame: frame)
         let defaults = UserDefaults.standard
         defaults.set(outputResolution.rawValue, forKey: "outputResolution")
@@ -347,6 +371,11 @@ final class RenderView: NSView {
         clpd.fragmentFunction = lib.makeFunction(name: "clearfrag")
         clpd.colorAttachments[0].pixelFormat = .rgba16Float
         clearPipeline = try! device.makeRenderPipelineState(descriptor: clpd)
+        let caspd = MTLRenderPipelineDescriptor()
+        caspd.vertexFunction = lib.makeFunction(name: "vmain")
+        caspd.fragmentFunction = lib.makeFunction(name: "clampedCasFrag")
+        caspd.colorAttachments[0].pixelFormat = .rgba16Float
+        clampedCasPipeline = try! device.makeRenderPipelineState(descriptor: caspd)
         let ewpd = MTLRenderPipelineDescriptor()
         ewpd.vertexFunction = lib.makeFunction(name: "vmain")
         ewpd.fragmentFunction = lib.makeFunction(name: "ewaLanczos")
@@ -692,11 +721,36 @@ final class RenderView: NSView {
         onSettingsChanged?()
     }
 
+    /// Persist the slider value. Any slider interaction clears the transient C-key bypass.
+    func setClampedCasStrength(_ value: Double) {
+        lock.lock()
+        let before = casState
+        casState.setStoredStrength(value)
+        let changed = before != casState
+        let stored = casState.storedStrength
+        lock.unlock()
+        guard changed else { return }
+        UserDefaults.standard.set(stored, forKey: "clampedCasStrength")
+        print(String(format: "render: CAS strength %.2f", stored))
+        onSettingsChanged?()
+    }
+
+    /// C-key A/B bypass: effective strength toggles to zero without touching the persisted value.
+    func toggleClampedCasBypass() {
+        lock.lock()
+        casState.toggleBypass()
+        let bypassed = casState.temporaryBypass
+        lock.unlock()
+        print("render: CAS temporary bypass \(bypassed ? "on" : "off")")
+        onSettingsChanged?()
+    }
+
     func resetSettings() {
         setRestorationMode(SettingsDefaults.restorationMode)
         setStreamMode(SettingsDefaults.streamMode)
         setOutputResolution(SettingsDefaults.outputResolution)
         setSharpness(SettingsDefaults.sharpness)
+        setClampedCasStrength(SettingsDefaults.clampedCasStrength)
         setHUDEnabled(SettingsDefaults.hudEnabled)
         setHUDOpacity(SettingsDefaults.hudOpacity)
     }
@@ -1058,6 +1112,7 @@ final class RenderView: NSView {
         let cmd = event.modifierFlags.contains(.command)
         switch event.charactersIgnoringModifiers {
         case "d" where !cmd: setRestorationMode(cleanup ? .off : .classic)
+        case "c" where !cmd: toggleClampedCasBypass()
         case "v" where !cmd: armFrameDump()
         case "s" where !cmd: onToggleSettings?()
         case "q" where cmd: NSApp.terminate(nil)
@@ -1332,6 +1387,7 @@ final class RenderView: NSView {
         let requestedRestoration = restorationMode
         let budgetLocked = restorationBudget.status == .degradedLocked
         let budgetEpoch = restorationEpoch
+        let casPolicyState = casState
         lock.unlock()
         guard let info = describe(pb) else {
             if !warnedFormat {
@@ -1346,6 +1402,9 @@ final class RenderView: NSView {
         let effectiveRestoration = RestorationMode.effective(
             requestedRestoration, isTenBit: info.isTenBit, budgetLocked: budgetLocked)
         let cleaned = effectiveRestoration == .classic
+        let casActive = ClampedCasPolicy.isActive(
+            effectiveMode: effectiveRestoration, resolution: resolution,
+            isTenBit: info.isTenBit, state: casPolicyState)
 
         let srcW = CVPixelBufferGetWidth(pb), srcH = CVPixelBufferGetHeight(pb)
         let tenBit = info.isTenBit
@@ -1382,10 +1441,12 @@ final class RenderView: NSView {
             pixelFormat: .rgba16Float, width: srcW, height: srcH, mipmapped: false)
         presentDesc.usage = [.renderTarget, .shaderRead]
         presentDesc.storageMode = .private
-        if presentTexture?.width != srcW || presentTexture?.height != srcH {
+        if presentTexture?.width != srcW || presentTexture?.height != srcH
+            || casTexture?.width != srcW || casTexture?.height != srcH {
             presentTexture = device.makeTexture(descriptor: presentDesc)
+            casTexture = device.makeTexture(descriptor: presentDesc)
         }
-        guard let presentTexture else {
+        guard let presentTexture, let casTexture else {
             lock.lock()
             failTexture += 1
             lock.unlock()
@@ -1417,6 +1478,27 @@ final class RenderView: NSView {
         decodeEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         decodeEncoder.endEncoding()
 
+        if casActive {
+            let casPass = MTLRenderPassDescriptor()
+            casPass.colorAttachments[0].texture = casTexture
+            casPass.colorAttachments[0].loadAction = .dontCare
+            casPass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
+            casPass.colorAttachments[0].storeAction = .store
+            guard let casEncoder = cb.makeRenderCommandEncoder(descriptor: casPass) else {
+                lock.lock()
+                failEncoder += 1
+                lock.unlock()
+                return nil
+            }
+            casEncoder.setRenderPipelineState(clampedCasPipeline)
+            casEncoder.setFragmentTexture(presentTexture, index: 0)
+            var casUniforms = ClampedCasUniforms(strength: Float(casPolicyState.effectiveStrength))
+            casEncoder.setFragmentBytes(&casUniforms, length: MemoryLayout<ClampedCasUniforms>.stride,
+                                        index: 0)
+            casEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            casEncoder.endEncoding()
+        }
+
         let outW = out.width, outH = out.height
         var viewW = outW
         var viewH = Int(Double(outW) * Double(srcH) / Double(srcW))
@@ -1447,7 +1529,7 @@ final class RenderView: NSView {
                 scaleEncoder.setRenderPipelineState(copyPipelineSDR)
                 scaleEncoder.setFragmentBuffer(sdrTransferLut, offset: 0, index: 0)
             }
-            scaleEncoder.setFragmentTexture(presentTexture, index: 0)
+            scaleEncoder.setFragmentTexture(casActive ? casTexture : presentTexture, index: 0)
         } else {
             scaleEncoder.setRenderPipelineState(info.isHDR ? ewaPipeline : ewaSDRPipeline)
             scaleEncoder.setFragmentTexture(presentTexture, index: 0)
@@ -1460,11 +1542,10 @@ final class RenderView: NSView {
         scaleEncoder.endEncoding()
 
         let outSize = (outW, outH)
-        let modeLine = "native \(srcH)p60 \(info.isHDR ? "HDR10" : "SDR")"
-            + (cleaned ? " classic" : "") + " · "
-            + (native ? "\(resolution.label) \(resolution.size.width)x\(resolution.size.height)"
-                      : "Clear \(resolution.label) \(outW)x\(outH)")
-        let observedRestoration = cleaned
+        let modeLine = RestorationModeLine.native(
+            sourceHeight: srcH, isHDR: info.isHDR, cleaned: cleaned, casActive: casActive,
+            resolution: resolution, outWidth: outW, outHeight: outH)
+        let observedRestoration = cleaned || casActive
         let observedEpoch = budgetEpoch
         cb.addCompletedHandler { [weak self] cb in
             _ = (lumaRef, chromaRef, pb)
