@@ -5,7 +5,7 @@
 - `AGENTS.md` — binding policy.
 - `memory-bank/index.yaml` — locator.
 - `memory-bank/decisions.md` — accepted decisions.
-- `.omp/tools/check-ai-boundary.sh` — AI structure gate.
+- `.omp/tools/check-commit-boundary.sh` — staged AI/public mix guard; fails mixed commits.
 
 ## Rule map
 
@@ -18,7 +18,7 @@
 ## Commands
 
 - `.omp/tools/check-ai-boundary.sh`
-- `git diff --check`
+- `.omp/tools/check-commit-boundary.sh`
 - `swift test`
 - `Tools/make-app.sh`
 

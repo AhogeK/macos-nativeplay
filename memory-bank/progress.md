@@ -87,7 +87,9 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
   visible gain and consistently lower edge gradient than Classic+CAS; no runtime work started.
 - Explicit Clamped CAS option replaced the hidden slider and transient bypass. Settings now shows
   Off/Low/Medium/High, persists current and last non-zero levels, and `C` toggles Off to the last
-  level (fallback Medium). Rebuilt UI and full Swift suite verified; not committed.
+  level (fallback Medium). Rebuilt UI and full Swift suite verified; committed in `f62edd7`.
+- Added a staged-path guard and local pre-commit hook to reject mixed AI/public commits. Repairing
+  `f62edd7` and syncing the clean public tree to `master` are in progress.
 
 ## Planned versions
 

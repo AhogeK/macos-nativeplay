@@ -58,6 +58,8 @@ AI-only 路径：
 ### R5: 提交规则（强制）
 
 - 路径限定提交，不依赖暂存区残留。
+- 本地 pre-commit hook（`.omp/tools/git-hooks/pre-commit`）调用 staged-path 边界守卫；
+  任何 commit 同时包含 AI-only 与非 AI 路径时必须直接失败，禁止先提交后补救。
 - 非 AI 代码/文档提交与 AI 记忆/计划提交分开，保证 `master` 可干净 cherry-pick。
 - 提交命令不接管道；管道会吃掉退出码。
 - 每笔提交后用 `git show --name-only HEAD` 核对文件集。

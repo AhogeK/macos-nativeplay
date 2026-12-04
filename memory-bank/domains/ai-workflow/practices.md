@@ -15,6 +15,12 @@ is uncertain, stop.
 List commits created in this round, classify each path as AI-only or non-AI, and cherry-pick only non-AI commits. Verify
 the resulting tree with `.omp/tools/check-ai-boundary.sh`.
 
+## Staged commit boundary
+
+Before committing, stage one path class only: AI-only (`AGENTS.md`, `SKILL_GRAPH.md`, `memory-bank/**`,
+`.omp/**`) or public. Use `.omp/tools/git-hooks/pre-commit` as the local hook path; the guard rejects
+mixed staged sets. Do not disable it to bundle changes; split the commit instead.
+
 ## Verification scaling
 
 - AI structure only: `.omp/tools/check-ai-boundary.sh` and `git diff --check`.

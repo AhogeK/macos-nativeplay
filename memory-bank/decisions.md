@@ -115,3 +115,9 @@ The hidden strength slider plus `C` transient bypass looked inactive at the defa
 four-level popup is clearer; `C` toggles Off to the last non-zero level and persists the result.
 Activation still requires Native + effective Classic + SDR, and no new Restoration mode was added.
 README and the settings note use the same level names and keyboard behavior.
+
+## 2026-12-04 · Enforce clean commit boundaries
+
+`f62edd7` mixed AI-only and public paths, which blocks direct cherry-pick to `master`. A staged-path
+guard and local pre-commit hook now fail any mixed commit. Repair the history and sync public
+changes only; keep AI reports, plans, scripts, and memory on `develop`.
