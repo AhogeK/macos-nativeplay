@@ -1,6 +1,5 @@
 // Neural 2x luma upscaler: the FSRCNNX networks chiaki-ng ships as mpv shaders, run on the GPU.
-// HQ has 16 feature channels, Fast has 8. Tools/gen-fsrcnnx.py generates both the plain shader
-// version (one kernel per layer, textures in between) and the weights as plain conv tensors.
+// HQ has 16 feature channels, Fast has 8. The generated shader and weights use plain conv tensors.
 //
 // On macOS 26+ the HQ network runs as one buffer pipeline instead: the activations stay in
 // zero-bordered NHWC half buffers, and the 16-channel layers run as matrix multiplies on the GPU's

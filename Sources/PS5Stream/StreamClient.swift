@@ -627,6 +627,7 @@ final class StreamClient {
     }
 
     func stop() {
+        decoder.clearPendingFrameStats()
         // Zero the motors even if the session already ended; the controller keeps its last
         // output report otherwise.
         feedback.detach()

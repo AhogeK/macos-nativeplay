@@ -253,8 +253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fail("No paired console found. Pair the PS5 in chiaki-ng first.")
         }
         client.verbose = options.verbose
-        client.decoder.onFrame = { [weak view] pb, decodedAt, receivedAt in
-            view?.submit(pb, decodeAt: decodedAt, receivedAt: receivedAt)
+        client.decoder.onFrame = { [weak view] pb, decodedAt, receivedAt, token in
+            view?.submit(pb, decodeAt: decodedAt, receivedAt: receivedAt, frameToken: token)
         }
         client.decoder.onPacketStats = { stats in
             FrameDump.notePacketStats(stats)
