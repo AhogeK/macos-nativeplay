@@ -2,9 +2,10 @@
 
 import CPS5
 import GameController
+import QuartzCore
 
 final class Input {
-    var onChange: ((PSController) -> Void)?
+    var onChange: ((PSController, CFTimeInterval) -> Void)?
     var onControllerConnected: ((GCController) -> Void)?
     private var keyButtons: UInt32 = 0
     private var hidPS = false
@@ -14,17 +15,27 @@ final class Input {
     private var motionTimer: Timer?
     private let inputLock = NSLock()
     private var lastController = PSController()
-    private var pendingController: PSController?
+    private var pendingController: (controller: PSController, eventAt: CFTimeInterval)?
     private var controllerDirty = false
-    private var edgeQueue: [PSController] = []
+    private var edgeQueue: [(controller: PSController, eventAt: CFTimeInterval)] = []
     private var edgeDrainScheduled = false
     private var lastQueuedButtons: UInt32 = 0
     /// Wall time of the last real user input; renderer frame-gap logs use it for attribution.
     static private let lastInputAtLock = NSLock()
     static private var lastInputAtValue = Date().timeIntervalSince1970
+    static private var lastInputEventAtValue: CFTimeInterval = 0
     static var lastInputAt: Double {
         get { lastInputAtLock.lock(); defer { lastInputAtLock.unlock() }; return lastInputAtValue }
         set { lastInputAtLock.lock(); lastInputAtValue = newValue; lastInputAtLock.unlock() }
+    }
+    static var lastInputEventAt: CFTimeInterval {
+        get { lastInputAtLock.lock(); defer { lastInputAtLock.unlock() }; return lastInputEventAtValue }
+    }
+
+    private static func markInputEvent() {
+        lastInputAtLock.lock()
+        lastInputEventAtValue = CACurrentMediaTime()
+        lastInputAtLock.unlock()
     }
 
     /// True when a DualSense is connected (the PS5 then sends haptics and trigger effects).
@@ -70,18 +81,19 @@ final class Input {
     /// `inputLock` held; controller events detect significant analog change, fallbacks always mark.
     private func publish(_ makeSnapshot: () -> PSController, forceMarkInput: Bool) {
         inputLock.lock()
+        let eventAt = CACurrentMediaTime()
         let s = makeSnapshot()
         let significant = forceMarkInput || Self.significantChange(s, lastController)
         var scheduleEdgeDrain = false
         if s.buttons != lastQueuedButtons {
-            edgeQueue.append(s)
+            edgeQueue.append((s, eventAt))
             lastQueuedButtons = s.buttons
             if !edgeDrainScheduled {
                 edgeDrainScheduled = true
                 scheduleEdgeDrain = true
             }
         }
-        pendingController = s
+        pendingController = (s, eventAt)
         controllerDirty = true
         inputLock.unlock()
         if significant { Self.markInput() }
@@ -123,11 +135,12 @@ final class Input {
     /// the raw path is available it is the only way to preserve the physical center drift at
     /// deadzone 0, matching chiaki-ng and direct PS5 input.
     func sticks(_ sticks: RawSticks?) {
+        let eventAt = CACurrentMediaTime()
         inputLock.lock()
         rawSticks = sticks
         let pad = GCController.current?.extendedGamepad ?? GCController.controllers().first?.extendedGamepad
         if let pad {
-            pendingController = snapshot(pad)
+            pendingController = (snapshot(pad), eventAt)
             controllerDirty = true
         }
         inputLock.unlock()
@@ -143,12 +156,12 @@ final class Input {
         // Button edges are time-critical; drain them before the coalesced analog sample.
         flushEdges()
         inputLock.lock()
-        guard controllerDirty, let s = pendingController else { inputLock.unlock(); return }
+        guard controllerDirty, let pending = pendingController else { inputLock.unlock(); return }
         pendingController = nil
         controllerDirty = false
-        lastController = s
+        lastController = pending.controller
         inputLock.unlock()
-        onChange?(s)
+        onChange?(pending.controller, pending.eventAt)
     }
 
     private func flushEdges() {
@@ -157,7 +170,7 @@ final class Input {
         edgeQueue.removeAll()
         edgeDrainScheduled = false
         inputLock.unlock()
-        for s in edges { onChange?(s) }
+        for entry in edges { onChange?(entry.controller, entry.eventAt) }
     }
 
     /// Caller holds inputLock.
@@ -243,5 +256,10 @@ final class Input {
         return false
     }
 
-    private static func markInput() { lastInputAt = Date().timeIntervalSince1970 }
+    private static func markInput() {
+        markInputEvent()
+        lastInputAtLock.lock()
+        lastInputAtValue = Date().timeIntervalSince1970
+        lastInputAtLock.unlock()
+    }
  }

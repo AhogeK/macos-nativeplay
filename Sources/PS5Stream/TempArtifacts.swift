@@ -29,6 +29,17 @@ enum TempArtifacts {
         return root.appendingPathComponent("ps5stream-stall-\(Int(Date().timeIntervalSince1970)).log")
     }
 
+    static func phase0TraceURL() -> URL {
+        prune(prefix: "ps5stream-phase0-", keep: 3)
+        let stamp = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        return root.appendingPathComponent("ps5stream-phase0-\(stamp)-\(ProcessInfo.processInfo.processIdentifier).jsonl")
+    }
+
+    static func prunePhase0Traces() {
+        prune(prefix: "ps5stream-phase0-", keep: 3)
+    }
+
     static func pruneStallLogs() {
         prune(prefix: "ps5stream-stall-", keep: maxStallLogs)
     }

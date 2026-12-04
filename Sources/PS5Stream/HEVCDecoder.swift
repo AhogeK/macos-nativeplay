@@ -170,6 +170,7 @@ final class HEVCDecoder {
                 status, _, image, _, _ in
             if status == noErr, let image {
                 let decodedAt = CACurrentMediaTime()
+                Stage0Trace.shared.vtDecode(max(0, (decodedAt - t0) * 1000))
                 ok = true
                 self.recovery.noteIRAP()
                 self.recovery.recordSuccess()
