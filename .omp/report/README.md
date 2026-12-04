@@ -36,6 +36,18 @@ This is the authority for report archives. Raw reports are evidence, not active 
   motion-aligned luma fusion was stable but softer than Classic+CAS; hard STOP.
 - [2026-12-04 AI perceptual Gate A and Step 1](2026-12-04/ai-perceptual/gate-a-step1.md) —
   compute boundary, weight search, heavy 1x probe, and STOP before perceptual training.
+- [2026-12-04 Low-latency Phase 0 instrumentation](2026-12-04/low-latency-phase0-instrumentation.md)
+  — SDR `fi` timing finding, trace fields, baseline commands, and validity rules.
+- [2026-12-04 Isolated VT LLFI probe](archive/2026-12-04/vt-llfi-isolated-probe.md)
+  — 1080p Apple LLFI floor is ~14 ms; API, buffer, and QoS variants do not explain app cost.
+- [2026-12-04 Route 2 low-res flow warp](2026-12-04/route2-lowres-flow-warp.md)
+  — Apple optical flow fails the 5 ms full-chain gate; visual export prepared.
+- [2026-12-04 Route 1 tail diagnosis](2026-12-04/low-latency-route1-tail.md)
+  — Low-latency p95 is presentation/VSync alignment; steady fallback is a presentedTime event.
+- [2026-12-04 High-buffer LLFI throughput](2026-12-04/high-buffer-llfi-throughput.md)
+  - Apple LLFI throughput is unstable around the 15 ms gate; no buffer rewrite.
+- [2026-12-04 High-buffer VTFRC](2026-12-04/high-buffer-vt-frc.md)
+  - Two-processor VTFRC quality passes sustained gate; GO for bounded implementation study.
 
 ## Archived clusters
 
@@ -43,6 +55,7 @@ This is the authority for report archives. Raw reports are evidence, not active 
 - [2026-11-29 stage0 latency](archive/2026-11-29/) — presentation rounds and low-latency probes.
 - [2026-11-30 enhancement, HDR, and frame generation](archive/2026-11-30/) — raw iteration evidence.
 - [2026-12-01 HDR frame generation](archive/2026-12-01/) — iteration reports and regression forensics.
+- [2026-12-04 VT LLFI probe](archive/2026-12-04/) — Apple 1080p floor is above the 12 ms gate.
 
 ## Canonical destinations
 

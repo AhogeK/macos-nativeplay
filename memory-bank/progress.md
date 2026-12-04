@@ -101,7 +101,32 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
 - AI perceptual Gate A and Step 1 archived at
   `.omp/report/2026-12-04/ai-perceptual/gate-a-step1.md`. Heavy photoreal SPAN and RealPLKSR probes
   found no visible quality ceiling over Classic+CAS; MPSGraph timing passed only at 5x24/6x24.
-  No LPIPS/PatchGAN training or runtime AI option was started.
+- Low-latency 120 Hz plan at `.omp/plans/low-latency-120hz-research.md`; interpolation floor is one
+  display beat, Stage0Trace is reused, and windowed mode is primary.
+- Phase 0 instrumentation delivered in build 96 with bounds-checked JSONL and per-event timing;
+  historical high `fi` samples are SDR. Baseline collection has not run yet.
+- First live Phase 0 run deadlocked on a duplicate non-recursive lock in `enqueue`; fixed and
+  rebuilt. Smoke run presented 5032 `sdr420v` records but included settings/CAS toggles and
+  fallbacks, so it is not a clean latency baseline.
+- Deterministic Phase 0 baselines collected in three 90 s SDR `420v` runs with restoration off,
+  CAS 0: window VSync+FG present gap p50 `8.34 ms` but FI p95 `24.08 ms`; window Low latency
+  decoded→present p50 `2.84 ms`; fullscreen VSync+FG GPU→present p50 `7.72 ms`, present gap p50
+  `16.66 ms`. Startup fallbacks block strict full-run gate; clean interiors are diagnostic only.
+  FI misses `< 12 ms` even uncontended; next is VT/format investigation, not scheduler rewrite.
+- Isolated VT LLFI probe complete with 300 timed frames per variant. 1080p p50 is `14.1–14.3 ms`
+  across attribute, buffer, API, and QoS variants; 720p is `3.9 ms`. Apple LLFI is above the
+  12 ms hard line; no API misuse found, and scheduler rewrite is not justified.
+- Route 2 Apple optical-flow full-chain probes failed the 5 ms gate: best p50 `7.03 ms`, p95 around
+  `20 ms`; downsample `~0.3 ms`, warp `~0.7 ms`, flow is the cost. Three-way visual strips were
+  generated; static HUD is clean, but `scene4-motion` has no HUD overlay. Apple branch STOP.
+- Handwritten 3-level Metal pyramid visual STOP was a false negative; 4 implementation bugs were
+  identified (backward sign, nearest sampler, reversed pyramid build, chroma race/no warp). Fixes are
+  in the probe; corrected compute/visual rerun is pending before any final branch decision.
+- Route 1 tail diagnosis from existing JSONL: Low-latency p95 and the steady fallback are
+  presentation/VSync alignment (`GPU→present` and `present_lead` spikes), not network or decode.
+- High-buffer Path B VTFRC probe: quality 2-in-flight sustained `14.59–14.61 ms/frame` twice and
+  normal sustained `12.23–12.24 ms`; HUD/motion strips show no damage. GO for bounded independent
+  high-buffer implementation study; keep 60Hz Low latency as default.
 
 ## Planned versions
 

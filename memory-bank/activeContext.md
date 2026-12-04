@@ -172,28 +172,29 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - Explicit CAS was committed in `f62edd7`; that public commit mixed AI-only and public paths.
   Its public tree was synced to `master` in clean commit `3b1646d`. Local guard `25382cd` and
   policy docs `211ff2d` now reject mixed staged commits. The published mixed commit was not rewritten.
-- Deep research on AI perceptual enhancement completed at
-  `.omp/research/20261204-1322-ai-perceptual-enhancement/report.md`. Ruling: conditional GO for
-  offline proof only; no runtime implementation yet. Veyra claims were partly wrong: community NR
-  is not certified DLSS 5, RTX20 is unverified rather than fatal, and 118M is NVIDIA's model size,
-  not a proven Veyra payload. Local MPSGraph fp16 conv at 960x540 measured 2.864 ms (5x24) and
-  5.645 ms (8x32); 8x48 measured 15.105 ms. No general photoreal 1x checkpoint was established.
-- User approved the revised Gate A only: full 1920x1080 I/O graph timing on MPSGraph GPU and Core
-  ML, plus a bounded search for photoreal 1x Compact/SPAN/Real-ESRGAN weights. 300 steady frames,
-  full graph p50 <= 6 ms / p95 <= 8 ms. Heavy photoreal weights are offline ceiling probes only.
-- Gate B raw motion MAD <= 1.05 was withdrawn: static HUD/dark MAD stays <= 1.05, while motion uses
-  flow-warped temporal MAD plus 60 fps visual boiling arbitration. C1 perceptual/PatchGAN training
-  remains unapproved until Gate A and the weight search return.
-- Gate A completed: full 1080p graph MPSGraph p50/p95 PASS only at 5x24 (5.410/6.047 ms) and 6x24
-  (5.980/6.623 ms). Candidate photoreal 1x GameSmooth shape 8x24 measured 6.562/7.657 ms, missing
-  strict p50 by 0.562 ms. Core ML never passed; best 8x24 ANE was 9.163/11.002 ms. Native compute plan
-  shows ANE placement for 8x24 but the CVPixelBuffer path is still too slow.
-  No CoreML artifacts found. Gate B/training remain unapproved.
-- Gate A decision after review: GameSmooth exception refused because its Compact 24x8 runtime shape
-  and anti-alias domain do not match PS5 TAA/HEVC softening. User approved the heavy photoreal 1x
-  offline ceiling probe instead: SuperScale SPAN and 1xDeH264_realplksr, no runtime code/training.
-- Gate A and Step 1 are archived at
-  `.omp/report/2026-12-04/ai-perceptual/gate-a-step1.md`; raw evidence stays in ignored research.
-  Probe RGB conversion matches the existing Off luma with MAE 0.000886. Neither weight shows a clean
-  visible advantage over Classic+CAS; DeH264 only adds edge weight and motion temporal MAD is worse.
-  No Step 2 training justified.
+- AI perceptual research: conditional GO for offline proof; MPSGraph conv at 960x540 measured
+  2.864 ms (5x24), 5.645 ms (8x32), 15.105 ms (8x48). No photoreal 1x checkpoint was established.
+- Revised Gate A full-1080p timing/weight search approved: 300 frames, p50 <= 6 ms, p95 <= 8 ms.
+  Gate B motion MAD <= 1.05 withdrawn for flow-warped MAD plus visual arbitration; C1 unapproved.
+- Gate A passed only at MPSGraph 5x24 (5.410/6.047 ms) and 6x24 (5.980/6.623 ms); Core ML failed.
+  GameSmooth refused; heavy photoreal probes found no visible ceiling over Classic+CAS.
+- Low-latency plan at `.omp/plans/low-latency-120hz-research.md`; VT emits `[T(n-0.5), F(n)]`,
+  so real-frame floor is one 120 Hz beat. Build 96 added Phase 0 JSONL and per-event timing.
+- Historical `fi: interpolated 18.66–51.60 ms` samples are SDR (`hdr 0`), not HDR proxy. Handoff:
+  `.omp/report/2026-12-04/low-latency-phase0-instrumentation.md`.
+- Phase 0 baseline: window Low latency decoded→present p50 `2.84 ms`; fullscreen VSync+FG
+  GPU→present p50 `7.72 ms`; SDR `420v`, restoration off, CAS 0. Initial deadlock was fixed.
+- Isolated VT LLFI probe complete: 1080p is `14.1–14.3 ms` p50 across raw/resolved attributes,
+  decoder/copy buffers, completion/Metal APIs, and QoS variants; 720p is about `3.9 ms`.
+  API variants did not explain the App's extra cost; render contention remains unconfirmed.
+- Route 2 Apple optical-flow full-chain probe failed `p95 <= 5 ms`: best p50 `7.03 ms`, p95 around
+  `20 ms`; downsample/warp are cheap. Three-way visual strips exist, but `scene4-motion` has no HUD.
+- Route 2 handwritten STOP was a false negative: 4 implementation bugs found. Fixes are in the
+  probe but corrected compute/visual rerun is still pending; do not treat the old visual STOP as final.
+- Route 1 tail: Low-latency p95 and steady fallback are presentation/VSync alignment, not network.
+- High-buffer Path A LLFI is STOP: first matrix `16.88–17.90 ms/frame`, corrected matrix
+  `14.21–15.02 ms`, and 3000-frame matrix `12.68–21.49 ms`; cadence confirmed but gate unstable.
+- High-buffer Path B VTFRC passes: quality 2-in-flight sustained `14.59–14.61 ms/frame` twice;
+  normal `12.23–12.24 ms`. HUD/motion strips show no damage; GO for bounded implementation study.
+- High-buffer runtime design drafted: `.omp/design/high-buffer-vtfrc-runtime.md`. V1 uses SDR-only
+  RGhA direct Metal, `.sequential` per lane, audio delay, CAMetalDisplayLink, and 8-frame buffer.
