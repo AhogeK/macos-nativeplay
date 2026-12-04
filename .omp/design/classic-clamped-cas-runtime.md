@@ -1,6 +1,6 @@
 # Design: Classic + Clamped CAS in Native 1080p SDR
 
-Date: 2026-12-04 · Status: draft for user review · Scope: 1080p60 SDR source, 1x Native only
+Date: 2026-12-04 · Status: approved and implemented; awaiting quick code review before PS5 A/B
 
 Plan: `.omp/plans/1080p-restoration-b.md` · Probe evidence: `.omp/report/2026-12-03/restoration-b/early-stop.md`
 
@@ -65,7 +65,8 @@ source-format authority; the HUD bypass must use the same value.
 - Budget lock behavior is unchanged: three over-budget frames lock degradation for the stream or
   until the user changes mode; unlocking never oscillates.
 - `modeLine` becomes `native 1080p60 SDR classic+cas` when the pass ran, and `... classic` when not.
-  Telemetry records the same string. A one-line log prints only on activation changes.
+  Telemetry records the same string. Slider and `C`-key changes print a one-line log; per-frame
+  activation changes are represented in telemetry rather than logged every transition.
 - A failed or skipped CAS pass must not be reported as `classic+cas`: the HUD value is captured from
   the same effective condition used to encode the pass.
 

@@ -129,6 +129,36 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - Route scope is now strictly 1080p 1x Native SDR. Fixed 1440p/4K EWA+RCAS is removed as a goal;
   existing scaling code stays untouched this round. Next design:
   `.omp/design/classic-clamped-cas-runtime.md`.
+- Native Clamped CAS runtime implemented: effective-mode gate, prebuilt pipeline, separate 1080p
+  `rgba16Float` texture B, `preRender`-only encoder, `strength=0` skip, `clampedCasStrength=0.5`,
+  `C` transient bypass, `classic+cas` HUD, and shared budget policy. Build and 140+17 tests pass;
+  waiting for user review before packaging/PS5 A/B.
+- CAS review fixes: pure `RestorationModeLine` restores the ` · ` separator; settings show
+  `· bypassed` through `clampedCasBypassed`/`clampedCasNote`; texture A/B size checks both textures.
+  Per-frame CAS edges stay in telemetry, matching the short design.
+- Local app packaged at `build/PS5Stream.app` (build 89) after the review fixes; PS5 Native Classic
+  vs Classic+CAS A/B is pending. Record HUD text, dark gradient, motion, GPU ms, and drops.
+- Correction: `open -n` still logs to `~/Library/Logs/PS5Stream.log` via detached stdout redirect.
+  A/B window 08:10:38–08:13:41: Classic GPU med 0.990 ms vs CAS 1.205 ms; no network/decode/log
+  drops; visual effect still weak, so CAS remains unaccepted and uncommitted.
+- CAS persisted default is now `0.0`; Reset returns to `0.0`, `C` at stored `0.0` keeps effective
+  `0.0`. Build/test/package passed after red/green default test.
+- Neural v2 experiment plan approved at `.omp/plans/restoration-b-neural-v2.md`; three gates
+  are Gate 1 (softening + CAS baseline), Gate 2 (mixed-QP convergence + hard gates), and Gate 3
+  (1:1 visual arbitration).
+- Neural v2 Gate 1 PASS after one sigma calibration: final ranges `0.35–0.40 / 0.47–0.53 /
+  0.56–0.62 / 0.66–0.72`; mean validation edge drop `19.36%`, monotonic, CAS edge between Off
+  and GT. Locked dataset `dataset-softened-calibrated`; Gate 2 may start.
+- Neural v2 Gate 2 STOP: six runs converged, edge gain positive, but local overshoot ranges
+  `17.54–26.54 codes`, all above the `<=4` hard gate. No candidates for Gate 3 or Task 4A.
+- Overshoot attribution is mixed: GT-vs-degraded baseline reaches 202 codes / 14.2% mean pixels,
+  while model-vs-GT reaches ~113 codes / 4.7%; Gate 2 STOP stays, but 1x neural is not dead.
+  A v3 clamp-first design should reuse the locked dataset and separate physical peak restoration
+  from ringing in the gate.
+- Clamp-First v3 final ruling: 1x lightweight CNN path is terminated. The absolute GT ringing
+  gate lacked Off/CAS baselines; those baselines also exceed it. `clamp-zero` is visually
+  indistinguishable from `Classic+CAS` in 1:1 heldout strips and adds only `1.8%–3.3%` edge
+  gradient; gated/constant add real overshoot. Keep CAS at default `0.0`; no Task 4A kernel.
 - `Left` is shiftX=+0.25, shiftY=0; only a future `TopLeft` capture needs a vertical field.
 - 新边界 R23：除 `memory-bank/` 外，AI 产物统一放 `.omp/`；技能/harness 的路径要求不得覆盖此规则。
 - 旧 `Tools/relight/` 等 AI-only 路径已迁入 `.omp/tools/`；`.research/`、`.superpowers/` 已删除。

@@ -16,11 +16,12 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset
 
-from metrics import top1_gradient_2d
+from clamp_first import clamp_output, clamp_penalty, local_envelope, margin_for
 from probe_luma import load_probe_luma, map_model_to_probe_domain
-
+from metrics import top1_gradient_2d
 ROOT = Path(__file__).resolve().parents[3]
 DATASET = ROOT / ".omp/research/20261203-restoration-b/dataset"
+DATASET_ROOT = DATASET
 BASELINES = ROOT / ".omp/research/20261203-restoration-b/task4-baselines/baselines.json"
 OUTPUT = ROOT / ".omp/research/20261203-restoration-b/task4-training"
 WIDTH, HEIGHT = 1920, 1080
@@ -28,6 +29,16 @@ LIMITED_MAX = 219.0
 LIMITED_OFFSET = 16.0
 OVERSHOOT_LIMIT = 2.0 / 255.0
 
+
+def set_dataset_root(root):
+    global DATASET_ROOT
+    DATASET_ROOT = Path(root).resolve()
+    cached_y.cache_clear()
+
+
+def resolve_y(path):
+    candidate = Path(path)
+    return candidate if candidate.is_absolute() else DATASET_ROOT / candidate
 
 @dataclass(frozen=True)
 class Pair:
@@ -46,10 +57,16 @@ def safe_name(value):
 
 
 def read_y(path):
-    data = np.fromfile(path, dtype=np.uint8)
+    data = np.fromfile(resolve_y(path), dtype=np.uint8)
     if data.size != WIDTH * HEIGHT:
         raise ValueError(f"{path}: {data.size} Y bytes")
     return data.reshape(HEIGHT, WIDTH)
+
+
+@lru_cache(maxsize=128)
+def cached_y(path):
+    return read_y(path)
+
 
 
 def norm_limited(code):
@@ -60,9 +77,16 @@ def denorm_limited(value):
     return np.clip(np.round(value * LIMITED_MAX + LIMITED_OFFSET), 0, 255).astype(np.uint8)
 
 
-def load_pairs(manifest, role):
+def load_pairs(manifest, role, root=None):
+    if isinstance(manifest, (str, Path)):
+        manifest_path = Path(manifest).resolve()
+        data = json.loads(manifest_path.read_text())
+        set_dataset_root(root or manifest_path.parent)
+    else:
+        data = manifest
+        set_dataset_root(root or DATASET)
     result = []
-    for pair in manifest["pairs"]:
+    for pair in data["pairs"]:
         if pair["role"] != role:
             continue
         result.append(Pair(
@@ -72,9 +96,18 @@ def load_pairs(manifest, role):
     return result
 
 
-@lru_cache(maxsize=128)
-def cached_y(path):
-    return read_y(DATASET / path)
+def load_baselines(path, manifest_path):
+    baselines = json.loads(Path(path).read_text())
+    recorded = baselines.get("manifest")
+    if not recorded or Path(recorded).resolve() != Path(manifest_path).resolve():
+        raise ValueError(f"baselines manifest mismatch: {recorded} != {manifest_path}")
+    return baselines
+
+
+
+
+
+
 
 
 def random_crop(a, b, patch, rng):
@@ -117,25 +150,57 @@ class PatchDataset(Dataset):
 class ResidualCNN(nn.Module):
     """No BatchNorm; 3x3 convolutions only; residual output at full strength."""
 
-    def __init__(self, arch):
+    def __init__(self, arch, clamp_mode="none"):
         super().__init__()
-        channels = {"tiny": 16, "base": 24, "wide": 32}[arch]
-        depth = {"tiny": 3, "base": 4, "wide": 6}[arch]
+        self.clamp_mode = clamp_mode
+        channels = {"tiny": 16, "base": 24, "base5": 24, "wide": 32}[arch]
+        depth = {"tiny": 3, "base": 4, "base5": 5, "wide": 6}[arch]
         layers = []
         for index in range(depth - 1):
             incoming = 1 if index == 0 else channels
             layers += [nn.Conv2d(incoming, channels, 3, padding=1), nn.ReLU(inplace=True)]
         self.body = nn.Sequential(*layers)
         self.head = nn.Conv2d(channels, 1, 3, padding=1)
-        nn.init.zeros_(self.head.weight)
+        nn.init.normal_(self.head.weight, mean=0.0, std=0.01)
         nn.init.zeros_(self.head.bias)
 
-    def forward(self, x):
+    def forward_raw(self, x):
         return x + self.head(self.body(x))
+
+    def clamp_prediction(self, x, raw):
+        if self.clamp_mode == "none":
+            return raw
+        lo, hi = local_envelope(x)
+        margin = margin_for(self.clamp_mode, lo, hi)
+        return clamp_output(raw, lo, hi, margin)
+
+    def penalty(self, x, raw):
+        if self.clamp_mode == "none":
+            return raw.new_zeros(())
+        lo, hi = local_envelope(x)
+        margin = margin_for(self.clamp_mode, lo, hi)
+        return 0.05 * clamp_penalty(raw, lo, hi, margin)
+
+    def forward(self, x):
+        return self.clamp_prediction(x, self.forward_raw(x))
+
+
+def checkpoint_payload(state_dict, args, best_epoch, best_score):
+    return {"state_dict": state_dict, "arch": args.arch, "loss": args.loss,
+            "clampMode": args.clamp_mode, "bestEpoch": best_epoch,
+            "bestValPsnrNorm": best_score}
+
+
+def model_from_checkpoint(checkpoint, device):
+    model = ResidualCNN(checkpoint["arch"], checkpoint.get("clampMode", "none")).to(device)
+    model.load_state_dict(checkpoint["state_dict"])
+    return model
+
+
 
 
 def _sobel(kernel_x, device, dtype):
-    return torch.as_tensor(kernel_x, device=device, dtype=dtype).view(1, 1, 3, 3)
+    return torch.as_tensor(kernel_x, device=device, dtype=dtype).view(1, 1, 3, 3) / 4.0
 
 
 def gradient_loss(pred, target):
@@ -148,7 +213,14 @@ def gradient_loss(pred, target):
     return (px - tx).abs().mean() + (py - ty).abs().mean()
 
 
-def compute_loss(pred, target, loss_name):
+def laplacian_loss(pred, target):
+    kernel = torch.as_tensor([[0, 1, 0], [1, -4, 1], [0, 1, 0]],
+                             device=pred.device, dtype=pred.dtype).view(1, 1, 3, 3) / 4.0
+    return (F.conv2d(pred, kernel, padding=1)
+            - F.conv2d(target, kernel, padding=1)).abs().mean()
+
+
+def compute_loss(pred, target, loss_name, gradient_weight=0.0):
     residual = pred - target
     if loss_name == "l1":
         return residual.abs().mean()
@@ -156,7 +228,11 @@ def compute_loss(pred, target, loss_name):
         return torch.sqrt(residual * residual + 1e-6).mean()
     if loss_name == "l1_gradient":
         return residual.abs().mean() + 0.1 * gradient_loss(pred, target)
+    if loss_name == "l1_highfreq":
+        return residual.abs().mean() + gradient_weight * (
+            gradient_loss(pred, target) + laplacian_loss(pred, target))
     raise ValueError(loss_name)
+
 
 
 
@@ -229,17 +305,21 @@ def ssim(candidate, reference):
 
 
 
+AGGREGATE_KEYS = ("psnrOff", "psnrCasDirect", "psnrModel",
+                  "psnrOffProbe", "psnrCasProbe", "psnrModelProbe",
+                  "maeOff", "maeCasDirect", "maeModel",
+                  "maeOffProbe", "maeCasProbe", "maeModelProbe",
+                  "ssimOff", "ssimCasDirect", "ssimModel",
+                  "ssimOffProbe", "ssimCasProbe", "ssimModelProbe",
+                  "edgeOff", "edgeGt", "edgeCasDirect", "edgeModel",
+                  "edgeOffProbe", "edgeGtProbe", "edgeCasProbe", "edgeModelProbe",
+                  "overshootFrac", "overshootMax",
+                  "ringingFrac", "ringingMaxCodes", "envelopeFrac", "envelopeMaxCodes")
+
+
 def aggregate(rows):
-    keys = ("psnrOff", "psnrCasDirect", "psnrModel",
-            "psnrOffProbe", "psnrCasProbe", "psnrModelProbe",
-            "maeOff", "maeCasDirect", "maeModel",
-            "maeOffProbe", "maeCasProbe", "maeModelProbe",
-            "ssimOff", "ssimCasDirect", "ssimModel",
-            "ssimOffProbe", "ssimCasProbe", "ssimModelProbe",
-            "edgeOff", "edgeGt", "edgeCasDirect", "edgeModel",
-            "edgeOffProbe", "edgeGtProbe", "edgeCasProbe", "edgeModelProbe",
-            "overshootFrac", "overshootMax")
-    return {key: float(np.mean([row[key] for row in rows])) for key in keys}
+    return {key: float(np.mean([row[key] for row in rows])) for key in AGGREGATE_KEYS}
+
 
 
 
@@ -267,6 +347,7 @@ def evaluate(model, pairs, baselines, device, frames_per_pair, full_eval):
             gt_probe = load_probe_luma(Path(baseline["gtPng"][local]))
             model_probe = map_model_to_probe_domain(predicted, degraded, off_probe)
             over = local_overshoot(predicted, degraded, pair.text_roi)
+            ringing = local_overshoot(predicted, clean, pair.text_roi)
             rows.append({
                 "id": pair.id, "frame": frame, "qp": pair.qp, "scene": pair.scene,
                 "psnrOff": psnr_db(degraded, clean),
@@ -297,6 +378,10 @@ def evaluate(model, pairs, baselines, device, frames_per_pair, full_eval):
                 "edgeModelProbe": top1_gradient_2d(model_probe, pair.text_roi),
                 "overshootFrac": over["fractionOver2Codes"],
                 "overshootMax": over["maxCodes"],
+                "ringingFrac": ringing["fractionOver2Codes"],
+                "ringingMaxCodes": ringing["maxCodes"],
+                "envelopeFrac": over["fractionOver2Codes"],
+                "envelopeMaxCodes": over["maxCodes"],
             })
     return {
         "overall": aggregate(rows),
@@ -309,11 +394,11 @@ def evaluate(model, pairs, baselines, device, frames_per_pair, full_eval):
 
 
 def train_one(args):
-    manifest = json.loads((DATASET / "dataset.json").read_text())
-    train_pairs = load_pairs(manifest, "train")
-    validation_pairs = load_pairs(manifest, "validation")
+    manifest_path = Path(args.manifest).resolve()
+    train_pairs = load_pairs(manifest_path, "train")
+    validation_pairs = load_pairs(manifest_path, "validation")
     validation_sample = select_validation_pairs(validation_pairs)
-    baselines = json.loads(Path(args.baselines).read_text())
+    baselines = load_baselines(args.baselines, manifest_path)
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
@@ -342,7 +427,10 @@ def train_one(args):
             source = source.to(device)
             target = target.to(device)
             optimizer.zero_grad(set_to_none=True)
-            loss = compute_loss(model(source), target, args.loss)
+            raw = model.forward_raw(source)
+            prediction = model.clamp_prediction(source, raw)
+            loss = compute_loss(prediction, target, args.loss, args.gradient_weight)
+            loss = loss + model.penalty(source, raw)
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
@@ -366,9 +454,8 @@ def train_one(args):
             if stale >= args.patience:
                 break
     model.load_state_dict(best_state)
-    torch.save({"state_dict": best_state, "arch": args.arch, "loss": args.loss,
-                "bestEpoch": best_epoch, "bestValPsnrNorm": best_score},
-               run_dir / "weights.pt")
+    payload = checkpoint_payload(best_state, args, best_epoch, best_score)
+    torch.save(payload, run_dir / "weights.pt")
     report = evaluate(model, validation_pairs, baselines, device,
                       args.eval_frames, args.full_eval)
     config = dict(vars(args))
@@ -394,9 +481,12 @@ def main():
     parser.add_argument("--baselines", default=str(BASELINES))
     parser.add_argument("--output", default=str(OUTPUT))
     parser.add_argument("--name", default="run")
-    parser.add_argument("--arch", choices=("tiny", "base", "wide"), default="base")
-    parser.add_argument("--loss", choices=("charbonnier", "l1", "l1_gradient"),
+    parser.add_argument("--arch", choices=("tiny", "base", "base5", "wide"), default="base")
+    parser.add_argument("--loss", choices=("charbonnier", "l1", "l1_gradient", "l1_highfreq"),
                         default="charbonnier")
+    parser.add_argument("--gradient-weight", type=float, default=0.0)
+    parser.add_argument("--clamp-mode", choices=("none", "zero", "gated", "constant"),
+                        default="none")
     parser.add_argument("--epochs", type=int, default=6)
     parser.add_argument("--steps", type=int, default=100)
     parser.add_argument("--batch", type=int, default=16)

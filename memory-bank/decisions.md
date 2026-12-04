@@ -91,3 +91,12 @@ Existing scaling code stays in place and untouched until a separate decision ope
 The absolute `encode_probe_luma` adapter lost 0.593 dB on an effectively identity checkpoint.
 The corrected comparison applies the encoded model-minus-degraded delta to the probe-derived Off
 reference. Validation selection must span all QP bands before any future retrain.
+
+## 2026-12-04 · Terminate the 1x lightweight CNN path
+
+Clamp-First v3 showed that zero-clamp output remains inside the degraded 3x3 envelope, while the
+absolute GT-envelope ringing gate also fails for Off and CAS before the model acts. In 1:1 heldout
+strips `clamp-zero` has no visible quality step over `Classic+CAS`; it adds only `1.8%–3.3%` edge
+gradient. Gated/constant reach the 4-code wall and fail heldout overshoot. Stop neural training,
+do not relax the gate, and do not build a Metal fp16 kernel. Keep the verified CAS runtime at
+persisted strength `0.0`.

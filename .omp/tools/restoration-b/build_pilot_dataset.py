@@ -5,6 +5,7 @@ All GT/degraded frames are raw limited-range BT.709 420v Y bytes. They are norma
 (code - 16) / 219. The real Gate 0 sequences remain historical validation-only held-out data.
 """
 
+import argparse
 import hashlib
 import json
 import shutil
@@ -12,10 +13,12 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
+import cv2
 
 from dataset_spec import (
     BASELINE, DEGRADATIONS, HEIGHT, MOTION_SEEDS, OVERLAY_SOURCES, PILOT_LIMITS, SCENES,
-    TEXT_ROIS, TOS_SOURCES, WIDTH, degradation_args, gate0_profile, split_plan,
+    SOFTENING_SIGMA, TEXT_ROIS, TOS_SOURCES, WIDTH, degradation_args, gate0_profile, split_plan,
+    softening_sigma,
 )
 from metrics import limited_luma  # noqa: F401 - documents the shared normalization contract
 
@@ -68,6 +71,13 @@ def split_nv12(path, out):
     return frames
 
 
+def soften_luma(code, sigma):
+    """Blur limited-range luma in float32 and quantize back to uint8 codes."""
+    blurred = cv2.GaussianBlur(code.astype(np.float32), (0, 0), sigma)
+    return np.rint(blurred).clip(16, 235).astype(np.uint8)
+
+
+
 def crop_to_full_rgb(seed):
     vertical = max(1, seed // 3)
     return (
@@ -117,14 +127,17 @@ def build_gt(clip_dir, role, scene, clip):
     return frames, shot
 
 
-def degrade(clip_dir, band):
+def degrade(clip_dir, band, seed):
     out = clip_dir / "degraded" / band["name"]
     out.mkdir(parents=True, exist_ok=True)
     neutral = out / "neutral.nv12"
-    neutral.write_bytes(b"".join(
-        path.read_bytes() + bytes([128]) * (WIDTH * HEIGHT // 2)
-        for path in sorted((clip_dir / "gt").glob("frame-*.y"))[:FRAMES]
-    ))
+    sigma = softening_sigma(band["name"], seed)
+    chunks = []
+    for path in sorted((clip_dir / "gt").glob("frame-*.y"))[:FRAMES]:
+        code = np.fromfile(path, dtype=np.uint8).reshape(HEIGHT, WIDTH)
+        chunks.append(soften_luma(code, sigma).tobytes()
+                      + bytes([128]) * (WIDTH * HEIGHT // 2))
+    neutral.write_bytes(b"".join(chunks))
     encoded = out / "encoded.mp4"
     run([
         "ffmpeg", "-y", "-v", "error",
@@ -145,6 +158,7 @@ def degrade(clip_dir, band):
     return frames
 
 
+
 def build_synthetic():
     plan = split_plan()
     entries = []
@@ -154,7 +168,7 @@ def build_synthetic():
                 clip_dir = PILOT / role / scene / clip
                 gt_files, shot = build_gt(clip_dir, role, scene, clip)
                 for band in DEGRADATIONS:
-                    degraded = degrade(clip_dir, band)
+                    degraded = degrade(clip_dir, band, clip_seed(role, clip))
                     entries.append({
                         "id": f"{role}/{scene}/{clip}/{band['name']}",
                         "role": role,
@@ -213,15 +227,30 @@ def build_heldout():
     return entries
 
 
+def set_dataset_root(root):
+    global DATASET, PILOT, HELDOUT
+    DATASET = Path(root)
+    PILOT = DATASET / "pilot"
+    HELDOUT = DATASET / "heldout"
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", default=str(DATASET))
+    parser.add_argument("--force", action="store_true")
+    args = parser.parse_args()
+    set_dataset_root(Path(args.root))
+    if PILOT.exists() and not args.force:
+        raise SystemExit(f"pilot already exists: {PILOT}; pass --force only for a scratch root")
     if PILOT.exists():
         shutil.rmtree(PILOT)
     PILOT.mkdir(parents=True)
     manifest = {
-        "version": 4,
-        "scope": "1080p60 SDR limited-range BT.709 420v luma restoration",
+        "version": 5,
+        "scope": "1080p60 SDR limited-range BT.709 420v luma restoration with layered softening",
         "pilot_limits": PILOT_LIMITS,
         "scale": "raw Y codes [16, 235] normalized by (code - 16) / 219",
+        "softeningSigma": SOFTENING_SIGMA,
         "baseline": BASELINE,
         "attribution": ATTRIBUTION,
         "text_rois": TEXT_ROIS,
@@ -233,6 +262,7 @@ def main():
         },
         "pairs": build_synthetic() + build_heldout(),
     }
+    DATASET.mkdir(parents=True, exist_ok=True)
     (DATASET / "dataset.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"dataset pairs: {len(manifest['pairs'])} entries; manifest {DATASET / 'dataset.json'}")
 

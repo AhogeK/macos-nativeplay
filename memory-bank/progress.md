@@ -63,6 +63,24 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
   Report: `.omp/report/2026-12-03/restoration-b/loss-ablation.md`.
 - Task 4 rejection withdrawn after adapter audit; route 1 is Native 1080p Classic + Clamped CAS.
   Fixed 1440p/4K scaling is no longer a goal; no scaling code is removed in this round.
+- Native Classic + Clamped CAS runtime implemented under the approved short design: effective-mode
+  gate, precompiled Metal pipeline, isolated texture B, zero-cost strength 0, persisted strength,
+  C-key A/B bypass, and `classic+cas` HUD. Full Swift suite passes; PS5 A/B not run yet.
+- CAS review fixes applied: separator regression test, bypass note, texture B size check, and
+  design/logging alignment. Build and full test suite rerun after the fixes.
+- Packaged local build 89 for Native Classic vs Classic+CAS PS5 A/B; no runtime commit yet.
+- Log later parsed: Classic GPU median 0.990 ms vs Classic+CAS 1.205 ms, no drops; visual effect
+  weak. CAS remains unaccepted and uncommitted.
+- Changed CAS default to `0.0` with TDD; 143 XCTest + 17 Swift Testing pass; local app repackaged.
+- Wrote Neural v2 three-gate implementation plan; no experiment run yet.
+- Gate 1 passed: layered softening with one calibration, 19.36% mean gradient drop, CAS baseline
+  between Off and GT; calibrated dataset locked for six Gate 2 runs.
+- Gate 2 completed with six runs; no candidate passed because local overshoot exceeded `4 codes`.
+  Gate 3 and Metal kernel remain blocked; report `neural-v2-gate2.md` written.
+- Wrote read-only overshoot attribution: mixed physical peak restoration and ringing; Gate 2 STOP
+  stands, v3 clamp-first design needs approval before work starts.
+- Clamp-First v3 closed the 1x CNN path after visual arbitration and Off/CAS ringing baselines.
+  CAS remains the verified 1080p runtime at default `0.0`; no Task 4A kernel.
 
 ## Planned versions
 

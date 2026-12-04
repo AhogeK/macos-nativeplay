@@ -31,6 +31,15 @@ queue at source cadence. Classic composes the luma bilateral with a grainless wi
 legacy/offline keeps grain. A whole-`preRender` budget lock is one-way for the session.
 Contract details: `memory-bank/domains/restoration/`.
 
+## Native CAS second pass
+
+`Sources/FramePlanning/ClampedCasPolicy.swift` gates the second pass on the effective restoration
+mode, Native resolution, SDR, and a positive effective strength. `Renderer.swift` prebuilds the
+pipeline, keeps the clear and CAS textures separate, submits the CAS encoder only in `preRender`,
+and reports `classic+cas` only when that pass ran. The stored strength and transient `C` bypass are
+separate; changing the slider or resetting clears the bypass. No fixed-resolution scaling stage is
+part of this route.
+
 ## AI knowledge flow
 
 `AGENTS.md` binds behavior. `memory-bank/index.yaml` routes. Domain packs carry durable knowledge. `.omp/` carries work

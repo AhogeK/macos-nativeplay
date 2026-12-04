@@ -17,6 +17,19 @@ This is the authority for report archives. Raw reports are evidence, not active 
 - [2026-12-03 restoration Phase B Task 4](2026-12-03/restoration-b/loss-ablation.md) — v4 ablations;
   absolute-adapter rejection withdrawn; delta-domain refresh keeps Task 4A deferred.
 - [2026-12-03 restoration Phase B Task 4 diagnostic](2026-12-03/restoration-b/task4-diagnostic.md) — 200-update ablation, Off/CAS path mismatch, held-out 420f metadata, and CAS headroom correction.
+- [2026-12-04 Native CAS runtime](2026-12-04/restoration-b/native-cas-code-review.md) — isolated
+  runtime, review fixes, full diff, and local build 89 handoff.
+- [2026-12-04 Native CAS A/B](2026-12-04/restoration-b/native-cas-ab.md) — zero drops, +0.215 ms
+  median GPU cost, weak visual gain; CAS default changed to `0.0`.
+- [2026-12-04 Neural v2 Gate 1](2026-12-04/restoration-b/neural-v2-gate1.md) — calibrated
+  layered softening, 19.36% mean edge drop, CAS between Off and GT; GO to Gate 2.
+- [2026-12-04 Neural v2 Gate 2](2026-12-04/restoration-b/neural-v2-gate2.md) — six converged runs;
+  all failed local overshoot; STOP before Gate 3.
+- [2026-12-04 Neural v2 overshoot attribution](2026-12-04/restoration-b/neural-v2-overshoot-diagnostic.md)
+  — heldout fractions, GT-vs-degraded physical baseline, and model-vs-GT ringing evidence.
+- [2026-12-04 Neural v3 Clamp-First](2026-12-04/restoration-b/neural-v3-gates.md) — final
+  arbitration terminates the 1x CNN path; Off/CAS GT-envelope baselines and visual strip evidence
+  recorded, no Metal kernel.
 
 ## Archived clusters
 

@@ -18,8 +18,9 @@ Metal compute with fp16 buffers; Core ML/ANE is only a budget fallback experimen
 
 **Spec:** `.omp/design/1080p-restoration-design.md`
 
-**Status:** Tasks 0-3 complete and committed locally. Task 4 rejection is withdrawn after the delta
-adapter audit; next step is the Native 1080p Classic + Clamped CAS runtime design and PS5 A/B.
+**Status:** Tasks 0-3 complete and committed locally. Native Classic + Clamped CAS is the verified
+runtime with persisted strength `0.0`. The 1x lightweight CNN path is terminated after v3 visual
+and heldout arbitration; Task 4A/5/6 do not start.
 
 
 ## Global Constraints
@@ -209,11 +210,11 @@ if all gates pass.
   Recorded PSNR/SSIM/MAE overall and by QP 22 vs 34/40, plus text ROI gradients and overshoot for
   Off, Classic+ClampedCAS, and each model.
 - [x] **Step 5: Write the report**
-  The v4 rerun used 24 distinct shots, 9 converged models, shared-domain probe metrics, and
-  four-clip held-out gates. The original rejection was withdrawn after the delta adapter audit;
-  the report is being refreshed from existing checkpoints.
+  Nine converged models were compared in the shared probe domain. Clamp-First v3 ran three arms;
+  visual arbitration and heldout safety terminated the 1x CNN path. See
+  `.omp/report/2026-12-04/restoration-b/neural-v3-gates.md`.
 
-### Task 4A: Weight export and Metal fp16 probe bridge — deferred, not started
+### Task 4A: Weight export and Metal fp16 probe bridge — terminated
 
 **Files:**
 - Create: `.omp/tools/restoration-b/export_weights.py`

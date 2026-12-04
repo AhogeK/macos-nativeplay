@@ -8,6 +8,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+LOCKED_DATASET = (ROOT / ".omp/research/20261203-restoration-b/"
+                  "dataset-softened-calibrated/dataset.json")
 from audit_dataset import load_y  # noqa: E402
 from metrics import (  # noqa: E402
     image_top1_gradient, limited_luma, mean_abs_error, psnr_db, top_gradient,
@@ -204,6 +206,17 @@ class DatasetSpecTests(unittest.TestCase):
         self.assertTrue(entries)
         for entry in entries:
             self.assertTrue(Path(entry["gtPng"][0]).exists(), entry["id"])
+
+    @unittest.skipUnless(LOCKED_DATASET.exists(), "locked dataset is not present")
+    def test_locked_softened_dataset_has_zero_hash_overlap(self):
+        manifest = json.loads(LOCKED_DATASET.read_text())
+
+        for key in ("gt_sha256", "degraded_sha256"):
+            train_hashes = {sha for pair in manifest["pairs"]
+                            if pair["role"] == "train" for sha in pair[key]}
+            validation_hashes = {sha for pair in manifest["pairs"]
+                                 if pair["role"] == "validation" for sha in pair[key]}
+            self.assertEqual(train_hashes & validation_hashes, set())
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

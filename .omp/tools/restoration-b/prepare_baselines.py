@@ -29,7 +29,7 @@ def load_y(path):
     return data.reshape(HEIGHT, WIDTH)
 
 
-def write_combined_fixture(pairs, key, fixture, frames_per_pair):
+def write_combined_fixture(pairs, key, fixture, frames_per_pair, root):
     fixture.mkdir(parents=True, exist_ok=True)
     paths = []
     starts = {}
@@ -39,7 +39,7 @@ def write_combined_fixture(pairs, key, fixture, frames_per_pair):
         choices = np.linspace(0, pair["frames"] - 1,
                               min(frames_per_pair, pair["frames"])).round().astype(int)
         indices[pair["id"]] = choices.tolist()
-        paths.extend(DATASET / pair[key][index] for index in choices)
+        paths.extend(root / pair[key][index] for index in choices)
     meta = {
         "width": WIDTH, "height": HEIGHT, "pixelFormat": 875704438,
         "bitsPerComponent": 8, "planes": 2, "bytesPerRowY": WIDTH, "heightY": HEIGHT,
@@ -79,7 +79,8 @@ def main():
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
-    manifest = json.loads(Path(args.manifest).read_text())
+    manifest_path = Path(args.manifest)
+    manifest = json.loads(manifest_path.read_text())
     pairs = [pair for pair in manifest["pairs"] if pair["role"] == "validation"]
     output = Path(args.output)
     if args.force and output.exists():
@@ -94,9 +95,9 @@ def main():
     probe_dir = output / "probe" / "combined-degraded"
     gt_probe_dir = output / "gt-probe" / "combined-gt"
     starts, indices, total = write_combined_fixture(
-        pairs, "degraded", fixture, args.frames_per_pair)
+        pairs, "degraded", fixture, args.frames_per_pair, manifest_path.parent)
     gt_starts, gt_indices, gt_total = write_combined_fixture(
-        pairs, "gt", gt_fixture, args.frames_per_pair)
+        pairs, "gt", gt_fixture, args.frames_per_pair, manifest_path.parent)
     if starts != gt_starts or indices != gt_indices or total != gt_total:
         raise RuntimeError("degraded and GT fixture offsets disagree")
     run_probe(probe, fixture, probe_dir, total, "classicClampedCas", 0.5)
@@ -111,10 +112,10 @@ def main():
         end = start + len(frame_indices)
         off_png, cas_png, gt_png = all_off[start:end], all_cas[start:end], all_gt[start:end]
         first = frame_indices[0]
-        y0 = load_y(DATASET / pair["degraded"][first]).astype(np.float32)
+        y0 = load_y(manifest_path.parent / pair["degraded"][first]).astype(np.float32)
         normalized = (y0 - 16.0) / 219.0
         error = float(np.mean(np.abs(load_probe_luma(off_png[0]) - normalized)))
-        clean = load_y(DATASET / pair["gt"][first]).astype(np.float32)
+        clean = load_y(manifest_path.parent / pair["gt"][first]).astype(np.float32)
         gt_error = float(np.mean(np.abs(load_probe_luma(gt_png[0]) - (clean - 16.0) / 219.0)))
         if max(error, gt_error) > 0.01:
             raise RuntimeError(f"{pair['id']}: probe range mismatch "

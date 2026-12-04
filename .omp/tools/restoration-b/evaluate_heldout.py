@@ -13,7 +13,7 @@ import torch
 
 from probe_luma import load_probe_luma
 from metrics import top1_gradient_2d
-from train import ResidualCNN, local_overshoot
+from train import local_overshoot, model_from_checkpoint
 
 ROOT = Path(__file__).resolve().parents[3]
 DATASET = ROOT / ".omp/research/20261203-restoration-b/dataset"
@@ -23,6 +23,19 @@ DEFAULT_WEIGHTS = (ROOT / ".omp/research/20261203-restoration-b/task4-training/"
 Y_BYTES = 1920 * 1080
 ROI = (40, 60, 900, 300)
 
+
+def load_manifest(root):
+    return json.loads((Path(root) / "dataset.json").read_text())
+
+
+def heldout_clip_dir(root, clip):
+    return Path(root) / "heldout" / clip
+
+
+
+
+def build_model(checkpoint, device):
+    return model_from_checkpoint(checkpoint, device)
 
 def normalize(code, pixel_format):
     if pixel_format == 875704438:
@@ -62,18 +75,19 @@ def crop_strip(off, model, cas, path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--weights", default=str(DEFAULT_WEIGHTS))
+    parser.add_argument("--dataset", default=str(DATASET))
     parser.add_argument("--probe", default=str(DEFAULT_PROBE))
     parser.add_argument("--output", default=str(
         ROOT / ".omp/research/20261203-restoration-b/task4-heldout"))
     parser.add_argument("--device", default="auto")
     parser.add_argument("--probe-cache", default=None)
     args = parser.parse_args()
+    dataset_root = Path(args.dataset).resolve()
     probe_cache = Path(args.probe_cache) if args.probe_cache else None
     checkpoint = torch.load(args.weights, map_location="cpu", weights_only=False)
     device = torch.device(args.device if args.device != "auto" else
                           ("mps" if torch.backends.mps.is_available() else "cpu"))
-    model = ResidualCNN(checkpoint["arch"]).to(device)
-    model.load_state_dict(checkpoint["state_dict"])
+    model = build_model(checkpoint, device)
     model.eval()
     probe = Path(args.probe)
     if probe_cache is None and not probe.exists():
@@ -81,14 +95,16 @@ def main():
 
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
-    manifest = json.loads((DATASET / "dataset.json").read_text())
+    manifest = load_manifest(dataset_root)
     clips = [pair for pair in manifest["pairs"] if pair["role"] == "heldout"]
     report = {"weights": args.weights, "checkpointArch": checkpoint["arch"],
               "clips": {}, "roi": ROI}
 
     for pair in clips:
-        clip_dir = DATASET / "heldout" / pair["clip"]
+        clip_dir = heldout_clip_dir(dataset_root, pair["clip"])
         meta = json.loads((clip_dir / "meta.json").read_text())
+        if meta["pixelFormat"] != 875704438:
+            raise RuntimeError(f"{pair['clip']}: expected 420v metadata, got {meta['pixelFormat']}")
         rows = [json.loads(line) for line in
                 (clip_dir / "index.jsonl").read_text().splitlines() if line.strip()]
         probe_dir = (probe_cache / pair["clip"] if probe_cache

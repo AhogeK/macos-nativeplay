@@ -5,10 +5,11 @@
 - `Sources/FramePlanning/RestorationMode.swift`
 - `Sources/FramePlanning/RestorationBudgetPolicy.swift`
 - `Sources/FramePlanning/SettingsMigration.swift`
-- `Sources/RenderShaders/ClearShaderSource.swift`
+- `Sources/FramePlanning/ClampedCasPolicy.swift`
+- `Sources/RenderShaders/ClampedCasShaderSource.swift`
 - `Sources/PS5Stream/Renderer.swift`
 - `Sources/PS5Stream/main.swift`
-- `Tests/FramePlanningTests/RestorationModeTests.swift`
+- `Tests/FramePlanningTests/ClampedCasPolicyTests.swift`
 - `Tests/FramePlanningTests/RestorationBudgetPolicyTests.swift`
 - `Tests/FramePlanningTests/ShaderCompileTests.swift`
 - `Sources/EnhancementProbe/main.swift` (`--restore` probe arm)
@@ -23,8 +24,8 @@
 - Shader values: `0=off`, `1=classic`, `2=legacyClear`; `neural` resolves 0; `restorationStrength` 0...1.
 - Migration: absent -> off; `cleanup=true` -> classic; `cleanup=false` -> off; invalid -> off.
 - HDR bypass: `RestorationMode.effective` returns off for `isTenBit`; `clearfrag` also returns early.
-- Budget: single pass < 1.5 ms; total `preRender` < 16.7 ms; lock after 3 over-budget frames;
-  reset only on user mode change or stream reconnect.
+- CAS gate: effective Classic + Native + SDR + effective strength > 0; budget lock resolves mode to Off.
+- CAS strength key `clampedCasStrength`, default 0.5; `C` toggles transient bypass only.
 - Chroma regression: constant `Cb=Cr=134` plus a white luma line must stay magenta; green means
   the `chromaBicubic` fallback or `ClearChromaRegressionTests` is broken. `Left` is `shiftX=+0.25`,
   `shiftY=0`.
@@ -49,10 +50,11 @@
 - Dataset manifest: `.omp/report/2026-12-03/restoration-b/dataset-manifest.md`
 - Machine dataset: `.omp/research/20261203-restoration-b/dataset/dataset.json`
 - Task 4 model design: `.omp/design/restoration-b-model.md`
-- Task 4 loss report: `.omp/report/2026-12-03/restoration-b/loss-ablation.md`
+- Runtime CAS design: `.omp/design/classic-clamped-cas-runtime.md`
+- Runtime CAS plan: `.omp/plans/native-clamped-cas-runtime-plan.md`
 
 ## Verification commands
 
-- `swift test --filter 'Restoration|ShaderCompile|ClearChroma|OutputResolution'`
+- `swift test --filter 'Restoration|ShaderCompile|ClearChroma|OutputResolution|ClampedCasPolicy'`
 - `swift build --product EnhancementProbe`
 - `.build/debug/EnhancementProbe --input DIR --output DIR --scale 1 --restore classic --repeat 5`

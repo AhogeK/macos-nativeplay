@@ -95,6 +95,21 @@ DEGRADATIONS = (
     {"name": "severe", "qp": 40},
 )
 
+SOFTENING_SIGMA = {
+    "light": (0.35, 0.40),
+    "medium": (0.47, 0.53),
+    "heavy": (0.56, 0.62),
+    "severe": (0.66, 0.72),
+}
+
+
+def softening_sigma(band_name, seed):
+    """Return a deterministic Gaussian sigma inside the band's closed interval."""
+    low, high = SOFTENING_SIGMA[band_name]
+    fraction = (int(seed) * 37 % 101) / 100.0
+    return low + fraction * (high - low)
+
+
 X265_LOW_LATENCY = (
     "bframes=0:rc-lookahead=0:b-adapt=0:scenecut=0:"
     "keyint=60:min-keyint=60:open-gop=0"
