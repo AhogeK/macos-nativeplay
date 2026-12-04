@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Local pre-commit wrapper for the AI/public staged-path boundary guard.
+set -uo pipefail
+root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+exec "$root/.omp/tools/check-commit-boundary.sh"
