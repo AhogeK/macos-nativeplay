@@ -81,6 +81,13 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
   stands, v3 clamp-first design needs approval before work starts.
 - Clamp-First v3 closed the 1x CNN path after visual arbitration and Off/CAS ringing baselines.
   CAS remains the verified 1080p runtime at default `0.0`; no Task 4A kernel.
+- Audited Native final presentation: no app-side bilinear pass, but fixed 1920x1080 drawable is
+  compositor-scaled on HiDPI windows. Documented as a separate future experiment, not a fix.
+- Native temporal fusion probe completed with hard STOP: zero overshoot and lower MAD, but no
+  visible gain and consistently lower edge gradient than Classic+CAS; no runtime work started.
+- Explicit Clamped CAS option replaced the hidden slider and transient bypass. Settings now shows
+  Off/Low/Medium/High, persists current and last non-zero levels, and `C` toggles Off to the last
+  level (fallback Medium). Rebuilt UI and full Swift suite verified; not committed.
 
 ## Planned versions
 

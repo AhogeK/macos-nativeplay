@@ -25,7 +25,9 @@
 - Migration: absent -> off; `cleanup=true` -> classic; `cleanup=false` -> off; invalid -> off.
 - HDR bypass: `RestorationMode.effective` returns off for `isTenBit`; `clearfrag` also returns early.
 - CAS gate: effective Classic + Native + SDR + effective strength > 0; budget lock resolves mode to Off.
-- CAS strength key `clampedCasStrength`, default 0.5; `C` toggles transient bypass only.
+- CAS level keys `clampedCasStrength` and `clampedCasLastStrength`; `ClampedCasLevel` maps
+  Off/Low/Medium/High to 0/0.25/0.5/1. `C` toggles Off to the last non-zero level (fallback Medium)
+  and persists it. Default level is Off.
 - Chroma regression: constant `Cb=Cr=134` plus a white luma line must stay magenta; green means
   the `chromaBicubic` fallback or `ClearChromaRegressionTests` is broken. `Left` is `shiftX=+0.25`,
   `shiftY=0`.

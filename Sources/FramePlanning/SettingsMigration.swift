@@ -42,7 +42,20 @@ public enum SettingsMigration {
         guard values.keys.contains("clampedCasStrength"),
               let stored = finiteDouble(values["clampedCasStrength"])
         else { return SettingsDefaults.clampedCasStrength }
-        return min(max(stored, 0), 1)
+        return ClampedCasLevel(strength: stored).strength
+    }
+
+    public static func clampedCasLastStrength(from values: [String: Any]) -> Double {
+        if values.keys.contains("clampedCasLastStrength"),
+           let stored = finiteDouble(values["clampedCasLastStrength"]),
+           stored > SettingsDefaults.clampedCasStrength {
+            return ClampedCasLevel(strength: min(stored, 1)).strength
+        }
+        if let active = finiteDouble(values["clampedCasStrength"]),
+           active > SettingsDefaults.clampedCasStrength {
+            return ClampedCasLevel(strength: active).strength
+        }
+        return SettingsDefaults.clampedCasLastStrength
     }
 
     public static func streamMode(from values: [String: Any]) -> StreamMode {

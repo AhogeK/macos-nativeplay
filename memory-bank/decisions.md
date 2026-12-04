@@ -100,3 +100,18 @@ strips `clamp-zero` has no visible quality step over `Classic+CAS`; it adds only
 gradient. Gated/constant reach the 4-code wall and fail heldout overshoot. Stop neural training,
 do not relax the gate, and do not build a Metal fp16 kernel. Keep the verified CAS runtime at
 persisted strength `0.0`.
+
+## 2026-12-04 · Stop the conservative temporal fusion path
+
+A user-approved offline probe aligned up to three earlier luma frames on four real 30-frame PS5
+clips and clamped fusion to the current 3x3 envelope. Overshoot stayed at zero and temporal MAD
+fell, but edge gradient was only `0.870–0.944` of Classic+CAS and 1:1 strips showed no visible
+crispness gain. Stop this path; do not start temporal training, Metal compute, or a capture-card
+workstream from this evidence.
+
+## 2026-12-04 · Make Clamped CAS an explicit option
+
+The hidden strength slider plus `C` transient bypass looked inactive at the default. A permanent
+four-level popup is clearer; `C` toggles Off to the last non-zero level and persists the result.
+Activation still requires Native + effective Classic + SDR, and no new Restoration mode was added.
+README and the settings note use the same level names and keyboard behavior.

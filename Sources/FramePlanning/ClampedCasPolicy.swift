@@ -1,26 +1,57 @@
 import Foundation
 
-/// Persisted strength plus the transient `C`-key A/B bypass. The bypass never changes the
-/// stored value: moving the slider or resetting settings clears it.
+/// Discrete Native Classic CAS strengths exposed in settings.
+public enum ClampedCasLevel: String, CaseIterable, Sendable {
+    case off, low, medium, high
+
+    public var strength: Double {
+        switch self {
+        case .off: return 0
+        case .low: return 0.25
+        case .medium: return 0.5
+        case .high: return 1
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .off: return "Off"
+        case .low: return "Low"
+        case .medium: return "Medium"
+        case .high: return "High"
+        }
+    }
+
+    public init(strength: Double) {
+        guard strength.isFinite else { self = .off; return }
+        if strength < 0.125 { self = .off }
+        else if strength < 0.375 { self = .low }
+        else if strength < 0.75 { self = .medium }
+        else { self = .high }
+    }
+}
+
+/// Persisted current level and the last non-zero level used by the C shortcut.
 public struct ClampedCasState: Equatable, Sendable {
-    public private(set) var storedStrength: Double
-    public private(set) var temporaryBypass: Bool
+    public private(set) var level: ClampedCasLevel
+    public private(set) var lastNonZeroLevel: ClampedCasLevel
 
-    public init(storedStrength: Double = SettingsDefaults.clampedCasStrength,
-                temporaryBypass: Bool = false) {
-        self.storedStrength = min(max(storedStrength, 0), 1)
-        self.temporaryBypass = temporaryBypass
+    public init(level: ClampedCasLevel = .off,
+                lastNonZeroLevel: ClampedCasLevel = .medium) {
+        self.level = level
+        self.lastNonZeroLevel = lastNonZeroLevel == .off ? .medium : lastNonZeroLevel
     }
 
-    public var effectiveStrength: Double { temporaryBypass ? 0 : storedStrength }
+    public var storedStrength: Double { level.strength }
+    public var effectiveStrength: Double { level.strength }
 
-    public mutating func toggleBypass() {
-        temporaryBypass.toggle()
+    public mutating func setLevel(_ newLevel: ClampedCasLevel) {
+        level = newLevel
+        if newLevel != .off { lastNonZeroLevel = newLevel }
     }
 
-    public mutating func setStoredStrength(_ value: Double) {
-        storedStrength = min(max(value, 0), 1)
-        temporaryBypass = false
+    public mutating func toggleLevel() {
+        setLevel(level == .off ? lastNonZeroLevel : .off)
     }
 
     public mutating func reset() {
@@ -28,8 +59,9 @@ public struct ClampedCasState: Equatable, Sendable {
     }
 
     public var note: String {
-        let base = String(format: "Native Classic CAS %.2f · C toggles A/B", storedStrength)
-        return temporaryBypass ? base + " · bypassed" : base
+        level == .off
+            ? "Native Classic SDR CAS Off · C enables \(lastNonZeroLevel.label)"
+            : "Native Classic SDR CAS \(level.label) · C disables"
     }
 }
 
@@ -43,6 +75,6 @@ public enum ClampedCasPolicy {
         effectiveMode == .classic
             && resolution == .native
             && !isTenBit
-            && state.effectiveStrength > 0
+            && state.level != .off
     }
 }

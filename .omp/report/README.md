@@ -30,6 +30,10 @@ This is the authority for report archives. Raw reports are evidence, not active 
 - [2026-12-04 Neural v3 Clamp-First](2026-12-04/restoration-b/neural-v3-gates.md) — final
   arbitration terminates the 1x CNN path; Off/CAS GT-envelope baselines and visual strip evidence
   recorded, no Metal kernel.
+- [2026-12-04 Native presentation path](2026-12-04/restoration-b/native-presentation-path.md) —
+  Metal stays 1:1; a system composite scale remains on HiDPI windows, no app-side bilinear pass.
+- [2026-12-04 Native temporal probe](2026-12-04/restoration-b/native-temporal-probe.md) —
+  motion-aligned luma fusion was stable but softer than Classic+CAS; hard STOP.
 
 ## Archived clusters
 

@@ -30,6 +30,7 @@ public enum SettingsDefaults {
     public static let outputResolution: OutputResolution = .p2160
     public static let sharpness = 0.50
     public static let clampedCasStrength = 0.0
+    public static let clampedCasLastStrength = 0.5
     public static let hudEnabled = true
     public static let hudOpacity = 0.35
     public static let audioVolume: Float = 1.0
@@ -47,5 +48,6 @@ public enum SettingsDefaults {
         "audioVolume",
         "vibration",
         "clampedCasStrength",
+        "clampedCasLastStrength",
     ]
 }

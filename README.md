@@ -110,6 +110,7 @@ Press **S** or **⌘,** to open settings.
 |---|---|
 | **Stream** | Read-only source cadence readout |
 | **Restoration** | `Off` or `Classic`; Neural is hidden until Phase B |
+| **CAS** | `Off`, `Low`, `Medium`, or `High`; active only for Native + Classic SDR |
 | **Mode** | `VSync 60`, `Low latency`, or `Frame generation 60→120` |
 | **Resolution** | `Native`, `1440p`, or `4K` |
 | **Sharpness** | RCAS sharpness, 0…1; hidden for `Native` |
@@ -126,6 +127,7 @@ Defaults: VSync, 4K output, sharpness 0.50, restoration off for new profiles, HU
 |---|---|
 | `S` / `⌘,` | Show or hide settings |
 | `D` | Toggle Restoration between `Off` and `Classic` |
+| `C` | Toggle CAS between `Off` and the last non-zero level |
 | `V` | Arm the next decoded frame dump |
 | `M` | Toggle microphone |
 | `⌃⌘F` | Toggle full screen |

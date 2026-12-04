@@ -57,7 +57,8 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   `>= off`) is accepted; Task 5 is wired.
 - No strong block-boundary signal was found; Phase A should target deringing, edge protection,
   and chroma preservation, not a deblocking pass.
-- The Task 5 wiring, chroma fix, classic bilateral, tests, and this memory update are uncommitted; no push.
+- Task 5 wiring, chroma fix, classic bilateral, tests, and Phase A archive are committed and pushed;
+  Phase A is closed. The explicit CAS option below is the current uncommitted change.
 
 ## AI engineering direction
 
@@ -129,20 +130,19 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - Route scope is now strictly 1080p 1x Native SDR. Fixed 1440p/4K EWA+RCAS is removed as a goal;
   existing scaling code stays untouched this round. Next design:
   `.omp/design/classic-clamped-cas-runtime.md`.
-- Native Clamped CAS runtime implemented: effective-mode gate, prebuilt pipeline, separate 1080p
-  `rgba16Float` texture B, `preRender`-only encoder, `strength=0` skip, `clampedCasStrength=0.5`,
-  `C` transient bypass, `classic+cas` HUD, and shared budget policy. Build and 140+17 tests pass;
-  waiting for user review before packaging/PS5 A/B.
-- CAS review fixes: pure `RestorationModeLine` restores the ` · ` separator; settings show
-  `· bypassed` through `clampedCasBypassed`/`clampedCasNote`; texture A/B size checks both textures.
-  Per-frame CAS edges stay in telemetry, matching the short design.
+- Native Clamped CAS runtime originally used `clampedCasStrength=0.5` and a transient `C` bypass.
+  It is superseded by the explicit level option below; the pass gate is still Native + effective
+  Classic + SDR + non-off level.
+- Earlier CAS review fixes restored the ` · ` separator, added the settings note, and checked both
+  texture sizes. The temporary-bypass note is superseded by the explicit CAS level option below;
+  per-frame CAS edges stay in telemetry.
 - Local app packaged at `build/PS5Stream.app` (build 89) after the review fixes; PS5 Native Classic
   vs Classic+CAS A/B is pending. Record HUD text, dark gradient, motion, GPU ms, and drops.
 - Correction: `open -n` still logs to `~/Library/Logs/PS5Stream.log` via detached stdout redirect.
   A/B window 08:10:38–08:13:41: Classic GPU med 0.990 ms vs CAS 1.205 ms; no network/decode/log
   drops; visual effect still weak, so CAS remains unaccepted and uncommitted.
-- CAS persisted default is now `0.0`; Reset returns to `0.0`, `C` at stored `0.0` keeps effective
-  `0.0`. Build/test/package passed after red/green default test.
+- CAS persisted default was first changed to `0.0`; the final shipped state is now an explicit
+  `CAS` popup defaulting to Off, with `C` toggling Off to the last non-zero level.
 - Neural v2 experiment plan approved at `.omp/plans/restoration-b-neural-v2.md`; three gates
   are Gate 1 (softening + CAS baseline), Gate 2 (mixed-QP convergence + hard gates), and Gate 3
   (1:1 visual arbitration).
@@ -159,7 +159,21 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   gate lacked Off/CAS baselines; those baselines also exceed it. `clamp-zero` is visually
   indistinguishable from `Classic+CAS` in 1:1 heldout strips and adds only `1.8%–3.3%` edge
   gradient; gated/constant add real overshoot. Keep CAS at default `0.0`; no Task 4A kernel.
+- Native presentation audit: Metal decode/restoration/CAS/final drawable stay 1920x1080 with
+  nearest copy. HiDPI windows still scale the fixed 1920x1080 CAMetalLayer drawable to backing
+  pixels through Core Animation; exact filter is not app-controlled. This is outside the closed
+  1x CNN scope; a dynamic final drawable needs separate approval and measurement.
+- Conservative temporal fusion probe ran on four 30-frame real PS5 clips. It reduced MAD but was
+  softer than CAS in every clip (`temporal/CAS` edge `0.870–0.944`) and showed no 1:1 visual gain.
+  Hard STOP; no temporal training, Metal kernel, or capture-card workstream follows from it.
 - `Left` is shiftX=+0.25, shiftY=0; only a future `TopLeft` capture needs a vertical field.
 - 新边界 R23：除 `memory-bank/` 外，AI 产物统一放 `.omp/`；技能/harness 的路径要求不得覆盖此规则。
 - 旧 `Tools/relight/` 等 AI-only 路径已迁入 `.omp/tools/`；`.research/`、`.superpowers/` 已删除。
 - 整理完成：raw evidence 在 `.omp/research/`，AI 脚本在 `.omp/tools/`，参考路径已统一改写。
+- Explicit CAS option delivered: `ClampedCasLevel` Off/Low/Medium/High maps to 0/0.25/0.5/1,
+  persists `clampedCasStrength` and `clampedCasLastStrength`, and replaces the hidden slider and
+  transient bypass. Settings displays a permanent `CAS` popup plus Native Classic SDR scope note;
+  `C` toggles Off to the last non-zero level, falling back to Medium. README and settings agree.
+  Rebuilt app AX showed `CAS Medium` and `Native Classic SDR CAS Medium · C disables`.
+- Explicit CAS verification: focused policy/migration/resolution tests passed before the full
+  Swift suite; LSP diagnostics were clean on all changed Swift files. This change is uncommitted.

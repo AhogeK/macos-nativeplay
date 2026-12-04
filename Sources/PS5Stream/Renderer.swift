@@ -78,15 +78,10 @@ final class RenderView: NSView {
     private(set) var outputResolution = SettingsMigration.outputResolution(from: initialSettings)
     private(set) var sharpness = SettingsMigration.sharpness(from: initialSettings)
     private var casState = ClampedCasState()
-    var clampedCasStrength: Double {
+    var clampedCasLevel: ClampedCasLevel {
         lock.lock()
         defer { lock.unlock() }
-        return casState.storedStrength
-    }
-    var clampedCasBypassed: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return casState.temporaryBypass
+        return casState.level
     }
     var clampedCasNote: String {
         lock.lock()
@@ -306,8 +301,11 @@ final class RenderView: NSView {
 
     override init(frame: NSRect) {
         readyPool = ReadyTexturePool(device: device, capacity: 3)
-        casState = ClampedCasState(storedStrength: SettingsMigration.clampedCasStrength(
-            from: UserDefaults.standard.dictionaryRepresentation()))
+        let settings = UserDefaults.standard.dictionaryRepresentation()
+        casState = ClampedCasState(
+            level: ClampedCasLevel(strength: SettingsMigration.clampedCasStrength(from: settings)),
+            lastNonZeroLevel: ClampedCasLevel(
+                strength: SettingsMigration.clampedCasLastStrength(from: settings)))
         super.init(frame: frame)
         let defaults = UserDefaults.standard
         defaults.set(outputResolution.rawValue, forKey: "outputResolution")
@@ -721,27 +719,47 @@ final class RenderView: NSView {
         onSettingsChanged?()
     }
 
-    /// Persist the slider value. Any slider interaction clears the transient C-key bypass.
-    func setClampedCasStrength(_ value: Double) {
+    /// Persist the selected CAS level and remember non-zero choices for the C shortcut.
+    func setClampedCasLevel(_ level: ClampedCasLevel) {
         lock.lock()
         let before = casState
-        casState.setStoredStrength(value)
+        casState.setLevel(level)
         let changed = before != casState
-        let stored = casState.storedStrength
+        let current = casState.storedStrength
+        let last = casState.lastNonZeroLevel.strength
         lock.unlock()
         guard changed else { return }
-        UserDefaults.standard.set(stored, forKey: "clampedCasStrength")
-        print(String(format: "render: CAS strength %.2f", stored))
+        UserDefaults.standard.set(current, forKey: "clampedCasStrength")
+        UserDefaults.standard.set(last, forKey: "clampedCasLastStrength")
+        print(String(format: "render: CAS level %@ strength %.2f", level.label, current))
         onSettingsChanged?()
     }
 
-    /// C-key A/B bypass: effective strength toggles to zero without touching the persisted value.
-    func toggleClampedCasBypass() {
+    /// C toggles Off to the last non-zero level, or back to Off; both states persist.
+    func toggleClampedCas() {
         lock.lock()
-        casState.toggleBypass()
-        let bypassed = casState.temporaryBypass
+        casState.toggleLevel()
+        let level = casState.level
+        let current = casState.storedStrength
+        let last = casState.lastNonZeroLevel.strength
         lock.unlock()
-        print("render: CAS temporary bypass \(bypassed ? "on" : "off")")
+        UserDefaults.standard.set(current, forKey: "clampedCasStrength")
+        UserDefaults.standard.set(last, forKey: "clampedCasLastStrength")
+        print(String(format: "render: CAS level %@ strength %.2f", level.label, current))
+        onSettingsChanged?()
+    }
+
+    private func resetClampedCas() {
+        lock.lock()
+        let before = casState
+        casState.reset()
+        let changed = before != casState
+        lock.unlock()
+        guard changed else { return }
+        UserDefaults.standard.set(SettingsDefaults.clampedCasStrength,
+                                  forKey: "clampedCasStrength")
+        UserDefaults.standard.set(SettingsDefaults.clampedCasLastStrength,
+                                  forKey: "clampedCasLastStrength")
         onSettingsChanged?()
     }
 
@@ -750,7 +768,7 @@ final class RenderView: NSView {
         setStreamMode(SettingsDefaults.streamMode)
         setOutputResolution(SettingsDefaults.outputResolution)
         setSharpness(SettingsDefaults.sharpness)
-        setClampedCasStrength(SettingsDefaults.clampedCasStrength)
+        resetClampedCas()
         setHUDEnabled(SettingsDefaults.hudEnabled)
         setHUDOpacity(SettingsDefaults.hudOpacity)
     }
@@ -1112,7 +1130,7 @@ final class RenderView: NSView {
         let cmd = event.modifierFlags.contains(.command)
         switch event.charactersIgnoringModifiers {
         case "d" where !cmd: setRestorationMode(cleanup ? .off : .classic)
-        case "c" where !cmd: toggleClampedCasBypass()
+        case "c" where !cmd: toggleClampedCas()
         case "v" where !cmd: armFrameDump()
         case "s" where !cmd: onToggleSettings?()
         case "q" where cmd: NSApp.terminate(nil)

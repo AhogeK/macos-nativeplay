@@ -58,6 +58,13 @@ Use `sqrt` luma for perceptual contrast weights, add one shared RGB delta to pre
 clamp every channel to the local 3x3 min/max. Strength 0 must remain exact identity. The early-stop
 gate records a GO gap, not a STOP: CAS improves gradients but stays visibly softer than clean GT.
 
+## Expose CAS as a level, not a hidden strength
+
+Use `ClampedCasLevel` for UI and persistence; raw strength is internal. The settings row is always
+visible, but the pass stays conditional on Native + effective Classic + SDR. `C` must restore the
+last non-zero level, with Medium fallback, and persist the new level. Keep README and the settings
+note in sync.
+
 ## Keep dataset scale and baseline fixed
 
 Phase B data stores limited-range BT.709 420v Y `[16, 235]` and normalizes it with `(code - 16) / 219`.
