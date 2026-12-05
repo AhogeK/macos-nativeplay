@@ -32,7 +32,7 @@ public enum StreamMode: String, CaseIterable, Equatable {
         switch self {
         case .vsync: return "Default · 60 FPS, VSync"
         case .lowLatency: return "Direct present · may tear · no frame generation"
-        case .frameGeneration: return "Fixed cadence · 1–2 frame latency"
+        case .frameGeneration: return "Fixed cadence · ~33 ms buffered latency"
         }
     }
 }

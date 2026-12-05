@@ -75,6 +75,24 @@ final class FrameGenerationPlanTests: XCTestCase {
                                                              sad: 0.30))
     }
 
+    func testLocalMotionPeakUsesMotionCompensatedPhase() {
+        XCTAssertTrue(FrameGenerationPlan.shouldUseMotionCompensatedPhase(
+            globalSad: 0.03, localPeakSad: 0.30))
+        XCTAssertEqual(
+            FrameGenerationPlan.interpolationPhase(useMotionCompensatedPhase: true), 0.75,
+            accuracy: 1e-6)
+        XCTAssertEqual(
+            FrameGenerationPlan.interpolationPhase(useMotionCompensatedPhase: false), 0.5,
+            accuracy: 1e-6)
+    }
+
+    func testLocalMotionPeakRequiresBothPeakAndRatio() {
+        XCTAssertFalse(FrameGenerationPlan.shouldUseMotionCompensatedPhase(
+            globalSad: 0.03, localPeakSad: 0.06))
+        XCTAssertFalse(FrameGenerationPlan.shouldUseMotionCompensatedPhase(
+            globalSad: 0.20, localPeakSad: 0.30))
+    }
+
     func testStaticBypassEntersAtLowerThreshold() {
         XCTAssertTrue(FrameGenerationPlan.shouldBypassStatic(
             currentlyBypassed: false, sad: 0.0010))
