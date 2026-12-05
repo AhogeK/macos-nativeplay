@@ -25,7 +25,7 @@ The three modes are mutually exclusive and persist across launches.
 |---|---|---|
 | **VSync 60** | Default. 60 FPS with VSync and fixed display cadence. | You want the normal, predictable path. |
 | **Low latency** | Direct presentation; may tear; frame generation is disabled. | Input latency matters more than cadence. |
-| **Frame generation 60→120** | VideoToolbox interpolation emits a generated midpoint before each real frame. Fixed cadence; roughly 1–2 frames of extra latency. Requires a ≥100 Hz display and interpolation support. | You prefer smoother motion and accept the added latency. |
+| **Frame generation 60→120** | VideoToolbox interpolation emits a generated midpoint before each real frame. Fixed cadence; roughly 33 ms of buffered latency to absorb VT completion jitter. Requires a ≥100 Hz display and interpolation support. | You prefer smoother motion and accept the added latency. |
 
 Low latency and frame generation are intentionally not combinable. Frame generation needs a previous/source pair and must present the midpoint after the current frame arrives; direct low-latency presentation removes that queue.
 

@@ -14,6 +14,7 @@ import QuartzCore
 /// decode thread.
 final class FrameInterpolator {
     struct Output {
+        let sequence: UInt64
         let token: UInt64
         let interpolated: CVPixelBuffer
         let real: CVPixelBuffer
@@ -24,6 +25,13 @@ final class FrameInterpolator {
         let format: Phase0TraceFormat
         let fiMs: Double
         let isInterpolated: Bool
+    }
+
+    private struct PendingPair {
+        let targetAt: CFTimeInterval
+        let delivery: FramePairDelivery
+        let output: Output?
+        let real: (buffer: CVPixelBuffer, pts: CMTime, receivedAt: CFTimeInterval, token: UInt64)?
     }
 
     var onOutput: ((Output) -> Void)?
@@ -45,11 +53,17 @@ final class FrameInterpolator {
     private var active = false
     private var lastPairLogAt: CFTimeInterval = 0
     private(set) var lastLatencyMs: Double = 0
+    private var motionPhaseCount = 0
+    private var lastMotionPhaseLogAt: CFTimeInterval = 0
+    private var pairOrder = FramePairOrder()
+    private var pendingPairs: [UInt64: PendingPair] = [:]
+    private var nextSequence: UInt64 = 1
+    private var pairTimer: DispatchSourceTimer?
 
     private var lastAttachmentLogAt: CFTimeInterval = 0
     private var queuedFrame: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval,
                               receivedAt: CFTimeInterval, token: UInt64,
-                              format: Phase0TraceFormat)?
+                              format: Phase0TraceFormat, sequence: UInt64)?
     private var queuedPrevious: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval,
                                  token: UInt64)?
 
@@ -123,6 +137,7 @@ final class FrameInterpolator {
         self.busy = false
         self.generation += 1
         self.active = true
+        startPairTimerLocked()
         lock.unlock()
         print("fi: session started 1920x1080, source pool \(sourcePool != nil ? "yes" : "no"), destination pool yes")
         return true
@@ -142,21 +157,28 @@ final class FrameInterpolator {
             onRealOnly?(pixelBuffer, pts, receivedAt, token)
             return
         }
+        let sequence = nextSequence
+        nextSequence &+= 1
         if busy {
             if let old = queuedFrame {
                 queuedPrevious = (old.buffer, old.pts, old.decodedAt, old.token)
                 previousBuffer = old.buffer
                 previousPTS = old.pts
                 lastDecodeAt = old.decodedAt
-                queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt, token, format)
+                queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt, token, format, sequence)
+                let oldSequence = old.sequence
+                let oldBuffer = old.buffer
+                let oldPTS = old.pts
                 let oldReceivedAt = old.receivedAt
                 let oldToken = old.token
+                let oldDecodedAt = old.decodedAt
                 lock.unlock()
-                // Renderer expands this real frame to every display beat it owes.
-                onRealOnly?(old.buffer, old.pts, oldReceivedAt, oldToken)
+                parkRealOnly(sequence: oldSequence, buffer: oldBuffer, pts: oldPTS,
+                             receivedAt: oldReceivedAt, token: oldToken,
+                             sourceTime: oldDecodedAt)
                 return
             }
-            queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt, token, format)
+            queuedFrame = (pixelBuffer, pts, decodedAt, receivedAt, token, format, sequence)
             lock.unlock()
             return
         }
@@ -167,7 +189,7 @@ final class FrameInterpolator {
         queue.async { [weak self] in
             self?.process(pixelBuffer, pts: pts, decodedAt: decodedAt,
                           receivedAt: receivedAt, token: token, format: format,
-                          generation: generation)
+                          generation: generation, sequence: sequence)
         }
     }
 
@@ -176,8 +198,9 @@ final class FrameInterpolator {
         guard active || processor != nil else { lock.unlock(); return }
         active = false
         busy = false
-        queuedFrame = nil
         queuedPrevious = nil
+        clearPairsLocked()
+        cancelPairTimerLocked()
         generation += 1
         previousBuffer = nil
         previousPTS = nil
@@ -199,9 +222,8 @@ final class FrameInterpolator {
         previousBuffer = nil
         previousPTS = nil
         lastDecodeAt = 0
-        staticBypass = false
-        queuedFrame = nil
         queuedPrevious = nil
+        clearPairsLocked()
         busy = false
         generation += 1
         lock.unlock()
@@ -213,10 +235,91 @@ final class FrameInterpolator {
             && FrameGenerationSource.isSupported(UInt32(CVPixelBufferGetPixelFormatType(pixelBuffer)))
     }
 
+    private func clearPairsLocked() {
+        pendingPairs.removeAll()
+        pairOrder.reset()
+        nextSequence = 1
+        queuedFrame = nil
+        queuedPrevious = nil
+        staticBypass = false
+    }
+
+    private func startPairTimerLocked() {
+        cancelPairTimerLocked()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 0.002, repeating: 0.002, leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in self?.drainPairs() }
+        timer.resume()
+        pairTimer = timer
+    }
+
+    private func cancelPairTimerLocked() {
+        pairTimer?.cancel()
+        pairTimer = nil
+    }
+
+    private func shiftedPTS(_ pts: CMTime) -> CMTime {
+        pts + CMTime(seconds: FrameGenerationPlan.pairOutputDelay,
+                     preferredTimescale: pts.timescale)
+    }
+
+    private func enqueuePending(_ pair: PendingPair, sequence: UInt64) {
+        lock.lock()
+        guard pendingPairs[sequence] == nil else { lock.unlock(); return }
+        pendingPairs[sequence] = pair
+        pairOrder.enqueue(sequence, delivery: pair.delivery)
+        lock.unlock()
+    }
+
+    private func parkOutput(_ output: Output, targetAt: CFTimeInterval) {
+        let pair = PendingPair(targetAt: targetAt, delivery: .interpolatedPair,
+                               output: output, real: nil)
+        enqueuePending(pair, sequence: output.sequence)
+    }
+
+    private func parkRealOnly(sequence: UInt64, buffer: CVPixelBuffer, pts: CMTime,
+                              receivedAt: CFTimeInterval, token: UInt64,
+                              sourceTime: CFTimeInterval) {
+        let pair = PendingPair(
+            targetAt: FrameGenerationPlan.pairTargetTime(sourceTime: sourceTime),
+            delivery: .realOnly, output: nil,
+            real: (buffer, shiftedPTS(pts), receivedAt, token))
+        enqueuePending(pair, sequence: sequence)
+    }
+
+    private func drainPairs() {
+        while true {
+            lock.lock()
+            let now = CACurrentMediaTime()
+            guard let sequence = pairOrder.nextReady(now: now,
+                                                     targetAt: { pendingPairs[$0]?.targetAt }) else {
+                lock.unlock()
+                return
+            }
+            guard let pair = pendingPairs.removeValue(forKey: sequence) else {
+                lock.unlock()
+                return
+            }
+            guard pairOrder.emit(sequence) != nil else {
+                lock.unlock()
+                return
+            }
+            lock.unlock()
+            switch pair.delivery {
+            case .interpolatedPair:
+                guard let output = pair.output else { return }
+                onOutput?(output)
+            case .realOnly:
+                guard let real = pair.real else { return }
+                onRealOnly?(real.buffer, real.pts, real.receivedAt, real.token)
+            }
+        }
+    }
+
     private func process(_ pixelBuffer: CVPixelBuffer, pts: CMTime,
                          decodedAt: CFTimeInterval, receivedAt: CFTimeInterval,
                          token: UInt64, format: Phase0TraceFormat,
-                         generation: Int) {
+                         generation: Int, sequence: UInt64) {
         lock.lock()
         let isCurrent = active && generation == self.generation
         let previousSnapshot = previousBuffer
@@ -239,13 +342,18 @@ final class FrameInterpolator {
             self.previousPTS = pts
             lastDecodeAt = decodedAt
             self.staticBypass = false
+            pairOrder.skip(sequence)
             lock.unlock()
-            onRealOnly?(pixelBuffer, pts, receivedAt, token)
             finish(generation: generation)
             return
         }
 
-        let sad = lumaSAD(previous, sourceForCompare)
+        let metrics = lumaSADMetrics(previous, sourceForCompare)
+        let sad = metrics.global
+        let localPeakSad = metrics.peak
+        let useMotionPhase = FrameGenerationPlan.shouldUseMotionCompensatedPhase(
+            globalSad: sad, localPeakSad: localPeakSad)
+        let phase = FrameGenerationPlan.interpolationPhase(useMotionCompensatedPhase: useMotionPhase)
         let shouldInterpolate = FrameGenerationPlan.shouldInterpolate(
             previous: previousPTS?.seconds ?? decodedAt - gap,
             current: decodedAt,
@@ -255,17 +363,27 @@ final class FrameInterpolator {
         lock.lock()
         self.staticBypass = staticBypass
         lock.unlock()
-
+        if useMotionPhase {
+            motionPhaseCount += 1
+            let now = CACurrentMediaTime()
+            if now - lastMotionPhaseLogAt > 5 {
+                lastMotionPhaseLogAt = now
+                print(String(format: "fi: motion-compensated phase %.2f %d (sad %.4f peak %.4f)",
+                             phase, motionPhaseCount, sad, localPeakSad))
+            }
+        }
         guard shouldInterpolate, !staticBypass else {
             lock.lock()
             previousBuffer = sourceForCompare
             self.previousPTS = pts
             lastDecodeAt = decodedAt
             lock.unlock()
-            onRealOnly?(pixelBuffer, pts, receivedAt, token)
+            parkRealOnly(sequence: sequence, buffer: pixelBuffer, pts: pts,
+                         receivedAt: receivedAt, token: token, sourceTime: decodedAt)
             finish(generation: generation)
             return
         }
+
 
         lock.lock()
         previousBuffer = sourceForCompare
@@ -275,15 +393,19 @@ final class FrameInterpolator {
 
 
         guard let destination = destinationBuffer() else {
-            onRealOnly?(pixelBuffer, pts, receivedAt, token)
+            parkRealOnly(sequence: sequence, buffer: pixelBuffer, pts: pts,
+                         receivedAt: receivedAt, token: token, sourceTime: decodedAt)
             finish(generation: generation)
             return
         }
 
+
         copyAttachments(from: sourceForCompare, to: destination)
         let previousFrame = VTFrameProcessorFrame(buffer: previous, presentationTimeStamp: previousPTS ?? pts)
         let sourceFrame = VTFrameProcessorFrame(buffer: sourceForCompare, presentationTimeStamp: pts)
-        let destinationPTS = CMTime(value: (pts.value + (previousPTS?.value ?? pts.value)) / 2,
+        let previousValue = previousPTS?.value ?? pts.value
+        let phaseValue = Int64(Double(pts.value - previousValue) * Double(phase))
+        let destinationPTS = CMTime(value: previousValue + phaseValue,
                                     timescale: pts.timescale)
         let destinationFrame = VTFrameProcessorFrame(buffer: destination,
                                                      presentationTimeStamp: destinationPTS)
@@ -291,10 +413,11 @@ final class FrameInterpolator {
               let parameters = VTLowLatencyFrameInterpolationParameters(
                 sourceFrame: sourceFrame,
                 previousFrame: previousFrame,
-                interpolationPhase: [0.5],
+                interpolationPhase: [phase],
                 destinationFrames: [destinationFrame]),
               let processor = currentProcessor() else {
-            onRealOnly?(pixelBuffer, pts, receivedAt, token)
+            parkRealOnly(sequence: sequence, buffer: pixelBuffer, pts: pts,
+                         receivedAt: receivedAt, token: token, sourceTime: decodedAt)
             finish(generation: generation)
             return
         }
@@ -324,7 +447,9 @@ final class FrameInterpolator {
                 }
                 if upshiftFailed {
                     self.copyAttachments(from: sourceForCompare, to: destination)
-                    self.onRealOnly?(pixelBuffer, pts, receivedAt, token)
+                    self.parkRealOnly(sequence: sequence, buffer: pixelBuffer, pts: pts,
+                                      receivedAt: receivedAt, token: token,
+                                      sourceTime: decodedAt)
                 } else {
                     self.copyAttachments(from: attachmentSource, to: interpolated)
                     let attachmentsValid = self.colorAttachmentsMatch(attachmentSource, interpolated)
@@ -339,18 +464,26 @@ final class FrameInterpolator {
                                      ms, sad, attachmentsValid ? "ok" : "mismatch", isHDRSource ? 1 : 0))
                     }
                     if attachmentsValid {
-                        self.onOutput?(Output(
+                        let targetAt = FrameGenerationPlan.pairTargetTime(sourceTime: decodedAt)
+                        self.parkOutput(Output(
+                            sequence: sequence,
                             token: token, interpolated: interpolated, real: pixelBuffer,
-                            interpolatedPTS: destinationPTS, realPTS: pts,
+                            interpolatedPTS: self.shiftedPTS(destinationPTS),
+                            realPTS: self.shiftedPTS(pts),
                             realReceivedAt: receivedAt, producedAt: completedAt,
-                            format: format, fiMs: ms, isInterpolated: true))
+                            format: format, fiMs: ms, isInterpolated: true),
+                            targetAt: targetAt)
                     } else {
-                        self.onRealOnly?(pixelBuffer, pts, receivedAt, token)
+                        self.parkRealOnly(sequence: sequence, buffer: pixelBuffer, pts: pts,
+                                          receivedAt: receivedAt, token: token,
+                                          sourceTime: decodedAt)
                     }
                 }
-            } else {
+            } else if stillCurrent {
                 if let error { print("fi: process failed: \(error)") }
-                self.onRealOnly?(pixelBuffer, pts, receivedAt, token)
+                self.parkRealOnly(sequence: sequence, buffer: pixelBuffer, pts: pts,
+                                  receivedAt: receivedAt, token: token,
+                                  sourceTime: decodedAt)
             }
             self.finish(generation: generation)
         }
@@ -363,8 +496,9 @@ final class FrameInterpolator {
     }
 
     private func finish(generation: Int) {
-        var next: (CVPixelBuffer, CMTime, CFTimeInterval, CFTimeInterval, UInt64,
-                   Phase0TraceFormat)?
+        var next: (buffer: CVPixelBuffer, pts: CMTime, decodedAt: CFTimeInterval,
+                   receivedAt: CFTimeInterval, token: UInt64,
+                   format: Phase0TraceFormat, sequence: UInt64)?
         var previousToAdapt: CVPixelBuffer?
         lock.lock()
         if generation == self.generation {
@@ -397,7 +531,7 @@ final class FrameInterpolator {
             queue.async { [weak self] in
                 self?.process(next.0, pts: next.1, decodedAt: next.2,
                               receivedAt: next.3, token: next.4,
-                              format: next.5, generation: generation)
+                              format: next.5, generation: generation, sequence: next.6)
             }
         }
     }
@@ -584,11 +718,14 @@ final class FrameInterpolator {
         kCVImageBufferContentLightLevelInfoKey,
     ]
 
-    private func lumaSAD(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> Double {
+    private func lumaSADMetrics(_ a: CVPixelBuffer, _ b: CVPixelBuffer)
+        -> (global: Double, peak: Double) {
         guard CVPixelBufferGetWidth(a) == width, CVPixelBufferGetHeight(a) == height,
               CVPixelBufferGetWidth(b) == width, CVPixelBufferGetHeight(b) == height,
               CVPixelBufferGetPixelFormatType(a) == FrameGenerationSource.eightBit420v,
-              CVPixelBufferGetPixelFormatType(b) == FrameGenerationSource.eightBit420v else { return 1 }
+              CVPixelBufferGetPixelFormatType(b) == FrameGenerationSource.eightBit420v else {
+            return (1, 1)
+        }
         CVPixelBufferLockBaseAddress(a, .readOnly)
         CVPixelBufferLockBaseAddress(b, .readOnly)
         defer {
@@ -596,7 +733,7 @@ final class FrameInterpolator {
             CVPixelBufferUnlockBaseAddress(a, .readOnly)
         }
         guard let pa = CVPixelBufferGetBaseAddressOfPlane(a, 0),
-              let pb = CVPixelBufferGetBaseAddressOfPlane(b, 0) else { return 1 }
+              let pb = CVPixelBufferGetBaseAddressOfPlane(b, 0) else { return (1, 1) }
         let strideA = CVPixelBufferGetBytesPerRowOfPlane(a, 0)
         let strideB = CVPixelBufferGetBytesPerRowOfPlane(b, 0)
         let grid = 6
@@ -610,6 +747,38 @@ final class FrameInterpolator {
                 sum += abs(va - vb)
             }
         }
-        return Double(sum) / Double(grid * grid * 255)
+        let global = Double(sum) / Double(grid * grid * 255)
+
+        let cellW = width / 16
+        let cellH = height / 9
+        var top: [Double] = []
+        for cy in 0..<9 {
+            for cx in 0..<16 {
+                let x0 = cx * cellW
+                let y0 = cy * cellH
+                var cellSum = 0
+                var cellCount = 0
+                var y = y0
+                while y < y0 + cellH {
+                    var x = x0
+                    while x < x0 + cellW {
+                        let va = Int(pa.load(fromByteOffset: y * strideA + x, as: UInt8.self))
+                        let vb = Int(pb.load(fromByteOffset: y * strideB + x, as: UInt8.self))
+                        cellSum += abs(va - vb)
+                        cellCount += 1
+                        x += 4
+                    }
+                    y += 4
+                }
+                let value = Double(cellSum) / Double(max(1, cellCount) * 255)
+                top.append(value)
+                if top.count > 3 {
+                    top.sort(by: >)
+                    top = Array(top.prefix(3))
+                }
+            }
+        }
+        let peak = top.reduce(0, +) / Double(max(1, top.count))
+        return (global, peak)
     }
 }

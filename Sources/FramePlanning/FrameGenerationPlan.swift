@@ -14,6 +14,13 @@ public struct FrameGenerationPlan {
     /// HDR additionally must not alternate between an 8-bit proxy and a native 10-bit frame.
     public static let staticEnterThreshold = 0.0015
     public static let staticExitThreshold = 0.0025
+    /// Local fast motion (e.g. a turning head) can corrupt a midpoint blend even when global
+    /// SAD is low. Both an absolute peak and a peak/global ratio are required to trip the phase
+    /// shift. The generated frame stays unique; only its phase moves toward the current frame.
+    public static let localMotionPeakThreshold = 0.25
+    public static let localMotionRatioThreshold = 3.0
+    public static let localMotionMinimumGlobalSad = 0.01
+    public static let motionCompensatedPhase: Float = 0.75
 
     /// ProMotion's display-link target interval jitters by microseconds. Accepting 85% of a
     /// 120 Hz beat lets an 8.31–8.34 ms tick through while still rejecting a duplicate present
@@ -76,6 +83,14 @@ public struct FrameGenerationPlan {
         frameGenerationBeatAllowance / max(refreshHz, 1)
     }
 
+    /// Generated pairs are deliberately delayed two source intervals so a 18–23 ms VT job can
+    /// complete before its display beat. Renderer pacing and PTS use the same shifted timeline.
+    public static let pairOutputDelay: CFTimeInterval = 2.0 / 60.0
+
+    public static func pairTargetTime(sourceTime: CFTimeInterval) -> CFTimeInterval {
+        sourceTime + pairOutputDelay
+    }
+
     /// A gap longer than 50 ms means a missing source frame; a large SAD means a hard cut.
     /// Both cases must bypass interpolation rather than blending unrelated pictures.
     public static func shouldInterpolate(previous: CFTimeInterval,
@@ -84,5 +99,19 @@ public struct FrameGenerationPlan {
         guard current > previous else { return false }
         guard current - previous <= maximumInputGap else { return false }
         return sad <= sceneCutThreshold
+    }
+
+    public static func shouldUseMotionCompensatedPhase(globalSad: Double,
+                                                       localPeakSad: Double) -> Bool {
+        guard globalSad < sceneCutThreshold else { return false }
+        guard localPeakSad > localMotionPeakThreshold else { return false }
+        let denominator = max(globalSad, localMotionMinimumGlobalSad)
+        return localPeakSad / denominator > localMotionRatioThreshold
+    }
+
+    /// Apple LLFI accepts phases in `(0, 1)`. A motion-shifted frame is still a real VT output;
+    /// it simply weights the current source more heavily than the stale previous frame.
+    public static func interpolationPhase(useMotionCompensatedPhase: Bool) -> Float {
+        useMotionCompensatedPhase ? motionCompensatedPhase : 0.5
     }
 }
