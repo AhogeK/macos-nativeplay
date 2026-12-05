@@ -48,6 +48,8 @@ This is the authority for report archives. Raw reports are evidence, not active 
   - Apple LLFI throughput is unstable around the 15 ms gate; no buffer rewrite.
 - [2026-12-04 High-buffer VTFRC](2026-12-04/high-buffer-vt-frc.md)
   - Two-processor VTFRC quality passes sustained gate; GO for bounded implementation study.
+- [2026-12-05 High-buffer VTFRC hard stop](2026-12-05/high-buffer-vtfrc-stop.md)
+  — cadence gate passed but motion ghosting and banding failed; runtime rolled back to `a149d3d`.
 
 ## Archived clusters
 

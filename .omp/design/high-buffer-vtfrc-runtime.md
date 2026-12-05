@@ -1,12 +1,18 @@
 # Runtime design: high-buffer 120Hz VTFRC mode
 
-Date: 2026-12-04 · Status: draft · Branch: `develop`
+Date: 2026-12-04 · Status: STOPPED (2026-12-05) · Branch: `develop`
 
 ## Objective
 
 Add an explicit, default-off presentation mode that trades operation latency for a stable 120Hz
 cadence by using two Apple `VTFrameRateConversionConfiguration` processors and a bounded playback
 buffer. This design covers implementation contracts only; no App code is changed here.
+
+## Hard stop
+
+This design was implemented and then stopped on 2026-12-05. Live pacing and pause protection passed,
+but motion judder, ghosting, and banding failed visual acceptance. Runtime code was rolled back to
+`a149d3d`. See `.omp/report/2026-12-05/high-buffer-vtfrc-stop.md`.
 
 ## Evidence and decisions already made
 

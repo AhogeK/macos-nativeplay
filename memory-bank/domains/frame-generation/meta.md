@@ -24,6 +24,7 @@ tearing was tied to raw-frame blending; static font flicker was tied to alternat
 ## Known drift
 
 Iterative full-diff reports superseded one another. Use domain conclusions and current source, not report ordering.
+- 2026-12-05: high-buffer VTFRC runtime was STOPPED after live ghosting/judder/banding; cadence gates passed.
 
 ## Unconfirmed
 

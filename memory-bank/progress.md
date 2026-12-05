@@ -127,6 +127,12 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
 - High-buffer Path B VTFRC probe: quality 2-in-flight sustained `14.59–14.61 ms/frame` twice and
   normal sustained `12.23–12.24 ms`; HUD/motion strips show no damage. GO for bounded independent
   high-buffer implementation study; keep 60Hz Low latency as default.
+- High-buffer VTFRC runtime was implemented, stabilized, then hard-stopped after live visual failure.
+  Pause protection and 120 Hz cadence passed, but motion ghosting/judder and banding remained.
+  All uncommitted runtime files were restored to `a149d3d`; stop record is in the 2026-12-05 report.
+- LLFI anti-backlog implementation plan drafted at `.omp/plans/llfi-anti-backlog.md`. It covers
+  atomic frame units, monotonic sourceToken guard, single-slot upstream/downstream state, and
+  separate CAMetalDisplayLink A/B after anti-backlog gates pass.
 
 ## Planned versions
 

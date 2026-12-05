@@ -194,7 +194,7 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - Route 1 tail: Low-latency p95 and steady fallback are presentation/VSync alignment, not network.
 - High-buffer Path A LLFI is STOP: first matrix `16.88–17.90 ms/frame`, corrected matrix
   `14.21–15.02 ms`, and 3000-frame matrix `12.68–21.49 ms`; cadence confirmed but gate unstable.
-- High-buffer Path B VTFRC passes: quality 2-in-flight sustained `14.59–14.61 ms/frame` twice;
-  normal `12.23–12.24 ms`. HUD/motion strips show no damage; GO for bounded implementation study.
-- High-buffer runtime design drafted: `.omp/design/high-buffer-vtfrc-runtime.md`. V1 uses SDR-only
-  RGhA direct Metal, `.sequential` per lane, audio delay, CAMetalDisplayLink, and 8-frame buffer.
+- High-buffer VTFRC probe passed throughput, but runtime is STOPPED. Live cadence/pause gates passed;
+  motion judder, ghost trails, and banding failed. Uncommitted runtime rolled back to `a149d3d`.
+  Stop record: `.omp/report/2026-12-05/high-buffer-vtfrc-stop.md`. Do not reintroduce without a new decision.
+- LLFI anti-backlog plan drafted: `.omp/plans/llfi-anti-backlog.md`; next is Step 2 pure state machine.
