@@ -53,8 +53,6 @@ final class FrameInterpolator {
     private var active = false
     private var lastPairLogAt: CFTimeInterval = 0
     private(set) var lastLatencyMs: Double = 0
-    private var motionPhaseCount = 0
-    private var lastMotionPhaseLogAt: CFTimeInterval = 0
     private var pairOrder = FramePairOrder()
     private var pendingPairs: [UInt64: PendingPair] = [:]
     private var nextSequence: UInt64 = 1
@@ -348,12 +346,7 @@ final class FrameInterpolator {
             return
         }
 
-        let metrics = lumaSADMetrics(previous, sourceForCompare)
-        let sad = metrics.global
-        let localPeakSad = metrics.peak
-        let useMotionPhase = FrameGenerationPlan.shouldUseMotionCompensatedPhase(
-            globalSad: sad, localPeakSad: localPeakSad)
-        let phase = FrameGenerationPlan.interpolationPhase(useMotionCompensatedPhase: useMotionPhase)
+        let sad = lumaSAD(previous, sourceForCompare)
         let shouldInterpolate = FrameGenerationPlan.shouldInterpolate(
             previous: previousPTS?.seconds ?? decodedAt - gap,
             current: decodedAt,
@@ -363,15 +356,6 @@ final class FrameInterpolator {
         lock.lock()
         self.staticBypass = staticBypass
         lock.unlock()
-        if useMotionPhase {
-            motionPhaseCount += 1
-            let now = CACurrentMediaTime()
-            if now - lastMotionPhaseLogAt > 5 {
-                lastMotionPhaseLogAt = now
-                print(String(format: "fi: motion-compensated phase %.2f %d (sad %.4f peak %.4f)",
-                             phase, motionPhaseCount, sad, localPeakSad))
-            }
-        }
         guard shouldInterpolate, !staticBypass else {
             lock.lock()
             previousBuffer = sourceForCompare
@@ -403,9 +387,7 @@ final class FrameInterpolator {
         copyAttachments(from: sourceForCompare, to: destination)
         let previousFrame = VTFrameProcessorFrame(buffer: previous, presentationTimeStamp: previousPTS ?? pts)
         let sourceFrame = VTFrameProcessorFrame(buffer: sourceForCompare, presentationTimeStamp: pts)
-        let previousValue = previousPTS?.value ?? pts.value
-        let phaseValue = Int64(Double(pts.value - previousValue) * Double(phase))
-        let destinationPTS = CMTime(value: previousValue + phaseValue,
+        let destinationPTS = CMTime(value: (pts.value + (previousPTS?.value ?? pts.value)) / 2,
                                     timescale: pts.timescale)
         let destinationFrame = VTFrameProcessorFrame(buffer: destination,
                                                      presentationTimeStamp: destinationPTS)
@@ -413,7 +395,7 @@ final class FrameInterpolator {
               let parameters = VTLowLatencyFrameInterpolationParameters(
                 sourceFrame: sourceFrame,
                 previousFrame: previousFrame,
-                interpolationPhase: [phase],
+                interpolationPhase: [0.5],
                 destinationFrames: [destinationFrame]),
               let processor = currentProcessor() else {
             parkRealOnly(sequence: sequence, buffer: pixelBuffer, pts: pts,
@@ -718,13 +700,12 @@ final class FrameInterpolator {
         kCVImageBufferContentLightLevelInfoKey,
     ]
 
-    private func lumaSADMetrics(_ a: CVPixelBuffer, _ b: CVPixelBuffer)
-        -> (global: Double, peak: Double) {
+    private func lumaSAD(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> Double {
         guard CVPixelBufferGetWidth(a) == width, CVPixelBufferGetHeight(a) == height,
               CVPixelBufferGetWidth(b) == width, CVPixelBufferGetHeight(b) == height,
               CVPixelBufferGetPixelFormatType(a) == FrameGenerationSource.eightBit420v,
               CVPixelBufferGetPixelFormatType(b) == FrameGenerationSource.eightBit420v else {
-            return (1, 1)
+            return 1
         }
         CVPixelBufferLockBaseAddress(a, .readOnly)
         CVPixelBufferLockBaseAddress(b, .readOnly)
@@ -733,7 +714,7 @@ final class FrameInterpolator {
             CVPixelBufferUnlockBaseAddress(a, .readOnly)
         }
         guard let pa = CVPixelBufferGetBaseAddressOfPlane(a, 0),
-              let pb = CVPixelBufferGetBaseAddressOfPlane(b, 0) else { return (1, 1) }
+              let pb = CVPixelBufferGetBaseAddressOfPlane(b, 0) else { return 1 }
         let strideA = CVPixelBufferGetBytesPerRowOfPlane(a, 0)
         let strideB = CVPixelBufferGetBytesPerRowOfPlane(b, 0)
         let grid = 6
@@ -747,38 +728,6 @@ final class FrameInterpolator {
                 sum += abs(va - vb)
             }
         }
-        let global = Double(sum) / Double(grid * grid * 255)
-
-        let cellW = width / 16
-        let cellH = height / 9
-        var top: [Double] = []
-        for cy in 0..<9 {
-            for cx in 0..<16 {
-                let x0 = cx * cellW
-                let y0 = cy * cellH
-                var cellSum = 0
-                var cellCount = 0
-                var y = y0
-                while y < y0 + cellH {
-                    var x = x0
-                    while x < x0 + cellW {
-                        let va = Int(pa.load(fromByteOffset: y * strideA + x, as: UInt8.self))
-                        let vb = Int(pb.load(fromByteOffset: y * strideB + x, as: UInt8.self))
-                        cellSum += abs(va - vb)
-                        cellCount += 1
-                        x += 4
-                    }
-                    y += 4
-                }
-                let value = Double(cellSum) / Double(max(1, cellCount) * 255)
-                top.append(value)
-                if top.count > 3 {
-                    top.sort(by: >)
-                    top = Array(top.prefix(3))
-                }
-            }
-        }
-        let peak = top.reduce(0, +) / Double(max(1, top.count))
-        return (global, peak)
+        return Double(sum) / Double(grid * grid * 255)
     }
 }
