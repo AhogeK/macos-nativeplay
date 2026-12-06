@@ -19,8 +19,14 @@ final class Microphone {
             return false
         }
         converter = conv
-        input.installTap(onBus: 0, bufferSize: 1024, format: inFormat) { [weak self] buffer, _ in
-            self?.convert(buffer)
+        do {
+            try input.installAudioTap(onBus: 0, bufferSize: 1024, format: inFormat) { [weak self] buffer, _ in
+                guard let self else { return }
+                self.convert(AVAudioPCMBuffer(copying: buffer))
+            }
+        } catch {
+            print("mic: tap: \(error.localizedDescription)")
+            return false
         }
         do { try engine.start() } catch {
             print("mic: \(error.localizedDescription)")

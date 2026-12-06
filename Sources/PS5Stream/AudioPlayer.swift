@@ -151,15 +151,16 @@ final class AudioPlayer {
         let e = AVAudioEngine()
         let n = AVAudioPlayerNode()
         e.attach(n)
-        e.connect(n, to: e.mainMixerNode, format: f)
         e.mainMixerNode.outputVolume = volume
         do {
+            try e.connectNode(n, to: e.mainMixerNode, format: f)
             try e.start()
+            try n.playAudio()
         } catch {
+            e.stop()
             print("audio: \(error.localizedDescription)")
             return
         }
-        n.play()
 
         lock.lock()
         engine = e
