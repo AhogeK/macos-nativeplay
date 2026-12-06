@@ -183,3 +183,5 @@ version.
 - SDR FSR1 EASU+RCAS became the upscale path; HDR uses EWA and downscale uses bilinear.
 - RCAS SDR dither was restored after banding feedback; user confirmed no banding in an active scene.
 - Fullscreen 4112x2580: HUD GPU p95 2.89 ms and present gap 8.3/8.3/8.3 pass; FI delta remains unisolated.
+- Release closeout: develop runtime/docs/version commits were cherry-picked one by one to master as
+  `54ee413`, `055d460`, and `e26149b`; tag `v0.3.0` was created on the synced master tip.

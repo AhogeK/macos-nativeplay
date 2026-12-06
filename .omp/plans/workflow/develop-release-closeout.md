@@ -1,4 +1,14 @@
-# Plan: Dynamic scaling release closeout — 2026-12-06 · Status: in-progress
+# Plan: Dynamic scaling release closeout — 2026-12-06 · Status: completed
+
+## Outcome
+
+- develop commits: `3c9c802` runtime, `769a261` docs, `6a3ed5c`/`c88d783`/`cfe669a` AI structure,
+  `0f2c302` version, plus AI archive completion commits.
+- master cherry-picks: `54ee413` runtime, `055d460` docs, `e26149b` version. Public tree matches
+  develop for `README.md`, `Sources`, `Tests`, `.github`, `Package.swift`, `Tools`, `assets`, `patches`, `vendor`.
+- Both branches passed full tests and packaging; master contains no AI-only path.
+- Tag `v0.3.0` is on master's synced tip. Push and final clean-state verification follow this note.
+- User visual acceptance was recorded: no banding in the active scene; FI delta remains a documented caveat.
 
 ## Objective
 

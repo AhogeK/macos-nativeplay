@@ -195,6 +195,6 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   `14.21–15.02 ms`, and 3000-frame matrix `12.68–21.49 ms`; cadence confirmed but gate unstable.
 - High-buffer VTFRC STOPPED; Step 1 visually passed, Step 2A reverted; pair pacer midpoint 0.5 mandatory.
 - develop a75f8c0 pushed; master ac0a67b picked 5f1d5e2, 6ba0d42, a75f8c0.
-- Dynamic scaling/FSR1 shipped in v0.3.0; user confirmed no banding, HUD GPU p95 2.89 ms, present gap 8.3/8.3/8.3.
+- Dynamic scaling/FSR1 shipped as v0.3.0; user confirmed no banding, HUD GPU p95 2.89 ms, present gap 8.3/8.3/8.3.
 - FI delta remains unisolated (+1.6 ms p50, startup-dominated); visual acceptance is not a full performance-gate claim.
-- Reports: `.omp/report/renderer-latency/dynamic-viewport-scaling/`.
+- Public sync: develop `3c9c802/769a261/0f2c302` picked to master as `54ee413/055d460/e26149b`; tag `v0.3.0`.
