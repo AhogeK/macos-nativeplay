@@ -236,9 +236,10 @@ CI runs only on milestone tags (`vMAJOR.MINOR.PATCH`) and manual dispatch. Branc
 
 Version policy:
 
-- `v0.2.0` — first stable milestone for the current SDR/HDR10, three-mode, 1440p/4K, and frame-generation feature set. `v0.2.0-fg-baseline` remains a historical baseline tag.
-- `v0.3.0` — Phase 1 queue and latency work.
-- `v0.4.0` — Phase 2 GPU compute conversion work.
+- `v0.2.0` — historical three-mode SDR/HDR10 baseline with the original 1440p/4K tiers. `v0.2.0-fg-baseline` remains a historical tag.
+- `v0.3.0` — dynamic viewport scaling, SDR FSR1 EASU+RCAS upscaling, HDR EWA upscaling, and final-pass dither.
+- `v0.4.0` — Phase 1 queue and latency work after real-console measurement.
+- `v0.5.0` — Phase 2 GPU compute conversion work.
 - `v1.0.0` — reserved for after real-console validation across modes and latency targets.
 - Patch versions are for fixes that do not change user-visible behavior.
 
