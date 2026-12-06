@@ -196,5 +196,5 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - High-buffer VTFRC STOPPED; Step 1 visually passed, Step 2A reverted; pair pacer midpoint 0.5 mandatory.
 - develop a75f8c0 pushed; master ac0a67b picked 5f1d5e2, 6ba0d42, a75f8c0.
 - v0.3.0 shipped dynamic scaling + FSR1; no banding, GPU p95 2.89 ms, gap 8.3, FI delta unisolated.
-- HDR accepted: FSR luma-shoulder + dither; residual softness is composited-UI limit; stop scaler tuning.
+- HDR accepted: FSR luma-shoulder + dither; residual softness is composited-UI limit; README badge pinned to v0.3.1.
 - v0.3.1 pushed: develop b64d62b/a6acbc2/12544dc/b8afc95; master 35c0396/c92bbbd/aebdb90; tag v0.3.1.

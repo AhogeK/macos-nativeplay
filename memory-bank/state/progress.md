@@ -197,4 +197,4 @@ version.
 - HDR EWA sharp candidate rejected for visible font mosaic.
 - HDR FSR luma-shoulder candidate built after EWA sharp rejection; tests and release build pass.
 - HDR FSR luma-shoulder accepted by user; minor residual font softness left as source/UI compositing limit.
-- Release sync: v0.3.1 pushed; non-AI commits picked one-by-one to master; AI commit stayed on develop.
+- Release sync: v0.3.1 pushed; non-AI picked to master; README CI badge pinned to v0.3.1.
