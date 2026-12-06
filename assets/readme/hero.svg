@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
   <title id="title">PS5Stream — native PS5 Remote Play for Apple silicon</title>
-  <desc id="desc">Technical hero showing PS5Stream with SDR and HDR10 decode, EWA Lanczos and RCAS output scaling, and three presentation modes: VSync 60, Low latency, and frame generation 60 to 120.</desc>
+  <desc id="desc">Technical hero showing PS5Stream with SDR and HDR10 decode, FSR1 EASU+RCAS and EWA Lanczos output scaling, and three presentation modes: VSync 60, Low latency, and frame generation 60 to 120.</desc>
 
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -21,13 +21,13 @@
     <text x="56" y="156" font-size="58" font-weight="700" letter-spacing="-1.6">PS5Stream</text>
     <text x="56" y="204" font-size="22" fill="#D7DEDA">Hardware-decoded PS5 Remote Play</text>
     <text x="56" y="234" font-size="22" fill="#D7DEDA">for Apple silicon</text>
-    <text x="56" y="278" font-size="20" fill="#A8B8B2">HDR10 · 60→120 frame generation · up to 4K output</text>
+    <text x="56" y="278" font-size="20" fill="#A8B8B2">HDR10 · 60→120 frame generation · exact backing pixels</text>
 
     <g font-size="17" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
       <rect x="56" y="316" width="168" height="36" rx="18" fill="#13201E" stroke="#27594B"/>
       <text x="75" y="340" fill="#7FE7C4">Apple silicon</text>
       <rect x="236" y="316" width="128" height="36" rx="18" fill="#13201E" stroke="#27594B"/>
-      <text x="255" y="340" fill="#7FE7C4">macOS 26+</text>
+      <text x="255" y="340" fill="#7FE7C4">macOS 27+</text>
       <rect x="376" y="316" width="124" height="36" rx="18" fill="#13201E" stroke="#27594B"/>
       <text x="395" y="340" fill="#7FE7C4">AGPL-3.0</text>
     </g>
@@ -56,8 +56,8 @@
 
       <g transform="translate(24 218)">
         <rect width="424" height="62" rx="12" fill="#162125" stroke="#2B3B40"/>
-        <text x="16" y="26" font-size="20" font-weight="600" fill="#F4F7F5">Clear + EWA Lanczos</text>
-        <text x="16" y="49" font-size="17" fill="#B2C0BB">RCAS fit · Native / 1440p / 4K</text>
+        <text x="16" y="26" font-size="20" font-weight="600" fill="#F4F7F5">Clear + final scaling</text>
+        <text x="16" y="49" font-size="17" fill="#B2C0BB">SDR FSR1 · HDR EWA · Fit / Zoom / Stretch</text>
       </g>
 
       <g transform="translate(24 292)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16">
