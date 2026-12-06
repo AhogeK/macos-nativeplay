@@ -1,42 +1,13 @@
 import Foundation
 
 public enum SettingsMigration {
-    public static func outputResolution(from values: [String: Any]) -> OutputResolution {
-        if values.keys.contains("outputResolution") {
-            guard let raw = values["outputResolution"] as? String,
-                  let stored = OutputResolution(rawValue: raw)
-            else { return SettingsDefaults.outputResolution }
-            return stored
-        }
-
-
-        let mode = values["upscalingMode"] as? String
-        let target = values["targetResolution"] as? String
-
-        switch mode {
-        case "off":
-            return .native
-        case "crisp":
-            return .p2160
-        case "clear":
-            return target == "p1440" ? .p1440 : .p2160
-        default:
-            return SettingsDefaults.outputResolution
-        }
+    public static func viewportMode(from values: [String: Any]) -> ScalingMode {
+        guard let raw = values["viewportMode"] as? String,
+              let stored = ScalingMode(rawValue: raw)
+        else { return SettingsDefaults.viewportMode }
+        return stored
     }
 
-    public static func sharpness(from values: [String: Any]) -> Double {
-        if values.keys.contains("upscaleSharpness") {
-            guard let stored = finiteDouble(values["upscaleSharpness"])
-            else { return SettingsDefaults.sharpness }
-            return min(max(stored, 0), 1)
-        }
-
-        if let old = finiteDouble(values["rcasSharpness"]) {
-            return min(max(old, 0), 1)
-        }
-        return SettingsDefaults.sharpness
-    }
 
     public static func clampedCasStrength(from values: [String: Any]) -> Double {
         guard values.keys.contains("clampedCasStrength"),

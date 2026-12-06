@@ -60,21 +60,22 @@ public struct ClampedCasState: Equatable, Sendable {
 
     public var note: String {
         level == .off
-            ? "Native Classic SDR CAS Off · C enables \(lastNonZeroLevel.label)"
-            : "Native Classic SDR CAS \(level.label) · C disables"
+            ? "Clamped CAS Off · RCAS active in SDR upscale"
+            : "Clamped CAS \(level.label) stored · RCAS active in SDR upscale"
     }
 }
 
-/// Gate for the second 1080p pass. It consumes the *effective* restoration mode so a budget
+/// Gate for the final present pass. It consumes the effective restoration mode so a budget
 /// lock cannot leave CAS running on an Off frame.
 public enum ClampedCasPolicy {
     public static func isActive(effectiveMode: RestorationMode,
-                                resolution: OutputResolution,
                                 isTenBit: Bool,
-                                state: ClampedCasState) -> Bool {
+                                state: ClampedCasState,
+                                casStrengthScale: Double) -> Bool {
         effectiveMode == .classic
-            && resolution == .native
             && !isTenBit
             && state.level != .off
+            && casStrengthScale > 0
     }
+
 }

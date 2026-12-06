@@ -252,17 +252,13 @@ fragment float4 clearfrag(VOut in [[stage_in]],
 }
 
 
-fragment float4 ewaLanczos(VOut in [[stage_in]],
-                           texture2d<float> src [[texture(0)]],
-                           constant ClearScaleUniforms &u [[buffer(0)]],
-                           constant half *lut [[buffer(1)]],
-                           constant float *transfer [[buffer(2)]]) {
+static float3 ewaLanczosSample(texture2d<float> src, float2 uv, constant half *lut) {
     constexpr sampler s(filter::nearest, address::clamp_to_edge);
     const float R = 2.1912;
     const float R2 = R * R;
     float2 size = float2(src.get_width(), src.get_height());
     float2 invSize = 1.0 / size;
-    float2 srcPos = in.uv * size;
+    float2 srcPos = uv * size;
     float2 base = floor(srcPos - 0.5);
     float3 c = float3(0.0);
     float wsum = 0.0;
@@ -303,14 +299,41 @@ fragment float4 ewaLanczos(VOut in [[stage_in]],
         }
     }
     c /= max(wsum, 0.0001);
-    c = mix(c, clamp(c, lo2, hi2), 0.65);
-    if (u.hdr > 0.5) {
-        return float4(c, 1.0);
-    }
+    return mix(c, clamp(c, lo2, hi2), 0.65);
+}
+
+fragment float4 ewaLanczos(VOut in [[stage_in]],
+                           texture2d<float> src [[texture(0)]],
+                           constant ClearScaleUniforms &u [[buffer(0)]],
+                           constant half *lut [[buffer(1)]],
+                           constant float *transfer [[buffer(2)]]) {
+    float3 c = ewaLanczosSample(src, in.uv, lut);
+    if (u.hdr > 0.5) { return float4(c, 1.0); }
     float3 v = float3(max(c, 0.0));
     float3 outColor = float3(transfer[clamp(uint(v.r * 4095.0), 0u, 4095u)],
                              transfer[clamp(uint(v.g * 4095.0), 0u, 4095u)],
                              transfer[clamp(uint(v.b * 4095.0), 0u, 4095u)]);
+    return float4(outColor, 1.0);
+}
+
+struct EwaPresentUniforms { float4 geometry; float4 render; };
+
+fragment float4 finalEwaFrag(VOut in [[stage_in]],
+                              texture2d<float> src [[texture(0)]],
+                              constant EwaPresentUniforms &u [[buffer(0)]],
+                              constant half *lut [[buffer(1)]],
+                              constant float *transfer [[buffer(2)]]) {
+    float2 uv = clamp(in.uv * u.geometry.xy + u.geometry.zw, float2(0.0), float2(1.0));
+    float3 c = ewaLanczosSample(src, uv, lut);
+    if (u.render.y > 0.5) {
+        float3 pq = clamp(c, 0.0, 1.0);
+        return float4(hdrMapToHeadroom(hdrLiftShadows(hdrPQToLinear(pq) * 100.0, 0.45), u.render.z), 1.0);
+    }
+    float3 v = clamp(c, 0.0, 1.0);
+    float3 outColor = float3(transfer[clamp(uint(v.r * 4095.0), 0u, 4095u)],
+                             transfer[clamp(uint(v.g * 4095.0), 0u, 4095u)],
+                             transfer[clamp(uint(v.b * 4095.0), 0u, 4095u)]);
+    outColor = clamp(outColor + finalDither(in.pos.xy) * (0.5 / 255.0), 0.0, 1.0);
     return float4(outColor, 1.0);
 }
 """

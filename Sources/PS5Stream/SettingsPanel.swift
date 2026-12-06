@@ -1,5 +1,4 @@
-// The whole settings surface: native stream readout, output resolution, restoration mode,
-// latency, the in-app performance HUD, audio/microphone and controller vibration.
+// The settings surface: stream readout, viewport scaling, restoration, latency, CAS, HUD, audio and controller.
 
 import AppKit
 import FramePlanning
@@ -23,14 +22,11 @@ final class SettingsPanel: NSVisualEffectView {
     private let mode = NSPopUpButton(frame: .zero, pullsDown: false)
     private let modeNote = NSTextField(labelWithString: "")
     private let stream = NSTextField(labelWithString: "1080p60 · SDR")
-    private let outputResolution = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let sharpness = NSSlider(value: 0.50, minValue: 0, maxValue: 1, target: nil, action: nil)
-    private let sharpnessNote = NSTextField(labelWithString: "")
+    private let scalingMode = NSPopUpButton(frame: .zero, pullsDown: false)
     private let casLevel = NSPopUpButton(frame: .zero, pullsDown: false)
     private let casLevelNote = NSTextField(labelWithString: "")
     private var casLevelRow: NSView?
     private let reset = NSButton(title: "Reset to defaults", target: nil, action: nil)
-    private var sharpnessRow: NSView?
     private var trackingMenus = Set<ObjectIdentifier>()
     private var menuObservers: [NSObjectProtocol] = []
 
@@ -70,7 +66,7 @@ final class SettingsPanel: NSVisualEffectView {
         let header = NSStackView(views: [title, hint, NSView(), close])
         header.alignment = .firstBaseline
 
-        for note in [hudNote, volumeNote, vibrationNote, modeNote, sharpnessNote, casLevelNote] {
+        for note in [hudNote, volumeNote, vibrationNote, modeNote, casLevelNote] {
             note.font = .systemFont(ofSize: 11)
             note.textColor = .secondaryLabelColor
             note.maximumNumberOfLines = 2
@@ -80,9 +76,9 @@ final class SettingsPanel: NSVisualEffectView {
         }
         stream.textColor = .secondaryLabelColor
         stream.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        outputResolution.addItems(withTitles: OutputResolution.allCases.map(\.label))
-        outputResolution.target = self
-        outputResolution.action = #selector(outputResolutionChanged)
+        scalingMode.addItems(withTitles: ScalingMode.allCases.map(\.label))
+        scalingMode.target = self
+        scalingMode.action = #selector(scalingModeChanged)
         mode.addItems(withTitles: StreamMode.allCases.map(\.label))
         mode.target = self
         mode.action = #selector(modeChanged)
@@ -93,10 +89,6 @@ final class SettingsPanel: NSVisualEffectView {
         casLevel.target = self
         casLevel.action = #selector(casLevelChanged)
 
-        sharpness.target = self
-        sharpness.action = #selector(sharpnessChanged)
-        sharpness.isContinuous = true
-        sharpness.widthAnchor.constraint(equalToConstant: 200).isActive = true
 
         reset.bezelStyle = .rounded
         reset.controlSize = .small
@@ -136,8 +128,6 @@ final class SettingsPanel: NSVisualEffectView {
             return r
         }
 
-        let sharpnessRow = row("Sharpness", sharpness, sharpnessNote)
-        self.sharpnessRow = sharpnessRow
         let casLevelRow = row("CAS", casLevel, casLevelNote)
         self.casLevelRow = casLevelRow
         let stack = NSStackView(views: [
@@ -145,8 +135,7 @@ final class SettingsPanel: NSVisualEffectView {
             row("Stream", stream),
             row("Restoration", restoration),
             row("Mode", mode, modeNote),
-            row("Resolution", outputResolution),
-            sharpnessRow,
+            row("Scaling", scalingMode),
             casLevelRow,
             row("Monitor", hud, hudOpacity, hudNote),
             row("Audio", volume, volumeNote, mic),
@@ -185,12 +174,9 @@ final class SettingsPanel: NSVisualEffectView {
             setPopupSelection(mode, index: index)
         }
         modeNote.stringValue = v.streamMode.note
-        if let index = OutputResolution.allCases.firstIndex(of: v.outputResolution) {
-            setPopupSelection(outputResolution, index: index)
+        if let index = ScalingMode.allCases.firstIndex(of: v.viewportMode) {
+            setPopupSelection(scalingMode, index: index)
         }
-        sharpness.floatValue = Float(v.sharpness)
-        sharpnessRow?.isHidden = v.outputResolution == .native
-        sharpnessNote.stringValue = String(format: "Luma RCAS %.2f · Clear", v.sharpness)
         if let index = ClampedCasLevel.allCases.firstIndex(of: v.clampedCasLevel) {
             setPopupSelection(casLevel, index: index)
         }
@@ -213,9 +199,9 @@ final class SettingsPanel: NSVisualEffectView {
         vibrationNote.stringValue = String(format: "Haptics %.0f%%", vibration.floatValue * 100)
     }
 
-    @objc private func outputResolutionChanged() {
-        let index = min(max(outputResolution.indexOfSelectedItem, 0), OutputResolution.allCases.count - 1)
-        renderView?.setOutputResolution(OutputResolution.allCases[index])
+    @objc private func scalingModeChanged() {
+        let index = min(max(scalingMode.indexOfSelectedItem, 0), ScalingMode.allCases.count - 1)
+        renderView?.setViewportMode(ScalingMode.allCases[index])
         done()
     }
 
@@ -233,10 +219,6 @@ final class SettingsPanel: NSVisualEffectView {
         done()
     }
 
-    @objc private func sharpnessChanged() {
-        renderView?.setSharpness(Double(sharpness.floatValue))
-        sharpnessNote.stringValue = String(format: "Luma RCAS %.2f · Clear", sharpness.floatValue)
-    }
 
     @objc private func casLevelChanged() {
         let levels = ClampedCasLevel.allCases

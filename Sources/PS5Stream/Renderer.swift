@@ -1,6 +1,6 @@
-// Renders decoded 4:2:0 YCbCr (8-bit SDR or 10-bit HDR10) through artifact clean-up and colour
-// conversion, then either copies native 1080p unchanged or applies one fixed Clear Lanczos scale.
-// The layer never rescales a finished scaled frame, so the window server adds no second blur.
+// Renders decoded 4:2:0 YCbCr (8-bit SDR or 10-bit HDR10) through source-resolution artifact
+// clean-up, then maps it directly to the drawable's exact backing pixels in one final pass.
+// The drawable uses 1:1 gravity, so the window server adds no second resample.
 //
 // Artifact clean-up (D or the settings panel) is applied inside the Clear shader for SDR streams.
 
@@ -13,7 +13,7 @@ import QuartzCore
 import MetalFX
 import Darwin
 
-private let shaderSource = renderShaderSource + clearShaderSource + clampedCasShaderSource
+private let shaderSource = renderShaderSource + clearShaderSource + clampedCasShaderSource + fsrShaderSource
 
 private struct Uniforms {
     var m: simd_float3x3
@@ -32,22 +32,26 @@ private struct ClearUniforms {
     var restorationMode: UInt32
     var restorationStrength: Float
 }
-private struct ClearScaleUniforms {
-    var hdr: Float
+private struct PresentUniforms {
+    var geometry: simd_float4
+    var render: simd_float4
 }
-
-private struct ClampedCasUniforms {
-    var strength: Float
+private struct FsrEasuUniforms {
+    var con0: simd_float4
+    var con1: simd_float4
+    var con2: simd_float4
+    var con3: simd_float4
+    var viewport: simd_float4
 }
-
-
-private struct FitUniforms {
+private struct FsrRcasUniforms {
     var sharpness: Float
-    var hdr: Float
-    var headroom: Float = 1
+    var contentRect: simd_float4
 }
+
+
 
 final class RenderView: NSView {
+    private static let maxDrawableDimension = 16384
     var onKey: ((UInt16, Bool) -> Void)?
     /// SDR restoration selection. `cleanup` reports whether an SDR clean-up pass runs.
     private(set) var restorationMode: RestorationMode = {
@@ -55,28 +59,25 @@ final class RenderView: NSView {
     }()
     var cleanup: Bool { restorationMode != .off }
     private let device = MTLCreateSystemDefaultDevice()!
-    private lazy var jincLut: MTLBuffer = Self.makeJincLut(device)
     private lazy var sdrTransferLut = Self.makeTransferLut(device, hdr: false)
+    private lazy var jincLut = Self.makeJincLut(device)
     private lazy var sdrForwardLut = Self.makeSDRForwardLut(device)
 
     private lazy var queue = device.makeCommandQueue()!
     private let metalLayer = CAMetalLayer()
     private var presentTexture: MTLTexture?
-    private var casTexture: MTLTexture?
+    private var fsrTexture: MTLTexture?
     private var textureCache: CVMetalTextureCache!
-    private var fitPipeline: MTLRenderPipelineState!
-    private var fitPipelineHDR: MTLRenderPipelineState!
     private var clearPipeline: MTLRenderPipelineState!
-    private var clampedCasPipeline: MTLRenderPipelineState!
-    private var ewaSDRPipeline: MTLRenderPipelineState!
-    private var ewaPipeline: MTLRenderPipelineState!
-    private var copyPipeline: MTLRenderPipelineState!
-    private var copyPipelineHDR: MTLRenderPipelineState!
-    private var copyPipelineFloat: MTLRenderPipelineState!
-    private var copyPipelineSDR: MTLRenderPipelineState!
+    private var linearCopyPipeline: MTLRenderPipelineState!
+    private var presentPipeline: MTLRenderPipelineState!
+    private var presentPipelineHDR: MTLRenderPipelineState!
+    private var presentEwaPipeline: MTLRenderPipelineState!
+    private var presentEwaPipelineHDR: MTLRenderPipelineState!
+    private var fsrEasuPipeline: MTLRenderPipelineState!
+    private var fsrRcasPipeline: MTLRenderPipelineState!
     private static let initialSettings = UserDefaults.standard.dictionaryRepresentation()
-    private(set) var outputResolution = SettingsMigration.outputResolution(from: initialSettings)
-    private(set) var sharpness = SettingsMigration.sharpness(from: initialSettings)
+    private(set) var viewportMode = SettingsMigration.viewportMode(from: initialSettings)
     private var casState = ClampedCasState()
     var clampedCasLevel: ClampedCasLevel {
         lock.lock()
@@ -143,8 +144,7 @@ final class RenderView: NSView {
         var frame: QueuedFrame
         let slot: ReadyTexturePool.Slot
         let out: (width: Int, height: Int)
-        let view: (x: Int, y: Int, width: Int, height: Int)
-        let resolution: OutputResolution
+        let mode: ScalingMode
         let isInterpolated: Bool
     }
     /// Decoded frames waiting for a screen refresh. Wi-Fi delivers frames in bursts, so keeping
@@ -309,11 +309,11 @@ final class RenderView: NSView {
                 strength: SettingsMigration.clampedCasLastStrength(from: settings)))
         super.init(frame: frame)
         let defaults = UserDefaults.standard
-        defaults.set(outputResolution.rawValue, forKey: "outputResolution")
-        defaults.set(sharpness, forKey: "upscaleSharpness")
-        defaults.removeObject(forKey: "upscalingMode")
-        defaults.removeObject(forKey: "targetResolution")
-        defaults.removeObject(forKey: "rcasSharpness")
+        defaults.set(viewportMode.rawValue, forKey: "viewportMode")
+        for key in ["outputResolution", "upscaleSharpness", "upscalingMode",
+                    "targetResolution", "rcasSharpness"] {
+            defaults.removeObject(forKey: key)
+        }
         defaults.set(streamMode.lowLatency, forKey: "lowLatency")
         defaults.set(streamMode.frameGeneration, forKey: "frameGeneration")
         frameInterpolator.onOutput = { [weak self] output in
@@ -358,66 +358,56 @@ final class RenderView: NSView {
         }
         metalLayer.framebufferOnly = true
         metalLayer.isOpaque = true
-        metalLayer.contentsGravity = outputResolution == .native ? .resizeAspect : .resize
+        metalLayer.contentsGravity = .resize
         metalLayer.maximumDrawableCount = 3
         metalLayer.allowsNextDrawableTimeout = true
         metalLayer.displaySyncEnabled = !lowLatency
         metalLayer.backgroundColor = NSColor.black.cgColor
         metalLayer.wantsExtendedDynamicRangeContent = false
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        // drawableSize is set by cacheGeometry() once the view has a window and a backing scale.
+        // drawableSize is set by cacheGeometry() to exact backing pixels.
 
         let lib = try! device.makeLibrary(source: shaderSource, options: nil)
-        let fitsdr = MTLRenderPipelineDescriptor()
-        fitsdr.vertexFunction = lib.makeFunction(name: "vmain")
-        fitsdr.fragmentFunction = lib.makeFunction(name: "fitfrag")
-        fitsdr.colorAttachments[0].pixelFormat = .bgra8Unorm
-        fitPipeline = try! device.makeRenderPipelineState(descriptor: fitsdr)
-        let fithdr = MTLRenderPipelineDescriptor()
-        fithdr.vertexFunction = lib.makeFunction(name: "vmain")
-        fithdr.fragmentFunction = lib.makeFunction(name: "fitfrag")
-        fithdr.colorAttachments[0].pixelFormat = .rgba16Float
-        fitPipelineHDR = try! device.makeRenderPipelineState(descriptor: fithdr)
         let clpd = MTLRenderPipelineDescriptor()
         clpd.vertexFunction = lib.makeFunction(name: "vmain")
         clpd.fragmentFunction = lib.makeFunction(name: "clearfrag")
         clpd.colorAttachments[0].pixelFormat = .rgba16Float
         clearPipeline = try! device.makeRenderPipelineState(descriptor: clpd)
-        let caspd = MTLRenderPipelineDescriptor()
-        caspd.vertexFunction = lib.makeFunction(name: "vmain")
-        caspd.fragmentFunction = lib.makeFunction(name: "clampedCasFrag")
-        caspd.colorAttachments[0].pixelFormat = .rgba16Float
-        clampedCasPipeline = try! device.makeRenderPipelineState(descriptor: caspd)
-        let ewpd = MTLRenderPipelineDescriptor()
-        ewpd.vertexFunction = lib.makeFunction(name: "vmain")
-        ewpd.fragmentFunction = lib.makeFunction(name: "ewaLanczos")
-        ewpd.colorAttachments[0].pixelFormat = .rgba16Float
-        let esdrpd = MTLRenderPipelineDescriptor()
-        esdrpd.vertexFunction = lib.makeFunction(name: "vmain")
-        esdrpd.fragmentFunction = lib.makeFunction(name: "ewaLanczos")
-        esdrpd.colorAttachments[0].pixelFormat = .rgba16Float
-        ewaSDRPipeline = try! device.makeRenderPipelineState(descriptor: esdrpd)
-        ewaPipeline = try! device.makeRenderPipelineState(descriptor: ewpd)
-        let cpd = MTLRenderPipelineDescriptor()
-        cpd.vertexFunction = lib.makeFunction(name: "vmain")
-        cpd.fragmentFunction = lib.makeFunction(name: "copyfrag")
-        cpd.colorAttachments[0].pixelFormat = .bgra8Unorm
-        copyPipeline = try! device.makeRenderPipelineState(descriptor: cpd)
-        let cfloat = MTLRenderPipelineDescriptor()
-        cfloat.vertexFunction = lib.makeFunction(name: "vmain")
-        cfloat.fragmentFunction = lib.makeFunction(name: "copyfrag")
-        cfloat.colorAttachments[0].pixelFormat = .rgba16Float
-        copyPipelineFloat = try! device.makeRenderPipelineState(descriptor: cfloat)
-        let csdr = MTLRenderPipelineDescriptor()
-        csdr.vertexFunction = lib.makeFunction(name: "vmain")
-        csdr.fragmentFunction = lib.makeFunction(name: "copyfragSDR")
-        csdr.colorAttachments[0].pixelFormat = .rgba16Float
-        copyPipelineSDR = try! device.makeRenderPipelineState(descriptor: csdr)
-        let chdr = MTLRenderPipelineDescriptor()
-        chdr.vertexFunction = lib.makeFunction(name: "vmain")
-        chdr.fragmentFunction = lib.makeFunction(name: "copyfragHDR")
-        chdr.colorAttachments[0].pixelFormat = .rgba16Float
-        copyPipelineHDR = try! device.makeRenderPipelineState(descriptor: chdr)
+        let linear = MTLRenderPipelineDescriptor()
+        linear.vertexFunction = lib.makeFunction(name: "vmain")
+        linear.fragmentFunction = lib.makeFunction(name: "linearCopyFrag")
+        linear.colorAttachments[0].pixelFormat = .rgba16Float
+        linearCopyPipeline = try! device.makeRenderPipelineState(descriptor: linear)
+        let present = MTLRenderPipelineDescriptor()
+        present.vertexFunction = lib.makeFunction(name: "vmain")
+        present.fragmentFunction = lib.makeFunction(name: "finalPresentFrag")
+        present.colorAttachments[0].pixelFormat = .bgra8Unorm
+        presentPipeline = try! device.makeRenderPipelineState(descriptor: present)
+        let presentHDR = MTLRenderPipelineDescriptor()
+        presentHDR.vertexFunction = lib.makeFunction(name: "vmain")
+        presentHDR.fragmentFunction = lib.makeFunction(name: "finalPresentFrag")
+        presentHDR.colorAttachments[0].pixelFormat = .rgba16Float
+        presentPipelineHDR = try! device.makeRenderPipelineState(descriptor: presentHDR)
+        let presentEwa = MTLRenderPipelineDescriptor()
+        presentEwa.vertexFunction = lib.makeFunction(name: "vmain")
+        presentEwa.fragmentFunction = lib.makeFunction(name: "finalEwaFrag")
+        presentEwa.colorAttachments[0].pixelFormat = .bgra8Unorm
+        presentEwaPipeline = try! device.makeRenderPipelineState(descriptor: presentEwa)
+        let presentEwaHDR = MTLRenderPipelineDescriptor()
+        presentEwaHDR.vertexFunction = lib.makeFunction(name: "vmain")
+        presentEwaHDR.fragmentFunction = lib.makeFunction(name: "finalEwaFrag")
+        presentEwaHDR.colorAttachments[0].pixelFormat = .rgba16Float
+        presentEwaPipelineHDR = try! device.makeRenderPipelineState(descriptor: presentEwaHDR)
+        let fsrEasu = MTLRenderPipelineDescriptor()
+        fsrEasu.vertexFunction = lib.makeFunction(name: "vmain")
+        fsrEasu.fragmentFunction = lib.makeFunction(name: "fsrEasuFrag")
+        fsrEasu.colorAttachments[0].pixelFormat = .rgba16Float
+        fsrEasuPipeline = try! device.makeRenderPipelineState(descriptor: fsrEasu)
+        let fsrRcas = MTLRenderPipelineDescriptor()
+        fsrRcas.vertexFunction = lib.makeFunction(name: "vmain")
+        fsrRcas.fragmentFunction = lib.makeFunction(name: "fsrRcasFrag")
+        fsrRcas.colorAttachments[0].pixelFormat = .bgra8Unorm
+        fsrRcasPipeline = try! device.makeRenderPipelineState(descriptor: fsrRcas)
 
         wantsLayer = true
         layer = metalLayer
@@ -530,22 +520,24 @@ final class RenderView: NSView {
                     self.lock.lock()
                     if self.renderStop { self.lock.unlock(); stop = true; return }
                     let hasPending = !self.pending.isEmpty
-                    let resolution = self.outputResolution
-                    let out = resolution.size
                     let generation = self.settingsGeneration
                     let can = self.cachedHasWindow
                     let paused = self.renderingPaused
                     self.lock.unlock()
-                    guard can, hasPending, !paused, out.width > 0, out.height > 0 else { return }
+                    guard can, hasPending, !paused else { return }
                     self.lock.lock()
                     let readyDepth = self.ready.count
                     let tooMany = self.preRenderInFlight >= 2
                     let generationActive = self.isFrameGenerationActive
+                    guard let first = self.pending.first else { self.lock.unlock(); return }
+                    let out = (CVPixelBufferGetWidth(first.buffer),
+                               CVPixelBufferGetHeight(first.buffer))
                     self.lock.unlock()
                     let maxReadyDepth = generationActive ? 2 : 1
                     guard readyDepth < maxReadyDepth, !tooMany else { return }
+                    guard out.0 > 0, out.1 > 0 else { return }
                     let poolFormat: MTLPixelFormat = .rgba16Float
-                    guard self.readyPool.ensure(width: out.width, height: out.height,
+                    guard self.readyPool.ensure(width: out.0, height: out.1,
                                                 format: poolFormat),
                           let slot = self.readyPool.borrow() else { return }
                     self.lock.lock()
@@ -557,7 +549,7 @@ final class RenderView: NSView {
                     let frame = self.pending.removeFirst()
                     self.lock.unlock()
                     frame.trace.markPreRenderDequeued(CACurrentMediaTime())
-                    if let readyFrame = self.preRender(frame: frame, slot: slot, out: out, resolution: resolution) {
+                    if let readyFrame = self.preRender(frame: frame, slot: slot, out: out) {
                         self.lock.lock()
                         guard generation == self.settingsGeneration else {
                             self.lock.unlock()
@@ -706,13 +698,13 @@ final class RenderView: NSView {
         print("render: mode \(mode.label)")
         onSettingsChanged?()
     }
-    func setOutputResolution(_ resolution: OutputResolution) {
+    func setViewportMode(_ mode: ScalingMode) {
         lock.lock()
-        guard resolution != outputResolution else { lock.unlock(); return }
-        outputResolution = resolution
+        guard mode != viewportMode else { lock.unlock(); return }
+        viewportMode = mode
         lock.unlock()
-        UserDefaults.standard.set(resolution.rawValue, forKey: "outputResolution")
-        print("render: output resolution \(resolution.label)")
+        UserDefaults.standard.set(mode.rawValue, forKey: "viewportMode")
+        print("render: scaling \(mode.label)")
         if Thread.isMainThread {
             cacheGeometry()
         } else {
@@ -722,16 +714,6 @@ final class RenderView: NSView {
         onSettingsChanged?()
     }
 
-    func setSharpness(_ value: Double) {
-        let clamped = min(max(value, 0), 1)
-        lock.lock()
-        guard clamped != sharpness else { lock.unlock(); return }
-        sharpness = clamped
-        lock.unlock()
-        UserDefaults.standard.set(clamped, forKey: "upscaleSharpness")
-        print(String(format: "render: RCAS sharpness %.2f", clamped))
-        onSettingsChanged?()
-    }
 
     /// Persist the selected CAS level and remember non-zero choices for the C shortcut.
     func setClampedCasLevel(_ level: ClampedCasLevel) {
@@ -780,8 +762,7 @@ final class RenderView: NSView {
     func resetSettings() {
         setRestorationMode(SettingsDefaults.restorationMode)
         setStreamMode(SettingsDefaults.streamMode)
-        setOutputResolution(SettingsDefaults.outputResolution)
-        setSharpness(SettingsDefaults.sharpness)
+        setViewportMode(SettingsDefaults.viewportMode)
         resetClampedCas()
         setHUDEnabled(SettingsDefaults.hudEnabled)
         setHUDOpacity(SettingsDefaults.hudOpacity)
@@ -973,41 +954,54 @@ final class RenderView: NSView {
         let fps = Double(screen?.maximumFramesPerSecond ?? 60)
         let headroom = max(Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1), 1)
         lock.lock()
-        cachedHasWindow = window != nil
         let oldScale = cachedScale
+        lock.unlock()
+
+        lock.lock()
+        let mode = viewportMode
+        lock.unlock()
+        let scaling = ViewportScaling(
+            sourceWidth: 1920, sourceHeight: 1080,
+            boundsWidth: Double(bounds.width), boundsHeight: Double(bounds.height),
+            backingScale: scale, maxTextureDimension: Self.maxDrawableDimension,
+            mode: mode)
+        let oldLayerContentsScale = metalLayer.contentsScale
+        let oldDrawable = metalLayer.drawableSize
+        metalLayer.contentsScale = scale
+        metalLayer.contentsGravity = .resize
+        let size = CGSize(width: scaling.drawableWidth, height: scaling.drawableHeight)
+        metalLayer.drawableSize = size
+        lock.lock()
+        cachedHasWindow = window != nil
         cachedScale = scale
         cachedMaxFPS = max(1, fps)
         cachedEDRHeadroom = Float(headroom)
         cachedBounds = (Double(bounds.width), Double(bounds.height))
         cachedBackingScale = scale
-        lock.unlock()
-
-        let native = outputResolution == .native
-        let oldLayerContentsScale = metalLayer.contentsScale
-        let oldDrawable = metalLayer.drawableSize
-        metalLayer.contentsScale = scale
-        metalLayer.contentsGravity = native ? .resizeAspect : .resize
-        let pixelWidth = native
-            ? outputResolution.size.width
-            : max(1, Int((bounds.width * scale).rounded()))
-        let pixelHeight = native
-            ? outputResolution.size.height
-            : max(1, Int((bounds.height * scale).rounded()))
-        let size = CGSize(width: pixelWidth, height: pixelHeight)
-        metalLayer.drawableSize = size
-        lock.lock()
-        cachedDrawableSize = (pixelWidth, pixelHeight)
+        cachedDrawableSize = (scaling.drawableWidth, scaling.drawableHeight)
         cachedLayerContentsScale = Double(metalLayer.contentsScale)
         cachedLayerDrawableSize = (Int(metalLayer.drawableSize.width.rounded()),
                                    Int(metalLayer.drawableSize.height.rounded()))
         lock.unlock()
         if oldScale != scale || abs(oldDrawable.width - size.width) > 1 || abs(oldDrawable.height - size.height) > 1 {
-            print(String(format: "render: geometry bounds=%.0fx%.0f backing=%.2f contentsScale %.1f -> %.1f drawable=%.0fx%.0f -> %.0fx%.0f gravity=%@",
+            print(String(format: "render: geometry bounds=%.0fx%.0f backing=%.2f contentsScale %.1f -> %.1f drawable=%.0fx%.0f -> %.0fx%.0f gravity=resize mode=%@",
                          bounds.width, bounds.height, scale,
                          oldLayerContentsScale, metalLayer.contentsScale,
                          oldDrawable.width, oldDrawable.height, size.width, size.height,
-                         native ? "resizeAspect" : "resize"))
+                         mode.rawValue))
         }
+    }
+
+    private func currentScaling(sourceWidth: Int, sourceHeight: Int) -> ViewportScaling {
+        lock.lock()
+        let bounds = cachedBounds
+        let backing = cachedBackingScale
+        let mode = viewportMode
+        lock.unlock()
+        return ViewportScaling(
+            sourceWidth: sourceWidth, sourceHeight: sourceHeight,
+            boundsWidth: bounds.width, boundsHeight: bounds.height, backingScale: backing,
+            maxTextureDimension: Self.maxDrawableDimension, mode: mode)
     }
 
     override func viewDidMoveToWindow() {
@@ -1419,12 +1413,11 @@ final class RenderView: NSView {
     // MARK: - Drawing
 
 
-    /// Pre-render: decoded planes -> Clear colour conversion at 1080p -> one output-sized step.
+    /// Pre-render: decoded planes -> Clear colour conversion at source resolution -> copy into a source-sized slot.
     /// Only the pre-render queue calls this after popping a decoded frame; displayLinkTick only
     /// presents ready frames, so restoration stays on the 60 Hz source cadence.
     private func preRender(frame: QueuedFrame, slot: ReadyTexturePool.Slot,
-                           out: (width: Int, height: Int), resolution: OutputResolution) -> ReadyFrame? {
-        let native = resolution == .native
+                           out: (width: Int, height: Int)) -> ReadyFrame? {
         let pb = frame.buffer
         let submittedAt = frame.submittedAt
         frame.trace.markRenderStarted(CACurrentMediaTime())
@@ -1433,7 +1426,6 @@ final class RenderView: NSView {
         let requestedRestoration = restorationMode
         let budgetLocked = restorationBudget.status == .degradedLocked
         let budgetEpoch = restorationEpoch
-        let casPolicyState = casState
         lock.unlock()
         guard let info = describe(pb) else {
             if !warnedFormat {
@@ -1448,13 +1440,10 @@ final class RenderView: NSView {
         let effectiveRestoration = RestorationMode.effective(
             requestedRestoration, isTenBit: info.isTenBit, budgetLocked: budgetLocked)
         let cleaned = effectiveRestoration == .classic
-        let casActive = ClampedCasPolicy.isActive(
-            effectiveMode: effectiveRestoration, resolution: resolution,
-            isTenBit: info.isTenBit, state: casPolicyState)
-
-        let srcW = CVPixelBufferGetWidth(pb), srcH = CVPixelBufferGetHeight(pb)
         let tenBit = info.isTenBit
         let lumaFormat: MTLPixelFormat = tenBit ? .r16Unorm : .r8Unorm
+        let srcW = CVPixelBufferGetWidth(pb), srcH = CVPixelBufferGetHeight(pb)
+        let scaling = currentScaling(sourceWidth: srcW, sourceHeight: srcH)
         let chromaFormat: MTLPixelFormat = tenBit ? .rg16Unorm : .rg8Unorm
         let cacheNow = CACurrentMediaTime()
         if cacheNow - lastTextureCacheFlush >= 1 {
@@ -1487,12 +1476,10 @@ final class RenderView: NSView {
             pixelFormat: .rgba16Float, width: srcW, height: srcH, mipmapped: false)
         presentDesc.usage = [.renderTarget, .shaderRead]
         presentDesc.storageMode = .private
-        if presentTexture?.width != srcW || presentTexture?.height != srcH
-            || casTexture?.width != srcW || casTexture?.height != srcH {
+        if presentTexture?.width != srcW || presentTexture?.height != srcH {
             presentTexture = device.makeTexture(descriptor: presentDesc)
-            casTexture = device.makeTexture(descriptor: presentDesc)
         }
-        guard let presentTexture, let casTexture else {
+        guard let presentTexture else {
             lock.lock()
             failTexture += 1
             lock.unlock()
@@ -1524,36 +1511,8 @@ final class RenderView: NSView {
         decodeEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         decodeEncoder.endEncoding()
 
-        if casActive {
-            let casPass = MTLRenderPassDescriptor()
-            casPass.colorAttachments[0].texture = casTexture
-            casPass.colorAttachments[0].loadAction = .dontCare
-            casPass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
-            casPass.colorAttachments[0].storeAction = .store
-            guard let casEncoder = cb.makeRenderCommandEncoder(descriptor: casPass) else {
-                lock.lock()
-                failEncoder += 1
-                lock.unlock()
-                return nil
-            }
-            casEncoder.setRenderPipelineState(clampedCasPipeline)
-            casEncoder.setFragmentTexture(presentTexture, index: 0)
-            var casUniforms = ClampedCasUniforms(strength: Float(casPolicyState.effectiveStrength))
-            casEncoder.setFragmentBytes(&casUniforms, length: MemoryLayout<ClampedCasUniforms>.stride,
-                                        index: 0)
-            casEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            casEncoder.endEncoding()
-        }
 
         let outW = out.width, outH = out.height
-        var viewW = outW
-        var viewH = Int(Double(outW) * Double(srcH) / Double(srcW))
-        if viewH > outH {
-            viewH = outH
-            viewW = Int(Double(outH) * Double(srcW) / Double(srcH))
-        }
-        let originX = (outW - viewW) / 2
-        let originY = (outH - viewH) / 2
         let scalePass = MTLRenderPassDescriptor()
         scalePass.colorAttachments[0].texture = slot.texture
         scalePass.colorAttachments[0].loadAction = .dontCare
@@ -1565,33 +1524,18 @@ final class RenderView: NSView {
             lock.unlock()
             return nil
         }
-        scaleEncoder.setViewport(MTLViewport(
-            originX: Double(originX), originY: Double(originY),
-            width: Double(viewW), height: Double(viewH), znear: 0, zfar: 1))
-        if native {
-            if info.isHDR {
-                scaleEncoder.setRenderPipelineState(copyPipelineFloat)
-            } else {
-                scaleEncoder.setRenderPipelineState(copyPipelineSDR)
-                scaleEncoder.setFragmentBuffer(sdrTransferLut, offset: 0, index: 0)
-            }
-            scaleEncoder.setFragmentTexture(casActive ? casTexture : presentTexture, index: 0)
-        } else {
-            scaleEncoder.setRenderPipelineState(info.isHDR ? ewaPipeline : ewaSDRPipeline)
-            scaleEncoder.setFragmentTexture(presentTexture, index: 0)
-            scaleEncoder.setFragmentBuffer(jincLut, offset: 0, index: 1)
-            scaleEncoder.setFragmentBuffer(sdrTransferLut, offset: 0, index: 2)
-            var scale = ClearScaleUniforms(hdr: info.isHDR ? 1 : 0)
-            scaleEncoder.setFragmentBytes(&scale, length: MemoryLayout<ClearScaleUniforms>.stride, index: 0)
-        }
+        scaleEncoder.setRenderPipelineState(linearCopyPipeline)
+        scaleEncoder.setFragmentTexture(presentTexture, index: 0)
         scaleEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         scaleEncoder.endEncoding()
 
         let outSize = (outW, outH)
         let modeLine = RestorationModeLine.native(
-            sourceHeight: srcH, isHDR: info.isHDR, cleaned: cleaned, casActive: casActive,
-            resolution: resolution, outWidth: outW, outHeight: outH)
-        let observedRestoration = cleaned || casActive
+            sourceWidth: outW, sourceHeight: outH, isHDR: info.isHDR,
+            cleaned: cleaned, casActive: false,
+            drawableWidth: scaling.drawableWidth, drawableHeight: scaling.drawableHeight,
+            mode: scaling.mode)
+        let observedRestoration = cleaned
         let observedEpoch = budgetEpoch
         cb.addCompletedHandler { [weak self] cb in
             _ = (lumaRef, chromaRef, pb)
@@ -1636,19 +1580,11 @@ final class RenderView: NSView {
         frame.trace.markCommitted(CACurrentMediaTime())
         cb.commit()
         return ReadyFrame(frame: frame, slot: slot, out: (width: outW, height: outH),
-                          view: (x: originX, y: originY, width: viewW, height: viewH),
-                          resolution: resolution, isInterpolated: frame.isInterpolated)
+                          mode: scaling.mode, isInterpolated: frame.isInterpolated)
     }
 
     private func presentReady(_ ready: ReadyFrame, drawable: CAMetalDrawable) -> Bool {
         lock.lock(); renderInFlight += 1; lock.unlock()
-        if ready.resolution == .native,
-           drawable.texture.width != ready.out.width || drawable.texture.height != ready.out.height {
-            releaseSlot(ready.slot)
-            finishPresentReservation()
-            lock.lock(); renderInFlight = max(0, renderInFlight - 1); lock.unlock()
-            return false
-        }
         guard let cb = queue.makeCommandBuffer() else {
             lock.lock()
             failCommandBuffer += 1
@@ -1658,67 +1594,133 @@ final class RenderView: NSView {
             lock.lock(); renderInFlight = max(0, renderInFlight - 1); lock.unlock()
             return false
         }
+        let dstW = drawable.texture.width, dstH = drawable.texture.height
+        let scaling = currentScaling(sourceWidth: ready.out.width, sourceHeight: ready.out.height)
+        let rect = scaling.contentRect
+        let hdrDrawable = drawable.texture.pixelFormat == .rgba16Float
+        let usesUpscaler = scaling.usesEwaUpscaling
+        let usesFsr = usesUpscaler && !hdrDrawable
+        var sourceTexture = ready.slot.texture
+
+        if usesFsr {
+            guard let fsrTarget = ensureFsrTexture(width: dstW, height: dstH) else {
+                lock.lock(); failTexture += 1; lock.unlock()
+                releaseSlot(ready.slot)
+                finishPresentReservation()
+                lock.lock(); renderInFlight = max(0, renderInFlight - 1); lock.unlock()
+                return false
+            }
+            let easuPass = MTLRenderPassDescriptor()
+            easuPass.colorAttachments[0].texture = fsrTarget
+            easuPass.colorAttachments[0].loadAction = .clear
+            easuPass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
+            easuPass.colorAttachments[0].storeAction = .store
+            guard let easuEncoder = cb.makeRenderCommandEncoder(descriptor: easuPass) else {
+                lock.lock(); failEncoder += 1; lock.unlock()
+                releaseSlot(ready.slot)
+                finishPresentReservation()
+                lock.lock(); renderInFlight = max(0, renderInFlight - 1); lock.unlock()
+                return false
+            }
+            easuEncoder.setViewport(MTLViewport(
+                originX: Double(rect.x), originY: Double(rect.y),
+                width: Double(rect.width), height: Double(rect.height),
+                znear: 0, zfar: 1))
+            easuEncoder.setScissorRect(MTLScissorRect(
+                x: rect.x, y: rect.y, width: rect.width, height: rect.height))
+            let constants = FsrEasuConstants.make(
+                inputViewportWidth: Double(ready.out.width) * scaling.uvScaleX,
+                inputViewportHeight: Double(ready.out.height) * scaling.uvScaleY,
+                inputWidth: Double(ready.out.width), inputHeight: Double(ready.out.height),
+                outputWidth: Double(rect.width), outputHeight: Double(rect.height),
+                inputOffsetX: Double(ready.out.width) * scaling.uvOffsetX,
+                inputOffsetY: Double(ready.out.height) * scaling.uvOffsetY)
+            var easuUniforms = FsrEasuUniforms(
+                con0: constants.con0, con1: constants.con1,
+                con2: constants.con2, con3: constants.con3,
+                viewport: simd_float4(Float(rect.x), Float(rect.y),
+                                      Float(rect.width), Float(rect.height)))
+            easuEncoder.setRenderPipelineState(fsrEasuPipeline)
+            easuEncoder.setFragmentTexture(ready.slot.texture, index: 0)
+            easuEncoder.setFragmentBytes(&easuUniforms,
+                                          length: MemoryLayout<FsrEasuUniforms>.stride,
+                                          index: 0)
+            easuEncoder.setFragmentBuffer(sdrTransferLut, offset: 0, index: 1)
+            easuEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            easuEncoder.endEncoding()
+            sourceTexture = fsrTarget
+        }
+
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
         pass.colorAttachments[0].storeAction = .store
         guard let encoder = cb.makeRenderCommandEncoder(descriptor: pass) else {
-            lock.lock()
-            failEncoder += 1
-            lock.unlock()
+            lock.lock(); failEncoder += 1; lock.unlock()
             releaseSlot(ready.slot)
             finishPresentReservation()
             lock.lock(); renderInFlight = max(0, renderInFlight - 1); lock.unlock()
             return false
         }
-        let dstW = drawable.texture.width, dstH = drawable.texture.height
-        let aspect = Double(ready.out.width) / Double(max(1, ready.out.height))
-        var viewW = dstW
-        var viewH = Int((Double(dstW) / max(aspect, 0.001)).rounded())
-        if viewH > dstH {
-            viewH = dstH
-            viewW = Int((Double(dstH) * aspect).rounded())
-        }
         encoder.setViewport(MTLViewport(
-            originX: Double((dstW - viewW) / 2), originY: Double((dstH - viewH) / 2),
-            width: Double(viewW), height: Double(viewH),
+            originX: Double(rect.x), originY: Double(rect.y),
+            width: Double(rect.width), height: Double(rect.height),
             znear: 0, zfar: 1))
-        let exactCopy = viewW == ready.out.width && viewH == ready.out.height
-        let hdrDrawable = drawable.texture.pixelFormat == .rgba16Float
-        encoder.setRenderPipelineState(exactCopy
-            ? (hdrDrawable ? copyPipelineHDR : copyPipeline)
-            : (hdrDrawable ? fitPipelineHDR : fitPipeline))
-        var fitSharpness: Float = 0
-        if !exactCopy || hdrDrawable {
+        encoder.setScissorRect(MTLScissorRect(
+            x: rect.x, y: rect.y, width: rect.width, height: rect.height))
+        if usesFsr {
+            encoder.setRenderPipelineState(fsrRcasPipeline)
+            var rcasUniforms = FsrRcasUniforms(
+                sharpness: 0,
+                contentRect: simd_float4(Float(rect.x), Float(rect.y),
+                                         Float(rect.width), Float(rect.height)))
+            encoder.setFragmentBytes(&rcasUniforms,
+                                      length: MemoryLayout<FsrRcasUniforms>.stride,
+                                      index: 0)
+        } else if usesUpscaler {
+            encoder.setRenderPipelineState(hdrDrawable ? presentEwaPipelineHDR : presentEwaPipeline)
             lock.lock()
             let headroom = cachedEDRHeadroom
-            fitSharpness = !exactCopy && ready.resolution != .native
-                ? Float(sharpness) * (hdrDrawable && ready.isInterpolated ? 0.30 : 1.0)
-                : 0
             lock.unlock()
-            var fitUniforms = FitUniforms(
-                sharpness: fitSharpness,
-                hdr: hdrDrawable ? 1 : 0,
-                headroom: hdrDrawable ? headroom : 1)
-            encoder.setFragmentBytes(&fitUniforms, length: MemoryLayout<FitUniforms>.stride, index: 0)
+            var uniforms = PresentUniforms(
+                geometry: simd_float4(Float(scaling.uvScaleX), Float(scaling.uvScaleY),
+                                      Float(scaling.uvOffsetX), Float(scaling.uvOffsetY)),
+                render: simd_float4(0, hdrDrawable ? 1 : 0,
+                                    hdrDrawable ? headroom : 1, 0))
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<PresentUniforms>.stride, index: 0)
+            encoder.setFragmentBuffer(jincLut, offset: 0, index: 1)
+            encoder.setFragmentBuffer(sdrTransferLut, offset: 0, index: 2)
+        } else {
+            encoder.setRenderPipelineState(hdrDrawable ? presentPipelineHDR : presentPipeline)
+            lock.lock()
+            let headroom = cachedEDRHeadroom
+            lock.unlock()
+            var uniforms = PresentUniforms(
+                geometry: simd_float4(Float(scaling.uvScaleX), Float(scaling.uvScaleY),
+                                      Float(scaling.uvOffsetX), Float(scaling.uvOffsetY)),
+                render: simd_float4(0, hdrDrawable ? 1 : 0,
+                                    hdrDrawable ? headroom : 1, 0))
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<PresentUniforms>.stride, index: 0)
+            encoder.setFragmentBuffer(sdrTransferLut, offset: 0, index: 1)
         }
         if !loggedFitParams {
             loggedFitParams = true
             lock.lock()
-            let cb = cachedBounds
+            let bounds = cachedBounds
             let backing = cachedBackingScale
             let contents = cachedLayerContentsScale
             let layerDrawable = cachedLayerDrawableSize
             lock.unlock()
-            print(String(format: "render: fit hdr=%d exactCopy=%d sharpness=%.2f in=%dx%d drawable=%dx%d resolution=%@ format=%d bounds=%.0fx%.0f backing=%.2f contents=%.1f layerDrawable=%dx%d",
-                         hdrDrawable ? 1 : 0, exactCopy ? 1 : 0, fitSharpness,
+            print(String(format: "render: fit hdr=%d fsr=%d ewa=%d cas=0.00 in=%dx%d drawable=%dx%d mode=%@ format=%d bounds=%.0fx%.0f backing=%.2f contents=%.1f layerDrawable=%dx%d",
+                         hdrDrawable ? 1 : 0, usesFsr ? 1 : 0,
+                         usesUpscaler && !usesFsr ? 1 : 0,
                          ready.out.width, ready.out.height, dstW, dstH,
-                         ready.resolution.rawValue, drawable.texture.pixelFormat.rawValue,
-                         cb.width, cb.height, backing, contents,
+                         ready.mode.rawValue, drawable.texture.pixelFormat.rawValue,
+                         bounds.width, bounds.height, backing, contents,
                          layerDrawable.width, layerDrawable.height))
         }
-        encoder.setFragmentTexture(ready.slot.texture, index: 0)
+        encoder.setFragmentTexture(sourceTexture, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
         let frame = ready.frame
@@ -1896,9 +1898,8 @@ final class RenderView: NSView {
         let shownFPS = Double(max(0, presentCallbacksNow - lastPresentCallbacksSample)) / dt
         lastPresentCallbacksSample = presentCallbacksNow
         let modeName = lowLatency ? "Low latency" : "VSync"
-        let upscaleName = outputResolution == .native
-            ? "Native \(outputResolution.size.width)×\(outputResolution.size.height)"
-            : "Clear \(outputResolution.label) \(out.0)×\(out.1)"
+        let drawable = cachedDrawableSize
+        let upscaleName = "\(src.0)x\(src.1) -> \(drawable.width)x\(drawable.height) [\(viewportMode.rawValue)]"
         let hdr = hdrActive
         let frameGenActive = FrameGenerationPlan.isHUDActive(
             frameGeneration: frameGeneration, lowLatency: lowLatency,
@@ -1964,6 +1965,17 @@ final class RenderView: NSView {
         lock.unlock()
     }
 
+    private func ensureFsrTexture(width: Int, height: Int) -> MTLTexture? {
+        if fsrTexture?.width != width || fsrTexture?.height != height {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
+            descriptor.usage = [.renderTarget, .shaderRead]
+            descriptor.storageMode = .private
+            fsrTexture = device.makeTexture(descriptor: descriptor)
+        }
+        return fsrTexture
+    }
+
     private static func makeJincLut(_ device: MTLDevice) -> MTLBuffer {
         let count = 128
         let radius = 2.1912
@@ -1981,6 +1993,7 @@ final class RenderView: NSView {
         return device.makeBuffer(bytes: values, length: count * MemoryLayout<Float16>.stride,
                                  options: .storageModeShared)!
     }
+
     private static func makeTransferLut(_ device: MTLDevice, hdr: Bool) -> MTLBuffer {
         let count = 4096
         let center = 0.75, slope = 6.5

@@ -1,5 +1,5 @@
 // PS5Stream: native PS5 Remote Play for Apple silicon. The stream is a fixed 1080p60 SDR
-// transport, rendered natively into a 1920×1080 drawable and aspect-fit to the window.
+// transport, presented to the window's exact backing pixels with Fit/Zoom/Stretch mapping.
 //
 //   PS5Stream --host 192.168.1.20 [--bitrate 100000] [--no-dualsense] [--windowed] [--screen builtin] [--on-quit ask|rest|keep] [--hud|--no-hud] [--hud-opacity 0.35] [--dump-sequence N] [--verbose]
 //   PS5Stream --file clip.mov          (offline test of the render pipeline)
