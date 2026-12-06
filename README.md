@@ -81,7 +81,7 @@ Frame generation requires a display at or above 100 Hz and VideoToolbox low-late
 | **Zoom** | Keep the aspect ratio, crop the overflow, and fill the window. |
 | **Stretch** | Fill the window independently in width and height. |
 
-The Clear shader converts YCbCr to RGB at source resolution. SDR output uses FSR 1 EASU+RCAS, HDR output uses EWA Lanczos, and output smaller than the source uses bilinear sampling. `Fit` clears the letterbox area to black and limits the draw pass to the content rectangle.
+The Clear shader converts YCbCr to RGB at source resolution. SDR output uses FSR 1 EASU+RCAS. HDR output uses FSR 1 EASU+RCAS with luma-only perceptual shoulder and output dither; smaller-than-source output uses bilinear sampling. `Fit` clears the letterbox area to black and limits the draw pass to the content rectangle.
 
 Restoration is `Off` or `Classic`. Classic is an SDR-only luma pass with a 3×3 bilateral step and a grainless wide-tap deband. It is off for new profiles, migrates old `cleanup=true` settings to Classic, and is bypassed for 10-bit HDR. Neural is not available in the runtime app.
 
