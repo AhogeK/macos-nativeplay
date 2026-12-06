@@ -48,6 +48,12 @@ private struct FsrRcasUniforms {
     var contentRect: simd_float4
 }
 
+private struct FsrRcasHdrUniforms {
+    var sharpness: Float
+    var contentRect: simd_float4
+    var render: simd_float4
+}
+
 
 
 final class RenderView: NSView {
@@ -76,6 +82,8 @@ final class RenderView: NSView {
     private var presentEwaPipelineHDR: MTLRenderPipelineState!
     private var fsrEasuPipeline: MTLRenderPipelineState!
     private var fsrRcasPipeline: MTLRenderPipelineState!
+    private var fsrEasuPipelineHDR: MTLRenderPipelineState!
+    private var fsrRcasPipelineHDR: MTLRenderPipelineState!
     private static let initialSettings = UserDefaults.standard.dictionaryRepresentation()
     private(set) var viewportMode = SettingsMigration.viewportMode(from: initialSettings)
     private var casState = ClampedCasState()
@@ -408,6 +416,16 @@ final class RenderView: NSView {
         fsrRcas.fragmentFunction = lib.makeFunction(name: "fsrRcasFrag")
         fsrRcas.colorAttachments[0].pixelFormat = .bgra8Unorm
         fsrRcasPipeline = try! device.makeRenderPipelineState(descriptor: fsrRcas)
+        let fsrEasuHDR = MTLRenderPipelineDescriptor()
+        fsrEasuHDR.vertexFunction = lib.makeFunction(name: "vmain")
+        fsrEasuHDR.fragmentFunction = lib.makeFunction(name: "fsrEasuHdrFrag")
+        fsrEasuHDR.colorAttachments[0].pixelFormat = .rgba16Float
+        fsrEasuPipelineHDR = try! device.makeRenderPipelineState(descriptor: fsrEasuHDR)
+        let fsrRcasHDR = MTLRenderPipelineDescriptor()
+        fsrRcasHDR.vertexFunction = lib.makeFunction(name: "vmain")
+        fsrRcasHDR.fragmentFunction = lib.makeFunction(name: "fsrRcasHdrFrag")
+        fsrRcasHDR.colorAttachments[0].pixelFormat = .rgba16Float
+        fsrRcasPipelineHDR = try! device.makeRenderPipelineState(descriptor: fsrRcasHDR)
 
         wantsLayer = true
         layer = metalLayer
@@ -1599,7 +1617,8 @@ final class RenderView: NSView {
         let rect = scaling.contentRect
         let hdrDrawable = drawable.texture.pixelFormat == .rgba16Float
         let usesUpscaler = scaling.usesEwaUpscaling
-        let usesFsr = usesUpscaler && !hdrDrawable
+        let upscaler = FinalUpscalerSelection.variant(usesUpscaler: usesUpscaler, hdrDrawable: hdrDrawable)
+        let usesFsr = upscaler == .sdrFsr || upscaler == .hdrFsr
         var sourceTexture = ready.slot.texture
 
         if usesFsr {
@@ -1640,7 +1659,7 @@ final class RenderView: NSView {
                 con2: constants.con2, con3: constants.con3,
                 viewport: simd_float4(Float(rect.x), Float(rect.y),
                                       Float(rect.width), Float(rect.height)))
-            easuEncoder.setRenderPipelineState(fsrEasuPipeline)
+            easuEncoder.setRenderPipelineState(upscaler == .hdrFsr ? fsrEasuPipelineHDR : fsrEasuPipeline)
             easuEncoder.setFragmentTexture(ready.slot.texture, index: 0)
             easuEncoder.setFragmentBytes(&easuUniforms,
                                           length: MemoryLayout<FsrEasuUniforms>.stride,
@@ -1670,14 +1689,29 @@ final class RenderView: NSView {
         encoder.setScissorRect(MTLScissorRect(
             x: rect.x, y: rect.y, width: rect.width, height: rect.height))
         if usesFsr {
-            encoder.setRenderPipelineState(fsrRcasPipeline)
-            var rcasUniforms = FsrRcasUniforms(
-                sharpness: 0,
-                contentRect: simd_float4(Float(rect.x), Float(rect.y),
-                                         Float(rect.width), Float(rect.height)))
-            encoder.setFragmentBytes(&rcasUniforms,
-                                      length: MemoryLayout<FsrRcasUniforms>.stride,
-                                      index: 0)
+            if upscaler == .hdrFsr {
+                encoder.setRenderPipelineState(fsrRcasPipelineHDR)
+                lock.lock()
+                let headroom = cachedEDRHeadroom
+                lock.unlock()
+                var rcasUniforms = FsrRcasHdrUniforms(
+                    sharpness: 0,
+                    contentRect: simd_float4(Float(rect.x), Float(rect.y),
+                                             Float(rect.width), Float(rect.height)),
+                    render: simd_float4(Float(headroom), 0, 0, 0))
+                encoder.setFragmentBytes(&rcasUniforms,
+                                          length: MemoryLayout<FsrRcasHdrUniforms>.stride,
+                                          index: 0)
+            } else {
+                encoder.setRenderPipelineState(fsrRcasPipeline)
+                var rcasUniforms = FsrRcasUniforms(
+                    sharpness: 0,
+                    contentRect: simd_float4(Float(rect.x), Float(rect.y),
+                                             Float(rect.width), Float(rect.height)))
+                encoder.setFragmentBytes(&rcasUniforms,
+                                          length: MemoryLayout<FsrRcasUniforms>.stride,
+                                          index: 0)
+            }
         } else if usesUpscaler {
             encoder.setRenderPipelineState(hdrDrawable ? presentEwaPipelineHDR : presentEwaPipeline)
             lock.lock()
