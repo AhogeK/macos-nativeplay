@@ -187,3 +187,5 @@ version.
   `54ee413`, `055d460`, and `e26149b`; tag `v0.3.0` was created on the synced master tip.
 - README restructured around current runtime; removed stale roadmap, env overrides, and fixed 4K claims.
 - Hero corrected to macOS 27+, exact pixels, FSR1/EWA, Fit/Zoom/Stretch. Audit/preview passed; no commit.
+- AVFoundation deprecations cleared in FileSource, AudioPlayer, Microphone. Release build 0 warnings; tests pass.
+- SDK basis: AVPlayerItemOutput.h:182,236; AVAudioEngine.h:281,295; AVAudioNode.h:117; AVAudioPlayerNode.h:312.
