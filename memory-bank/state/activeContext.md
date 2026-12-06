@@ -196,5 +196,5 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - High-buffer VTFRC STOPPED; Step 1 visually passed, Step 2A reverted; pair pacer midpoint 0.5 mandatory.
 - develop a75f8c0 pushed; master ac0a67b picked 5f1d5e2, 6ba0d42, a75f8c0.
 - v0.3.0 shipped dynamic scaling + FSR1; no banding, GPU p95 2.89 ms, gap 8.3, FI delta unisolated.
-- README/hero aligned to runtime; AVFoundation deprecations fixed with SDK-backed APIs; build has zero warnings.
+- HDR accepted: FSR luma-shoulder + dither; residual softness is composited-UI limit; stop scaler tuning.
 - Public sync: develop `3c9c802/769a261/0f2c302` picked to master as `54ee413/055d460/e26149b`; tag `v0.3.0`.

@@ -189,3 +189,11 @@ version.
 - Hero corrected to macOS 27+, exact pixels, FSR1/EWA, Fit/Zoom/Stretch. Audit/preview passed; no commit.
 - AVFoundation deprecations cleared in FileSource, AudioPlayer, Microphone. Release build 0 warnings; tests pass.
 - SDK basis: AVPlayerItemOutput.h:182,236; AVAudioEngine.h:281,295; AVAudioNode.h:117; AVAudioPlayerNode.h:312.
+- HDR FSR now analyzes in perceptual shoulder domain; inverse returns to PQ before tone mapping.
+- Verification: 165+17 tests pass, release build 0 warnings; same-scene HDR/SDR visual A/B still pending.
+- Deep research: .omp/research/hdr-pipeline/chiaki-ng-hdr-upscaling/report.md; chiaki-ng is EWA/FSR options.
+- HDR A/B reverted after user compared against pre-research baseline; baseline rebuilt and tests pass.
+- Deep HDR research: .omp/research/hdr-pipeline/hdr-quality-toward-sdr/report.md; EWA-AR first candidate.
+- HDR EWA sharp candidate rejected for visible font mosaic.
+- HDR FSR luma-shoulder candidate built after EWA sharp rejection; tests and release build pass.
+- HDR FSR luma-shoulder accepted by user; minor residual font softness left as source/UI compositing limit.
