@@ -185,3 +185,5 @@ version.
 - Fullscreen 4112x2580: HUD GPU p95 2.89 ms and present gap 8.3/8.3/8.3 pass; FI delta remains unisolated.
 - Release closeout: develop runtime/docs/version commits were cherry-picked one by one to master as
   `54ee413`, `055d460`, and `e26149b`; tag `v0.3.0` was created on the synced master tip.
+- README restructured around current runtime; removed stale roadmap, env overrides, and fixed 4K claims.
+- Hero corrected to macOS 27+, exact pixels, FSR1/EWA, Fit/Zoom/Stretch. Audit/preview passed; no commit.
