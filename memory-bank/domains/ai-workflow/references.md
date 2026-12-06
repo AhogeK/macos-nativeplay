@@ -4,7 +4,7 @@
 
 - `AGENTS.md` — binding policy.
 - `memory-bank/index.yaml` — locator.
-- `memory-bank/decisions.md` — accepted decisions.
+- `memory-bank/state/decisions.md` — accepted decisions.
 - `.omp/tools/check-commit-boundary.sh` — staged AI/public mix guard; fails mixed commits.
 
 ## Rule map

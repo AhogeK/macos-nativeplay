@@ -18,5 +18,5 @@ Root `plans/` and root `docs/` are retired. Existing content moved to `.omp/plan
 
 - `.omp/README.md`: working artifact layout.
 - `.omp/report/README.md`: active report index.
-- `memory-bank/decisions.md`: accepted decisions.
+- `memory-bank/state/decisions.md`: accepted decisions.
 - `AGENTS.md`: branch boundary.

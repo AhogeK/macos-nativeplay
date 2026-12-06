@@ -31,14 +31,11 @@ queue at source cadence. Classic composes the luma bilateral with a grainless wi
 legacy/offline keeps grain. A whole-`preRender` budget lock is one-way for the session.
 Contract details: `memory-bank/domains/restoration/`.
 
-## Native CAS second pass
-
-`Sources/FramePlanning/ClampedCasPolicy.swift` gates the second pass on the effective restoration
-mode, Native resolution, SDR, and a positive effective strength. `Renderer.swift` prebuilds the
-pipeline, keeps the clear and CAS textures separate, submits the CAS encoder only in `preRender`,
-and reports `classic+cas` only when that pass ran. The stored strength and transient `C` bypass are
-separate; changing the slider or resetting clears the bypass. No fixed-resolution scaling stage is
-part of this route.
+## Dynamic viewport scaling
+`ViewportScaling` computes exact drawable pixels, Fit/Zoom/Stretch rectangle, and UV crop.
+Source-resolution textures stay at decoded size; only the final pass writes to the drawable.
+SDR upscale uses FSR1 EASU+RCAS with SDR dither; HDR upscale uses EWA Lanczos; downscale uses
+bilinear present. Clamped CAS is stored only. No fixed-resolution stage or default MetalFX path.
 
 ## AI knowledge flow
 

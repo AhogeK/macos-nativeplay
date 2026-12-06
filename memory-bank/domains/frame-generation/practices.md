@@ -14,6 +14,16 @@
 - App: HDR, SDR, 60 Hz, static text, motion.
 - Device: user-visible latency and artifacts with the exact build recorded.
 
+## Step 2A queue invariant
+
+- Frame generation caps `pending` at two atomic entries. A normal pair is one entry; a real-only
+  bypass that fills two display beats is also one entry, with one trace per beat.
+- Once a pair's first beat is taken, the entry is protected and its second beat must play. Eviction
+  only considers unstarted entries.
+- Eviction releases all held pixel buffers and marks every owned trace discarded. Tokenized
+  fi-pair samples are removed so presented-frame latency percentiles stay clean.
+- Low latency and VSync 60 keep the original three-frame queue contract.
+
 ## Evidence rule
 
 A newer report does not automatically supersede a user observation. Treat user-reported artifacts and latency as ground
@@ -27,4 +37,4 @@ truth for the tested build.
   `in 120 fps, shown 120 fps` with `no_pend 0`, and the user confirmed the restoration.
 - Do not reintroduce a reduced-resolution VT path or a real-frame cooldown without a new
   measured contract and a real-display artifact check.
-- Rejected patch: `.omp/report/2026-12-02/rollback/720p-unit1.patch`.
+- Rejected patch: `.omp/report/ai-workflow/rollback/720p-unit1.patch`.

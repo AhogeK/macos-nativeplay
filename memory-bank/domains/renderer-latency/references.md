@@ -5,16 +5,19 @@
 - `Sources/PS5Stream/Renderer.swift`
 - `Sources/PS5Stream/FrameInterpolator.swift`
 - `Sources/FramePlanning/FrameGenerationPlan.swift`
+- `Sources/FramePlanning/ViewportScaling.swift`
+- `Sources/RenderShaders/ClearShaderSource.swift`
+- `Sources/RenderShaders/FsrShaderSource.swift`
 
 ## Archived research
 
-- `.omp/research/archive/2026-11-27-apple-frame-generation-latency.md`
+- `.omp/research/archive/frame-generation/apple-frame-generation-latency.md`
 
 ## Archived reports
 
-- `.omp/report/archive/2026-11-29/`
-- `.omp/report/archive/2026-11-30/frame-generation/`
-- `.omp/report/archive/2026-12-01/frame-generation-lock-read-cleanup.md`
+- `.omp/report/archive/renderer-latency/`
+- `.omp/report/archive/renderer-latency/stage2-readytexture-low-latency.md`
+- `.omp/report/archive/frame-generation/frame-generation-lock-read-cleanup.md`
 
 ## Known claim shape
 

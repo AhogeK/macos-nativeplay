@@ -6,7 +6,7 @@ Write `.omp/plans/<feature>-plan.md`. Do not create a root `plans/` file or a ne
 
 ## New design
 
-Write `.omp/design/<topic>-design.md`. Promote accepted decisions to `memory-bank/decisions.md`.
+Write `.omp/design/<topic>-design.md`. Promote accepted decisions to `memory-bank/state/decisions.md`.
 
 ## New investigation report
 

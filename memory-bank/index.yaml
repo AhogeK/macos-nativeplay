@@ -1,21 +1,22 @@
 # Memory Bank Index
 
-version: 1
-updated: 2026-12-02
+version: 2
+updated: 2026-12-05
 purpose: locator only; facts live in the referenced files and must be verified at source
 
 read_first:
   - path: AGENTS.md
+  - path: memory-bank/README.md
   - path: memory-bank/domains/README.md
 
 state:
-  - path: memory-bank/projectbrief.md
-  - path: memory-bank/activeContext.md
-  - path: memory-bank/progress.md
-  - path: memory-bank/decisions.md
+  - path: memory-bank/state/projectbrief.md
+  - path: memory-bank/state/activeContext.md
+  - path: memory-bank/state/progress.md
+  - path: memory-bank/state/decisions.md
 cross_cutting:
-  - path: memory-bank/techContext.md
-  - path: memory-bank/systemPatterns.md
+  - path: memory-bank/cross-cutting/techContext.md
+  - path: memory-bank/cross-cutting/systemPatterns.md
 
 domains:
   - path: memory-bank/domains/ai-workflow/meta.md
@@ -25,6 +26,9 @@ domains:
   - path: memory-bank/domains/frame-generation/meta.md
   - path: memory-bank/domains/hdr-pipeline/meta.md
   - path: memory-bank/domains/restoration/meta.md
+
+archive:
+  - path: memory-bank/archive/README.md
 
 answers:
   - id: rules
@@ -53,7 +57,7 @@ answers:
     path: memory-bank/domains/restoration/principles.md
   - id: dependencies
     read_when: "Updating chiaki-ng, static libraries, Homebrew tools, or the macOS toolchain"
-    path: memory-bank/techContext.md
+    path: memory-bank/cross-cutting/techContext.md
   - id: sources
     read_when: "Checking which source is authoritative for a claim"
     path: memory-bank/domains/ai-workflow/references.md

@@ -18,8 +18,8 @@ presentation and frame generation.
 
 ## Verification baseline
 
-Checked 2026-12-02. Historical real-device observation: SDR frame generation measured around 115–120 FPS with FI around
-13.9–14.2 ms. Re-measure before treating as current.
+Checked 2026-12-06. Fullscreen SDR FSR path reached 4112x2580: HUD GPU p95 2.89 ms
+and present gap 8.3/8.3/8.3 ms; the user confirmed no banding. FI delta is unisolated.
 
 ## Known drift
 

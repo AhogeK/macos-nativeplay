@@ -38,7 +38,7 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
   CAS top1% 0.6081 vs GT 0.7051.
 - Task 0 attribution accepted: 1:1 Off/Classic/Native comparison; Classic and window stretch ruled
   out as softening sources; continue to Task 1. Report:
-  `.omp/report/2026-12-03/restoration-b/attribution.md`.
+  `.omp/report/restoration/attribution.md`.
 - Review fixes: shader strength is applied once after deband; `strength=0` skips the branch.
   README `V` row restored. New regression failed before the fix and passes after.
   121 XCTest + 17 Swift Testing pass. Diagnostic/probe secondary gaps are deferred and documented.
@@ -57,10 +57,10 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
 - Task 4 artifacts delivered with decision withdrawn pending diagnostic: ablation trained only
   200 updates (20 batches/epoch) with zero-init residual head and epoch-1 checkpoints; Off/CAS used
   different evaluation paths and held-out metadata conflicts with the 420v decoder contract.
-  Diagnostic: `.omp/report/2026-12-03/restoration-b/task4-diagnostic.md`; no Task 4A.
+  Diagnostic: `.omp/report/restoration/task4-diagnostic.md`; no Task 4A.
 - Task 4 route 1 delivered (prior rejection withdrawn; next entry records the correction):
   v4 dataset, 9 converged ablations, delta-domain same-domain metrics, and four-clip held-out gates.
-  Report: `.omp/report/2026-12-03/restoration-b/loss-ablation.md`.
+  Report: `.omp/report/restoration/loss-ablation.md`.
 - Task 4 rejection withdrawn after adapter audit; route 1 is Native 1080p Classic + Clamped CAS.
   Fixed 1440p/4K scaling is no longer a goal; no scaling code is removed in this round.
 - Native Classic + Clamped CAS runtime implemented under the approved short design: effective-mode
@@ -99,9 +99,9 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
   Photoreal 1x weight search found GameSmooth 24x8 as the only clean runtime-shape candidate, but it
   misses strict p50 by 0.562 ms and has a TAA-domain caveat awaiting user decision.
 - AI perceptual Gate A and Step 1 archived at
-  `.omp/report/2026-12-04/ai-perceptual/gate-a-step1.md`. Heavy photoreal SPAN and RealPLKSR probes
+  `.omp/report/perceptual/gate-a-step1.md`. Heavy photoreal SPAN and RealPLKSR probes
   found no visible quality ceiling over Classic+CAS; MPSGraph timing passed only at 5x24/6x24.
-- Low-latency 120 Hz plan at `.omp/plans/low-latency-120hz-research.md`; interpolation floor is one
+- Low-latency 120 Hz plan at `.omp/plans/frame-generation/low-latency-120hz-research.md`; interpolation floor is one
   display beat, Stage0Trace is reused, and windowed mode is primary.
 - Phase 0 instrumentation delivered in build 96 with bounds-checked JSONL and per-event timing;
   historical high `fi` samples are SDR. Baseline collection has not run yet.
@@ -130,13 +130,47 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
 - High-buffer VTFRC runtime was implemented, stabilized, then hard-stopped after live visual failure.
   Pause protection and 120 Hz cadence passed, but motion ghosting/judder and banding remained.
   All uncommitted runtime files were restored to `a149d3d`; stop record is in the 2026-12-05 report.
-- LLFI anti-backlog implementation plan drafted at `.omp/plans/llfi-anti-backlog.md`. It covers
+- LLFI anti-backlog implementation plan drafted at `.omp/plans/frame-generation/llfi-anti-backlog.md`. It covers
   atomic frame units, monotonic sourceToken guard, single-slot upstream/downstream state, and
   separate CAMetalDisplayLink A/B after anti-backlog gates pass.
 
+- LLFI anti-backlog Tasks 1–3 implemented on `develop` and kept uncommitted: pure token/slot flow,
+  bounded FrameInterpolator upstream, and Renderer atomic latest-wins units with trace roles.
+- Final review found and fixed two Critical issues: stuck renderer beat cursor and unbalanced
+  memory-emergency lock. `swift test` 159/159 passed; boundary and diff checks passed.
+- 90 s console JSONL gate capture was blocked by `Remote is already in use`; no gate result is
+  claimed. Retry evidence belongs in `.omp/report/renderer-latency/llfi-anti-backlog/`.
+- AI report and research trees were reorganized category-first (`restoration`, `renderer-latency`,
+  `frame-generation`, `perceptual`, `super-resolution`, `ai-workflow`, `hdr`); date-prefixed active
+  directories were removed and references rewritten.
+- First-frame live hang was root-caused by an unbalanced `Renderer.lock` unlock in the preRender
+  atomic-unit branch. Lock acquisition was restored; app rebuilt as build 99 and suite stayed green.
+- Second live hang reproduced as audio/no-video; preRender retained `Renderer.lock` across
+  iterations because the end-of-loop unlock was dropped. Restored; rebuild 99 and suite green.
+- Live 0-FPS/freeze/ghosting traced to occlusion pausing presentation while decode continued. Added
+  `PresentationPausePolicy`; occlusion no longer pauses by default. Full suite 162/162, app rebuilt.
+- Anti-backlog runtime was the 0-FPS regression; reverted `FrameInterpolator`/`Renderer` and removed dead code.
+  Restored HEAD FG verified at 120 fps / 8.3 ms cadence; anti-backlog plan marked STOPPED/REVERTED.
+- Step 1 local motion fuse added: 16×9 local SAD top-3 peak with absolute/ratio bypass to real frame.
+  Only FI/Plan/tests changed; static live control stayed 120 fps. Fast-motion repro pending.
+
+- Step 1 local motion fuse visually passed (bypass counter 1341, no hollow head); threshold unchanged.
+- Step 2A implemented and packaged, still uncommitted: atomic one/two-picture pending
+  entries, 2-entry frame-generation cap, started-pair protection, buffer and trace cleanup
+  on eviction. Static checks, tests, build, and two independent reviews passed. Narrow on-device
+  gate passed: queue peak 2, no sustained 50–60 ms platform, no restart needed. Drawable-reserve
+  A/B improved draw wait but not subjective jitter and was reverted. Skip diagnostics plus smooth
+  60 Hz control identified late queued VT pairs as the cadence fault. Busy fallback initially reused
+  session `generation`; per-job ID then dropped `active = true`; both produced 60 fps-only.
+  Step 2A fully reverted; ordered LLFI pair pacer parks completed pairs at `sourceTime + 33 ms`.
+  60 because it bypassed VT; phase 0.75/0.625 felt uneven, so midpoint 0.5 is now mandatory and
+  hollow protection is removed by user choice.
+  Report: `.omp/report/frame-generation/motion-phase-instead-of-bypass/report.md`.
+- develop `a75f8c0` pushed; master `ac0a67b` picked `5f1d5e2`, `6ba0d42`, `a75f8c0` only.
+
 ## Planned versions
 
-- `v0.3.0`: Phase 1 queue and latency work after real-console measurement.
+- `v0.3.0`: dynamic viewport scaling, SDR FSR1 upscale, HDR EWA upscale, and final-pass dither.
 - `v0.4.0`: Phase 2 independent GPU compute path.
 - `v1.0.0`: after full real-console validation.
 
@@ -144,3 +178,8 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
 
 A version entry records delivered outcome, not every intermediate edit. Verify against git history before citing a
 version.
+- Dynamic viewport scaling replaced fixed OutputResolution tiers with exact backing-pixel drawables
+  and source-resolution preparation. Full tests and package passed.
+- SDR FSR1 EASU+RCAS became the upscale path; HDR uses EWA and downscale uses bilinear.
+- RCAS SDR dither was restored after banding feedback; user confirmed no banding in an active scene.
+- Fullscreen 4112x2580: HUD GPU p95 2.89 ms and present gap 8.3/8.3/8.3 pass; FI delta remains unisolated.

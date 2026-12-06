@@ -43,17 +43,17 @@
 
 ## Work products
 
-- Plan: `.omp/plans/1080p-restoration.md`
-- Design: `.omp/design/1080p-restoration-design.md`
-- Gate 0 report: `.omp/report/2026-12-02/restoration-a/gate0.md`
-- Task 4 report: `.omp/report/2026-12-02/restoration-a/task4-probe.md`
-- Task 5 report: `.omp/report/2026-12-03/restoration-a/task5-wiring.md`
-- Dataset design: `.omp/design/restoration-b-data.md`
-- Dataset manifest: `.omp/report/2026-12-03/restoration-b/dataset-manifest.md`
-- Machine dataset: `.omp/research/20261203-restoration-b/dataset/dataset.json`
-- Task 4 model design: `.omp/design/restoration-b-model.md`
-- Runtime CAS design: `.omp/design/classic-clamped-cas-runtime.md`
-- Runtime CAS plan: `.omp/plans/native-clamped-cas-runtime-plan.md`
+- Plan: `.omp/plans/restoration/1080p-restoration.md`
+- Design: `.omp/design/restoration/1080p-restoration-design.md`
+- Gate 0 report: `.omp/report/restoration/gate0.md`
+- Task 4 report: `.omp/report/restoration/task4-probe.md`
+- Task 5 report: `.omp/report/restoration/task5-wiring.md`
+- Dataset design: `.omp/design/restoration/restoration-b-data.md`
+- Dataset manifest: `.omp/report/restoration/dataset-manifest.md`
+- Machine dataset: `.omp/research/restoration/restoration-b/dataset/dataset.json`
+- Task 4 model design: `.omp/design/restoration/restoration-b-model.md`
+- Runtime CAS design: `.omp/design/restoration/classic-clamped-cas-runtime.md`
+- Runtime CAS plan: `.omp/plans/restoration/native-clamped-cas-runtime-plan.md`
 
 ## Verification commands
 

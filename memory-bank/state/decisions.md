@@ -144,3 +144,16 @@ The heavy photoreal 1x ceiling probe is complete. Neither `1x-SuperScale_SPAN` n
 clips, and `DeH264` has the worst coarse motion MAD. Combined with Gate A, MPSGraph only passes at
 5x24/6x24 and Core ML fails. Do not start `5x24` LPIPS/PatchGAN training, do not relax the p50 gate
 for GameSmooth, and do not add an AI runtime option or Metal kernel from this evidence.
+## 2026-12-05 · Dynamic viewport scaling without fixed tiers
+The renderer maps the 1080p source directly to exact window backing pixels in one final pass.
+No 1440p/4K intermediate and no default MetalFX path. CAS steps in source texels and bypasses
+on downscale. No cap until the full-screen 4112x2580 gate is measured.
+
+## 2026-12-06 · Ship v0.3.0 exact-pixel scaling
+
+Fixed 1440p/4K tiers are replaced by exact backing-pixel drawables and Fit/Zoom/Stretch mapping.
+SDR upscale uses FSR1 EASU+RCAS with RCAS SDR dither; HDR upscale uses EWA Lanczos, and downscale
+uses bilinear present. Clamped CAS level is stored but no longer participates in rendering.
+The user accepted the visual result after confirming that banding was gone. The direct FSR1 scale
+can exceed AMD's documented 4x area range; keep it as an explicit accepted experiment, not a new
+general policy. Do not add MetalFX or a resolution cap without a new measured gate.

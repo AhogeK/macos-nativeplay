@@ -172,7 +172,7 @@ AI-only 路径：
 ### R14: 依赖、构建与发布（强制）
 
 - 新增/升级依赖前先给分析：目的、替代方案、传递依赖、许可证、安全、与当前 Swift/macOS 工具链兼容性。
-- 依赖更新按 `memory-bank/techContext.md` 的 “Dependency update task” 执行；`README.md` 的 Releasing 不是依赖版本清单。
+- 依赖更新按 `memory-bank/cross-cutting/techContext.md` 的 “Dependency update task” 执行；`README.md` 的 Releasing 不是依赖版本清单。
 - 宿主 macOS/Xcode 可以保持最新；应用 deployment target 27.0 是当前发布契约，依赖任务不得擅自提高。
 - `Package.swift` 使用 swift-tools-version 5.9，目标 macOS 27。
 - CI 在 `xcode-27` 上装 Homebrew 构建依赖，并从 submodule 构建 libchiaki。
@@ -180,6 +180,8 @@ AI-only 路径：
 - vendor 二进制和静态库是构建契约的一部分；改动必须记录原因并在目标 SDK 上干净重建。
 - CI 只在 milestone tag `vMAJOR.MINOR.PATCH` 和手动 dispatch 时运行；分支 push/PR 不构建。
 - 版本策略以 `README.md` 的 Releasing 为准；patch 只修用户不可见行为。
+- 任何代码变更都需要版本决策；版本号提交独立且晚于代码提交，所有派生版本号的文件必须同轮更新。
+- milestone tag 只能在非 AI 公开提交同步到 `master` 后创建；禁止给未同步的 `develop` 提交打发布 tag。
 - 没见过一次故意失败，不得声称某个 CI 门是真的。
 
 ### R15: 公共文档（强制）
@@ -235,7 +237,11 @@ AI-only 路径：
 ### R19: AI 产物位置与保护（强制）
 
 - `docs/` 不再作为 AI 真相系统；旧内容已归档到 `.omp/`。
-- 计划 `.omp/plans/<feature>-plan.md`；报告 `.omp/report/<YYYY-MM-DD>/`；设计 `.omp/design/`；研究归档 `.omp/research/archive/`。
+- 计划 `.omp/plans/<category>/<feature>.md`；设计 `.omp/design/<category>/<topic>.md`；
+  报告 `.omp/report/<category>/<topic>/`；研究 `.omp/research/<category>/<topic>/`。
+- 分类允许二级主题目录；路径必须能回答“这是什么”，不允许在 plans/design/report/research 根目录平铺文件或按日期建目录。
+- 记忆模块按 `memory-bank/state/`、`cross-cutting/`、`domains/<domain>/`、`archive/<category>/` 分层；
+  活跃文件不堆旧历史，过期内容冻结进 archive 并留一行指针。
 - `.omp/` 顶层只放 `README.md`；分类进子目录；报告索引是 `.omp/report/README.md`。
 - 归档文件只读，不改写、不补状态；当前结论回写领域文件。
 - 不读、不改、不删 `.agents/`、`.claude/` 等宿主技能目录，除非用户明确要求。
@@ -283,8 +289,12 @@ AI-only 路径：
 旧 `Tools/relight/` 等 AI-only 路径已迁入 `.omp/tools/`，不再作为分散例外。
 技能、harness 或模板若要求写到 `.omp/research/`、`.superpowers/`、`plans/`、`docs/` 等位置，
 用户指令优先：把产物改放 `.omp/` 对应子目录；确实无法适配时停下说明，不静默新建根目录。
-目录约定：计划 `.omp/plans/`、报告 `.omp/report/`、设计 `.omp/design/`、研究 `.omp/research/`、
-脚本 `.omp/tools/`；`.omp/` 顶层只放 `README.md`，大体积原始证据放 `.omp/research/` 并按需忽略。
+目录约定：计划 `.omp/plans/<category>/`、设计 `.omp/design/<category>/`、报告 `.omp/report/<category>/<topic>/`、
+研究 `.omp/research/<category>/<topic>/`、脚本 `.omp/tools/`；`.omp/` 顶层只放 `README.md`。
+大体积原始证据放 `.omp/research/` 并按需忽略；归档也按 `.omp/<kind>/archive/<category>/` 分类。
+- 多文件报告、评审包、证据包按一次交付建一个主题子目录：`.omp/report/<category>/<topic>/`；
+  不得按日期建立目录；日期只写进文件内容或文件名。报告、patch、裁切图、JSONL 等全部放进去，
+  汇报只给这一个目录路径，不散落同级文件让用户逐项确认。
 
 ## 执行流程
 

@@ -19,9 +19,8 @@
 
 ## Archived evidence
 
-- `.omp/report/archive/2026-12-01/`
-- `.omp/report/archive/2026-11-30/frame-generation/`
-- `.omp/design/archive/2026-12-01-hdr-frame-generation-design.md`
+- `.omp/report/archive/frame-generation/`
+- `.omp/design/archive/frame-generation/2026-12-01-hdr-frame-generation-design.md`
 
 ## Archived conclusion files
 

@@ -5,12 +5,12 @@
 Unit 1 busy-VT fallback and SDR 720p interpolation were rejected and reverted to `25d058c`:
 green flicker, 90 fps cap. The restored 1080p baseline logged `1920x1080`, `in/shown 120 fps`,
 `no_pend 0`, interpolation 15–27 ms. Do not reintroduce either path without a new measured contract.
-Patch and rejected plans: `.omp/report/2026-12-02/rollback/720p-unit1.patch`,
-`.omp/plans/sdr-frame-generation-jitter.md`, `.omp/plans/sdr-fps-regression.md`.
+Patch and rejected plans: `.omp/report/ai-workflow/rollback/720p-unit1.patch`,
+`.omp/plans/frame-generation/sdr-frame-generation-jitter.md`, `.omp/plans/frame-generation/sdr-fps-regression.md`.
 
 ## Current task: 1080p restoration
 
-Plan: `.omp/plans/1080p-restoration.md`; design: `.omp/design/1080p-restoration-design.md`.
+Plan: `.omp/plans/restoration/1080p-restoration.md`; design: `.omp/design/restoration/1080p-restoration-design.md`.
 Phase A starts with Gate 0, not with a filter.
 
 Current validation scope is the 1080p60 SDR source path only. HDR, output resolution (1440p/4K),
@@ -19,7 +19,7 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - Task 1 implements `FramePacketStats`, per-packet NAL/IRAP/IDR stats in `HEVCDecoder`,
   `FrameDump.armSequence`, `packets.jsonl`, and `--dump-sequence` on `develop`.
 - Four real SDR Gate 0 sequences were captured (HUD/text, saturated UI, dark gradient, motion);
-  packet and 8x8 blockiness analysis is in `.omp/report/2026-12-02/restoration-a/gate0.md`.
+  packet and 8x8 blockiness analysis is in `.omp/report/restoration/gate0.md`.
 - Task 2 implements `RestorationMode`, cleanup migration, and the one-row Restoration control;
   `swift test` passes 106 XCTest cases plus 17 Swift Testing cases, and build 76 packages.
 - Task 3 adds the Phase A shader primitives (`restorationLuma`; `restorationChroma` was later
@@ -29,7 +29,7 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   branch and `cleanup` is no longer a live selector.
 - Task 4 added `--restore off|legacyClear|classic`, `--restore-strength`, `--repeat`, GPU medians,
   16F ULP/LSB residual, and fixtures (synthetic 4K chart, 1080p GT, 3 Mbps HEVC, four corrected
-  Gate 0 scenes, constant-chroma). Report: `.omp/report/2026-12-02/restoration-a/task4-probe.md`.
+  Gate 0 scenes, constant-chroma). Report: `.omp/report/restoration/task4-probe.md`.
 - Task 4 gates: classic strength 0 is 0 ULP/0 LSB on five corrected Gate 0 frames; final classic
   deltas are 0.114–0.125 ms (max 0.247 Gate 0, 0.472 on the 30-frame scene4 run). The chroma fix
   and regression are in place; constant-chroma off is (235,217,238), rows 308/310 (146,136,148).
@@ -58,10 +58,10 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 
 - `develop` is the working branch; `master` receives only cherry-picked non-AI commits.
 - `AGENTS.md` is the behavior contract; product facts belong in `memory-bank/domains/`.
-- Raw evidence belongs in dated `.omp/report/` archives; durable conclusions belong in domain
-  packs.
+- Raw evidence belongs in category-first `.omp/report/<category>/<topic>/`; durable conclusions belong in domain packs.
+- The published v0.3.0 tree uses exact backing-pixel scaling, SDR FSR1, HDR EWA, and bilinear downscale.
 - `.omp/tools/check-ai-boundary.sh` is the executable AI-boundary gate.
-- Dependency updates follow `memory-bank/techContext.md`; minimum macOS is 27.0 and CI uses
+- Dependency updates follow `memory-bank/cross-cutting/techContext.md`; minimum macOS is 27.0 and CI uses
   `xcode-27`.
 - `AGENTS.md` adds plan-status sync (R2), task-boundary gates (R8), and shader verification (R22);
   R21 leaves the change pending user confirmation.
@@ -76,7 +76,6 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   was observed only after uncommitted experiments and is not a property of that baseline.
 
 ## Current uncertainty
-
 - HDR white-edge and pairing behavior remain separate units; do not claim them from this change.
 - A future 120 fps optimization must preserve the restored 1080p baseline and be measured against
   the same `in/shown/no_pend` log fields before it replaces it.
@@ -84,11 +83,11 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   55–60 fps is upstream: `in` drops to 58 at RX ≈35–41 Mbit/s in both Classic and Off;
   Low latency shows `pacer_hold`, VSync shows `no_pend`; GPU stays <1.3 ms.
 - Complete Task 5 report with full code diff:
-  `.omp/report/2026-12-03/restoration-a/task5-complete-report.md`.
+  `.omp/report/restoration/task5-complete-report.md`.
   Phase A is sealed and pushed; the crispness limit is accepted for Phase A.
 - Phase B plan approved 2026-12-03: clamped CAS second pass, early-stop, corrected B/A+B definitions,
   Metal fp16 bridge, and async runtime interface. Tasks 0-2A complete; no training code yet.
-- Task 0 report: `.omp/report/2026-12-03/restoration-b/attribution.md`. Window stretch and Classic
+- Task 0 report: `.omp/report/restoration/attribution.md`. Window stretch and Classic
   are ruled out as softening sources; the remaining gap is pre-restoration capture/HEVC and possibly
   PS5 upstream, which the current evidence cannot separate.
 - Phase B Task 1: token-bound `FramePacketPairing` and stride-safe, testable `CopiedFrame`; the async
@@ -97,7 +96,7 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   RGB delta, strict 3x3 clamp, and `sharpenedP >= 0`; strength 0 is exact identity.
 - Phase B Task 2A: GO to Task 3 with gap. CAS raises HEVC top1% gradient 1.093x and PSNR to
   29.966 dB but stays below GT `0.7051` vs `0.6081`; report:
-  `.omp/report/2026-12-03/restoration-b/early-stop.md`.
+  `.omp/report/restoration/early-stop.md`.
 - Review findings fixed with RED→GREEN regressions: padded biplanar copy, ten-bit code shift, dark
   center edge inversion. Task 1-2A code and docs were sealed locally in two commits; no push.
 - Phase B Task 3 review fixes: role-disjoint Tears of Steel 4K shots, dynamic UI overlays,
@@ -105,13 +104,13 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - Task 3 second review: overlay stays full-range RGB with one final tv conversion; HUD white is 235,
   range 16..235; canonical PSNR `20*log10(219/rmse)` gives 43.038/40.075/37.732/34.881 dB
   (MAE 1.135/1.594/2.092/2.729); offset 0 is uniquely best; text ROIs are in `dataset.json`.
-  Manifest `.omp/report/2026-12-03/restoration-b/dataset-manifest.md`; 11 tests pass. Task 3 was
+  Manifest `.omp/report/restoration/dataset-manifest.md`; 11 tests pass. Task 3 was
   committed locally as `8eeeac3`; no push.
 - Phase B Task 4 route 1 delivered (prior rejection withdrawn; see 2026-12-04 note):
   exact step/cosine/full-frame+ROI training, and 9 converged 25-epoch runs (tiny/base/wide x
   Charbonnier/L1/L1+gradient). Corrected delta-domain PSNR: Off 39.3772, CAS 39.0474, models
   39.2511–39.3774 dB; identity arms equal Off exactly. CAS edge 0.36435 vs best model 0.35496.
-  Report: `.omp/report/2026-12-03/restoration-b/loss-ablation.md`.
+  Report: `.omp/report/restoration/loss-ablation.md`.
 - Held-out 420v gates: base/wide Charbonnier pass all four gates; tiny fails overshoot at 4.29 codes.
   Wide has scene1 MAD 1.154; base is the stable comparison at max overshoot 1.96 and MAD 1.004.
   Task 4A remains deferred; keep Classic + Clamped CAS and test it at runtime before retraining.
@@ -123,7 +122,7 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   `clip(off_probe + encode(model) - encode(degraded), 0, 1)`; validation must span all QP bands.
 - Route scope is now strictly 1080p 1x Native SDR. Fixed 1440p/4K EWA+RCAS is removed as a goal;
   existing scaling code stays untouched this round. Next design:
-  `.omp/design/classic-clamped-cas-runtime.md`.
+  `.omp/design/restoration/classic-clamped-cas-runtime.md`.
 - Native Clamped CAS runtime originally used `clampedCasStrength=0.5` and a transient `C` bypass.
   It is superseded by the explicit level option below; the pass gate is still Native + effective
   Classic + SDR + non-off level.
@@ -137,7 +136,7 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   drops; visual effect still weak, so CAS remains unaccepted and uncommitted.
 - CAS persisted default was first changed to `0.0`; the final shipped state is now an explicit
   `CAS` popup defaulting to Off, with `C` toggling Off to the last non-zero level.
-- Neural v2 experiment plan approved at `.omp/plans/restoration-b-neural-v2.md`; three gates
+- Neural v2 experiment plan approved at `.omp/plans/restoration/restoration-b-neural-v2.md`; three gates
   are Gate 1 (softening + CAS baseline), Gate 2 (mixed-QP convergence + hard gates), and Gate 3
   (1:1 visual arbitration).
 - Neural v2 Gate 1 PASS after one sigma calibration: final ranges `0.35–0.40 / 0.47–0.53 /
@@ -178,10 +177,10 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   Gate B motion MAD <= 1.05 withdrawn for flow-warped MAD plus visual arbitration; C1 unapproved.
 - Gate A passed only at MPSGraph 5x24 (5.410/6.047 ms) and 6x24 (5.980/6.623 ms); Core ML failed.
   GameSmooth refused; heavy photoreal probes found no visible ceiling over Classic+CAS.
-- Low-latency plan at `.omp/plans/low-latency-120hz-research.md`; VT emits `[T(n-0.5), F(n)]`,
+- Low-latency plan at `.omp/plans/frame-generation/low-latency-120hz-research.md`; VT emits `[T(n-0.5), F(n)]`,
   so real-frame floor is one 120 Hz beat. Build 96 added Phase 0 JSONL and per-event timing.
 - Historical `fi: interpolated 18.66–51.60 ms` samples are SDR (`hdr 0`), not HDR proxy. Handoff:
-  `.omp/report/2026-12-04/low-latency-phase0-instrumentation.md`.
+  `.omp/report/renderer-latency/low-latency-phase0-instrumentation.md`.
 - Phase 0 baseline: window Low latency decoded→present p50 `2.84 ms`; fullscreen VSync+FG
   GPU→present p50 `7.72 ms`; SDR `420v`, restoration off, CAS 0. Initial deadlock was fixed.
 - Isolated VT LLFI probe complete: 1080p is `14.1–14.3 ms` p50 across raw/resolved attributes,
@@ -194,7 +193,8 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
 - Route 1 tail: Low-latency p95 and steady fallback are presentation/VSync alignment, not network.
 - High-buffer Path A LLFI is STOP: first matrix `16.88–17.90 ms/frame`, corrected matrix
   `14.21–15.02 ms`, and 3000-frame matrix `12.68–21.49 ms`; cadence confirmed but gate unstable.
-- High-buffer VTFRC probe passed throughput, but runtime is STOPPED. Live cadence/pause gates passed;
-  motion judder, ghost trails, and banding failed. Uncommitted runtime rolled back to `a149d3d`.
-  Stop record: `.omp/report/2026-12-05/high-buffer-vtfrc-stop.md`. Do not reintroduce without a new decision.
-- LLFI anti-backlog plan drafted: `.omp/plans/llfi-anti-backlog.md`; next is Step 2 pure state machine.
+- High-buffer VTFRC STOPPED; Step 1 visually passed, Step 2A reverted; pair pacer midpoint 0.5 mandatory.
+- develop a75f8c0 pushed; master ac0a67b picked 5f1d5e2, 6ba0d42, a75f8c0.
+- Dynamic scaling/FSR1 shipped in v0.3.0; user confirmed no banding, HUD GPU p95 2.89 ms, present gap 8.3/8.3/8.3.
+- FI delta remains unisolated (+1.6 ms p50, startup-dominated); visual acceptance is not a full performance-gate claim.
+- Reports: `.omp/report/renderer-latency/dynamic-viewport-scaling/`.
