@@ -27,7 +27,7 @@ Only `README.md` lives at the root. Every other artifact belongs in a category d
 ## Authority
 
 - Long-lived project truth: `memory-bank/`.
-- Engineering decision record: `memory-bank/decisions.md`.
+- Engineering decision record: `memory-bank/state/decisions.md`.
 - Work execution record: `.omp/plans/` and the matching archive.
 - Raw evidence: `.omp/report/` and `.omp/research/`.
 
