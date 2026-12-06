@@ -88,15 +88,14 @@ final class FileSource {
     private var held: CVPixelBuffer?
 
     init(url: URL, view: RenderView) {
-        output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            kCVPixelBufferMetalCompatibilityKey as String: true,
-        ])
+        output = AVPlayerItemVideoOutput(pixelBufferAttributes: CVPixelBufferAttributes(
+            pixelFormatTypes: [CVPixelFormatType(rawValue: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)],
+            compatibility: [.metalTexture]))
         let item = AVPlayerItem(url: url)
         item.add(output)
         player = AVPlayer(playerItem: item)
         looper = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+            forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
         ) { [weak self] _ in
             self?.player.seek(to: .zero)
             self?.player.play()
@@ -105,7 +104,8 @@ final class FileSource {
             guard let self else { return }
             let t = self.output.itemTime(forHostTime: CACurrentMediaTime())
             if self.output.hasNewPixelBuffer(forItemTime: t),
-               let pb = self.output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) {
+               let readOnly = self.output.pixelBufferAndDisplayTime(forItemTime: t).pixelBuffer {
+                let pb = readOnly.withUnsafeBuffer { $0 }
                 // PS5STREAM_BURST=1 holds every other frame and delivers them in pairs, like Wi-Fi does.
                 if self.burst {
                     if let held = self.held { view.submit(held); view.submit(pb); self.held = nil } else { self.held = pb }
