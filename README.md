@@ -226,7 +226,7 @@ swift test
 
 ## Releases
 
-CI triggers on `v*` tags and manual dispatch; branch pushes and pull requests do not build. Pushed tags must match `vMAJOR.MINOR.PATCH` or the job fails. A valid tag publishes a zipped app and SHA-256 checksum through GitHub Release; manual dispatch uploads an artifact. The latest published milestone is `v0.3.0`.
+CI triggers on `v*` tags and manual dispatch; branch pushes and pull requests do not build. Pushed tags must match `vMAJOR.MINOR.PATCH` or the job fails. A valid tag publishes a zipped app and SHA-256 checksum through GitHub Release; manual dispatch uploads an artifact. The latest published milestone is `v0.3.1`.
 
 ## Contributing
 
