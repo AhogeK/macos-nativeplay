@@ -16,6 +16,8 @@ final class ShaderCompileTests: XCTestCase {
         XCTAssertTrue(library.functionNames.contains("finalPresentFrag"))
         XCTAssertTrue(library.functionNames.contains("fsrEasuFrag"))
         XCTAssertTrue(library.functionNames.contains("fsrRcasFrag"))
+        XCTAssertTrue(library.functionNames.contains("fsrEasuHdrFrag"))
+        XCTAssertTrue(library.functionNames.contains("fsrRcasHdrFrag"))
         XCTAssertTrue(library.functionNames.contains("finalEwaFrag"))
         XCTAssertFalse(library.functionNames.contains("restorationLuma"))
     }
