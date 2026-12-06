@@ -61,7 +61,7 @@ def normalized_luma_to_limited_code(luma: np.ndarray) -> np.ndarray:
 def load_frames(dataset_root: Path, scene: str):
     clip_dir = dataset_root / "heldout" / scene
     rows = [json.loads(line) for line in (clip_dir / "index.jsonl").read_text().splitlines() if line.strip()]
-    cache = ROOT / ".omp/research/20261203-restoration-b/task4-heldout-probe-cache" / scene
+    cache = ROOT / ".omp/research/restoration/restoration-b/task4-heldout-probe-cache" / scene
     frames = []
     for index, row in enumerate(rows):
         y, cb, cr = load_planes(ROOT / row["frame"])
@@ -129,8 +129,8 @@ def write_video(frames, probes_by_frame, path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dataset", default=str(ROOT / ".omp/research/20261203-restoration-b/dataset"))
-    parser.add_argument("--output", default=str(ROOT / ".omp/research/20261204-1322-ai-perceptual-enhancement/step1-heavy-probe"))
+    parser.add_argument("--dataset", default=str(ROOT / ".omp/research/restoration/restoration-b/dataset"))
+    parser.add_argument("--output", default=str(ROOT / ".omp/research/perceptual/ai-perceptual-gate-a/step1-heavy-probe"))
     parser.add_argument("--weights", nargs="+", required=True, help="name=path")
     parser.add_argument("--scenes", nargs="+", default=SCENES)
     parser.add_argument("--device", default="mps")

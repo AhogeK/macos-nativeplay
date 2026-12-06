@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_RUNS = ROOT / ".omp/research/20261204-restoration-b-v3/runs"
+DEFAULT_RUNS = ROOT / ".omp/research/restoration/restoration-b-v3/runs"
 ZERO_TOLERANCE = 0.001
 MAX_ENVELOPE_CODES = 4.0
 MAX_RINGING_FRAC = 0.005

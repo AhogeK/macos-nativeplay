@@ -11,8 +11,8 @@ from metrics import ROI, limited_luma, top1_gradient_2d
 from probe_luma import load_probe_luma
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_DATASET = ROOT / ".omp/research/20261203-restoration-b/dataset-softened"
-DEFAULT_BASELINES = ROOT / ".omp/research/20261203-restoration-b/task4-baselines-softened"
+DEFAULT_DATASET = ROOT / ".omp/research/restoration/restoration-b/dataset-softened"
+DEFAULT_BASELINES = ROOT / ".omp/research/restoration/restoration-b/task4-baselines-softened"
 BAND_ORDER = ("light", "medium", "heavy", "severe")
 MIN_DROP = 0.15
 MAX_DROP = 0.25

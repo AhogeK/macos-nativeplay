@@ -12,7 +12,7 @@ import numpy as np
 from probe_luma import probe_luma_paths, load_probe_luma
 
 ROOT = Path(__file__).resolve().parents[3]
-DATASET = ROOT / ".omp/research/20261203-restoration-b/dataset"
+DATASET = ROOT / ".omp/research/restoration/restoration-b/dataset"
 DEFAULT_PROBE = ROOT / ".build/out/Products/Debug/EnhancementProbe"
 WIDTH, HEIGHT = 1920, 1080
 CHROMA_BYTES = WIDTH * HEIGHT // 2
@@ -73,7 +73,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", default=str(DATASET / "dataset.json"))
     parser.add_argument("--output", default=str(
-        ROOT / ".omp/research/20261203-restoration-b/task4-baselines"))
+        ROOT / ".omp/research/restoration/restoration-b/task4-baselines"))
     parser.add_argument("--probe", default=str(DEFAULT_PROBE))
     parser.add_argument("--frames-per-pair", type=int, default=4)
     parser.add_argument("--force", action="store_true")

@@ -20,10 +20,10 @@ from clamp_first import clamp_output, clamp_penalty, local_envelope, margin_for
 from probe_luma import load_probe_luma, map_model_to_probe_domain
 from metrics import top1_gradient_2d
 ROOT = Path(__file__).resolve().parents[3]
-DATASET = ROOT / ".omp/research/20261203-restoration-b/dataset"
+DATASET = ROOT / ".omp/research/restoration/restoration-b/dataset"
 DATASET_ROOT = DATASET
-BASELINES = ROOT / ".omp/research/20261203-restoration-b/task4-baselines/baselines.json"
-OUTPUT = ROOT / ".omp/research/20261203-restoration-b/task4-training"
+BASELINES = ROOT / ".omp/research/restoration/restoration-b/task4-baselines/baselines.json"
+OUTPUT = ROOT / ".omp/research/restoration/restoration-b/task4-training"
 WIDTH, HEIGHT = 1920, 1080
 LIMITED_MAX = 219.0
 LIMITED_OFFSET = 16.0

@@ -1,0 +1,436 @@
+Building for debugging...
+[1 / 1]
+Build complete! (0.26 sec)
+Test Suite 'All tests' started at 2026-12-05 14:06:09.958.
+Test Suite 'FramePlanningTests.xctest' started at 2026-12-05 14:06:09.959.
+Test Suite 'ChromaClampTests' started at 2026-12-05 14:06:09.959.
+Test Case '-[FramePlanningTests.ChromaClampTests testBicubicChromaInsideNeighborRangeIsUnchanged]' started.
+Test Case '-[FramePlanningTests.ChromaClampTests testBicubicChromaInsideNeighborRangeIsUnchanged]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.ChromaClampTests testBicubicChromaOvershootClampsToNeighborRange]' started.
+Test Case '-[FramePlanningTests.ChromaClampTests testBicubicChromaOvershootClampsToNeighborRange]' passed (0.000 seconds).
+Test Suite 'ChromaClampTests' passed at 2026-12-05 14:06:09.960.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'ChromaDebugTests' started at 2026-12-05 14:06:09.960.
+Test Case '-[FramePlanningTests.ChromaDebugTests testChromaShiftOverrideAcceptsFiniteValuesInsideRangeOnly]' started.
+Test Case '-[FramePlanningTests.ChromaDebugTests testChromaShiftOverrideAcceptsFiniteValuesInsideRangeOnly]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.ChromaDebugTests testLeftSitingUsesQuarterChromaTexelUntilOverridden]' started.
+Test Case '-[FramePlanningTests.ChromaDebugTests testLeftSitingUsesQuarterChromaTexelUntilOverridden]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.ChromaDebugTests testNeutralChromaDebugFlagIsOffByDefaultAndEnabledOnlyExplicitly]' started.
+Test Case '-[FramePlanningTests.ChromaDebugTests testNeutralChromaDebugFlagIsOffByDefaultAndEnabledOnlyExplicitly]' passed (0.000 seconds).
+Test Suite 'ChromaDebugTests' passed at 2026-12-05 14:06:09.961.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'ClampedCasPolicyTests' started at 2026-12-05 14:06:09.961.
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testBudgetLockedEffectiveModeDisablesCas]' started.
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testBudgetLockedEffectiveModeDisablesCas]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testCasIsActiveOnlyForEffectiveClassicNativeSdrWithNonOffLevel]' started.
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testCasIsActiveOnlyForEffectiveClassicNativeSdrWithNonOffLevel]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testCToggleUsesLastNonZeroLevelAndNeverStoresOffAsLast]' started.
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testCToggleUsesLastNonZeroLevelAndNeverStoresOffAsLast]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testLevelSnapsIntermediateAndInvalidStrengths]' started.
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testLevelSnapsIntermediateAndInvalidStrengths]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testLevelsUseExpectedStrengthsAndLabels]' started.
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testLevelsUseExpectedStrengthsAndLabels]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testMigrationDefaultsAndSnapsStoredStrengths]' started.
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testMigrationDefaultsAndSnapsStoredStrengths]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testSelectingLevelRemembersItAndResetRestoresDefaults]' started.
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testSelectingLevelRemembersItAndResetRestoresDefaults]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testStateNotesDescribeTheVisibleCTarget]' started.
+Test Case '-[FramePlanningTests.ClampedCasPolicyTests testStateNotesDescribeTheVisibleCTarget]' passed (0.000 seconds).
+Test Suite 'ClampedCasPolicyTests' passed at 2026-12-05 14:06:09.963.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'ClearChromaRegressionTests' started at 2026-12-05 14:06:09.963.
+Test Case '-[FramePlanningTests.ClearChromaRegressionTests testConstantChroma1080pRows308to310]' started.
+Test Case '-[FramePlanningTests.ClearChromaRegressionTests testConstantChroma1080pRows308to310]' passed (0.061 seconds).
+Test Case '-[FramePlanningTests.ClearChromaRegressionTests testConstantChromaWhiteLineStaysMagenta]' started.
+Test Case '-[FramePlanningTests.ClearChromaRegressionTests testConstantChromaWhiteLineStaysMagenta]' passed (0.003 seconds).
+Test Case '-[FramePlanningTests.ClearChromaRegressionTests testTinyRestoreStrengthDoesNotJumpDeband]' started.
+Test Case '-[FramePlanningTests.ClearChromaRegressionTests testTinyRestoreStrengthDoesNotJumpDeband]' passed (0.016 seconds).
+Test Suite 'ClearChromaRegressionTests' passed at 2026-12-05 14:06:10.043.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.079 (0.080) seconds
+Test Suite 'DecoderRecoveryPolicyTests' started at 2026-12-05 14:06:10.043.
+Test Case '-[FramePlanningTests.DecoderRecoveryPolicyTests testAwaitingKeyframeSkipsPictures]' started.
+Test Case '-[FramePlanningTests.DecoderRecoveryPolicyTests testAwaitingKeyframeSkipsPictures]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.DecoderRecoveryPolicyTests testCooldownSuppressesRepeatedRebuilds]' started.
+Test Case '-[FramePlanningTests.DecoderRecoveryPolicyTests testCooldownSuppressesRepeatedRebuilds]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.DecoderRecoveryPolicyTests testDoesNotRebuildBeforeThreshold]' started.
+Test Case '-[FramePlanningTests.DecoderRecoveryPolicyTests testDoesNotRebuildBeforeThreshold]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.DecoderRecoveryPolicyTests testIRAPClearsGate]' started.
+Test Case '-[FramePlanningTests.DecoderRecoveryPolicyTests testIRAPClearsGate]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.DecoderRecoveryPolicyTests testRebuildsAtThreshold]' started.
+Test Case '-[FramePlanningTests.DecoderRecoveryPolicyTests testRebuildsAtThreshold]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.DecoderRecoveryPolicyTests testSuccessResetsFailures]' started.
+Test Case '-[FramePlanningTests.DecoderRecoveryPolicyTests testSuccessResetsFailures]' passed (0.000 seconds).
+Test Suite 'DecoderRecoveryPolicyTests' passed at 2026-12-05 14:06:10.045.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'FrameDumpPairingTests' started at 2026-12-05 14:06:10.045.
+Test Case '-[FramePlanningTests.FrameDumpPairingTests testCapturedFrameConsumesExactlyOneStatsRecord]' started.
+Test Case '-[FramePlanningTests.FrameDumpPairingTests testCapturedFrameConsumesExactlyOneStatsRecord]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameDumpPairingTests testDroppedTokenDoesNotOverwritePendingRecord]' started.
+Test Case '-[FramePlanningTests.FrameDumpPairingTests testDroppedTokenDoesNotOverwritePendingRecord]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameDumpPairingTests testFailedDecodeDropsOnlyItsTokenWithoutShiftingLaterFrames]' started.
+Test Case '-[FramePlanningTests.FrameDumpPairingTests testFailedDecodeDropsOnlyItsTokenWithoutShiftingLaterFrames]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameDumpPairingTests testPendingTableIsBoundedToSixtyFourEntries]' started.
+Test Case '-[FramePlanningTests.FrameDumpPairingTests testPendingTableIsBoundedToSixtyFourEntries]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameDumpPairingTests testResetClearsPendingButKeepsTokenMonotonic]' started.
+Test Case '-[FramePlanningTests.FrameDumpPairingTests testResetClearsPendingButKeepsTokenMonotonic]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameDumpPairingTests testTwoFastDecodesKeepFIFOTokenOrder]' started.
+Test Case '-[FramePlanningTests.FrameDumpPairingTests testTwoFastDecodesKeepFIFOTokenOrder]' passed (0.000 seconds).
+Test Suite 'FrameDumpPairingTests' passed at 2026-12-05 14:06:10.046.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'FrameGenerationPlanTests' started at 2026-12-05 14:06:10.046.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testActiveOnlyOnHighRefreshPanel]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testActiveOnlyOnHighRefreshPanel]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testFortyMsGapBypassesInterpolation]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testFortyMsGapBypassesInterpolation]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testFrameGenerationIntervalAllowsProMotionJitter]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testFrameGenerationIntervalAllowsProMotionJitter]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testHUDHidesFrameGenerationSuppressedByLowLatency]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testHUDHidesFrameGenerationSuppressedByLowLatency]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLocalMotionPeakBypassesWhenGlobalSadIsLow]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLocalMotionPeakBypassesWhenGlobalSadIsLow]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLocalMotionPeakRequiresBothPeakAndRatio]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLocalMotionPeakRequiresBothPeakAndRatio]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLowLatencySuppressesEffectiveFrameGeneration]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLowLatencySuppressesEffectiveFrameGeneration]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLowSadFramesRemainEligibleBeforeStaticBypass]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLowSadFramesRemainEligibleBeforeStaticBypass]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testMidpointIsHalfwayBetweenSourceFrames]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testMidpointIsHalfwayBetweenSourceFrames]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testNormalJitterWithin35msStillInterpolates]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testNormalJitterWithin35msStillInterpolates]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testNormalStaticGapInterpolates]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testNormalStaticGapInterpolates]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testNormalVSyncIntervalAllowsSixtyHertzJitter]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testNormalVSyncIntervalAllowsSixtyHertzJitter]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testOutputBeatAt120Hz]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testOutputBeatAt120Hz]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testPacketLossBypassesInterpolation]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testPacketLossBypassesInterpolation]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testRealOnlyFramesKeepTheDisplayBeat]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testRealOnlyFramesKeepTheDisplayBeat]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testSceneCutBypassesInterpolation]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testSceneCutBypassesInterpolation]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testStaticBypassEntersAtLowerThreshold]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testStaticBypassEntersAtLowerThreshold]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testStaticBypassExitsAtUpperThreshold]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testStaticBypassExitsAtUpperThreshold]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testStaticBypassRemainsActiveInsideHysteresisBand]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testStaticBypassRemainsActiveInsideHysteresisBand]' passed (0.000 seconds).
+Test Suite 'FrameGenerationPlanTests' passed at 2026-12-05 14:06:10.051.
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.003 (0.004) seconds
+Test Suite 'FrameGenerationSourceTests' started at 2026-12-05 14:06:10.051.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testEightBitChromaUpshiftZeroExtendsAndShiftsEightBits]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testEightBitChromaUpshiftZeroExtendsAndShiftsEightBits]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testHUDDoesNotHideFrameGenerationInHDR]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testHUDDoesNotHideFrameGenerationInHDR]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testInterleavedChromaPlaneConvertsEveryCbCrSample]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testInterleavedChromaPlaneConvertsEveryCbCrSample]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testInterleavedChromaPlaneUsesFullInterleavedRowWidth]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testInterleavedChromaPlaneUsesFullInterleavedRowWidth]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPerceptualProxyBufferUpshiftRestoresLumaAndChroma]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPerceptualProxyBufferUpshiftRestoresLumaAndChroma]' passed (0.001 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPerceptualProxyExpandsZeroTo203Nits]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPerceptualProxyExpandsZeroTo203Nits]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPerceptualProxyForwardTableIsMonotonicAndClamped]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPerceptualProxyForwardTableIsMonotonicAndClamped]' passed (0.001 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPerceptualProxyLumaPlaneDownshiftUsesLookup]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPerceptualProxyLumaPlaneDownshiftUsesLookup]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPerceptualProxyRoundTripErrorIsLimitedByEightBitBinning]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPerceptualProxyRoundTripErrorIsLimitedByEightBitBinning]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPureProxyUpshiftAppliesInverseLUTPerPixel]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPureProxyUpshiftAppliesInverseLUTPerPixel]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPureProxyUpshiftKeepsInterleavedChromaSamplesIndependent]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testPureProxyUpshiftKeepsInterleavedChromaSamplesIndependent]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testRendererSourceFormatsAreSupported]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testRendererSourceFormatsAreSupported]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testSIMDConversionMatchesRoundedCodeForAllTenBitCodes]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testSIMDConversionMatchesRoundedCodeForAllTenBitCodes]' passed (0.001 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testSIMDPlaneDownshiftRespectsStrides]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testSIMDPlaneDownshiftRespectsStrides]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testSIMDPlaneDownshiftRounds]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testSIMDPlaneDownshiftRounds]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testTenBitDownshiftRoundsInsteadOfTruncating]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testTenBitDownshiftRoundsInsteadOfTruncating]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testTenBitHDRSourceNeedsEightBitDownshift]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testTenBitHDRSourceNeedsEightBitDownshift]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testTenBitLimitedRangeMapsToEightBitLimitedRange]' started.
+Test Case '-[FramePlanningTests.FrameGenerationSourceTests testTenBitLimitedRangeMapsToEightBitLimitedRange]' passed (0.000 seconds).
+Test Suite 'FrameGenerationSourceTests' passed at 2026-12-05 14:06:10.058.
+	 Executed 18 tests, with 0 failures (0 unexpected) in 0.005 (0.007) seconds
+Test Suite 'FramePacketStatsTests' started at 2026-12-05 14:06:10.058.
+Test Case '-[FramePlanningTests.FramePacketStatsTests testClassifyEmptyNALListIsNeitherIRAPNorIDR]' started.
+Test Case '-[FramePlanningTests.FramePacketStatsTests testClassifyEmptyNALListIsNeitherIRAPNorIDR]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FramePacketStatsTests testClassifyMarksIRAPAndIDR]' started.
+Test Case '-[FramePlanningTests.FramePacketStatsTests testClassifyMarksIRAPAndIDR]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FramePacketStatsTests testClassifyNonIRAPPictureIsNeitherIRAPNorIDR]' started.
+Test Case '-[FramePlanningTests.FramePacketStatsTests testClassifyNonIRAPPictureIsNeitherIRAPNorIDR]' passed (0.000 seconds).
+Test Suite 'FramePacketStatsTests' passed at 2026-12-05 14:06:10.059.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'FramePlaneCopyTests' started at 2026-12-05 14:06:10.059.
+Test Case '-[FramePlanningTests.FramePlaneCopyTests testCopiedFrameReadsPaddedBiPlanarBufferWithoutTruncatingChroma]' started.
+Test Case '-[FramePlanningTests.FramePlaneCopyTests testCopiedFrameReadsPaddedBiPlanarBufferWithoutTruncatingChroma]' passed (0.001 seconds).
+Test Case '-[FramePlanningTests.FramePlaneCopyTests testCopiedFrameShiftsTenBitSamplesBeforeWriting]' started.
+Test Case '-[FramePlanningTests.FramePlaneCopyTests testCopiedFrameShiftsTenBitSamplesBeforeWriting]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FramePlaneCopyTests testCopyKeepsBothBytesOfTenBitSamples]' started.
+Test Case '-[FramePlanningTests.FramePlaneCopyTests testCopyKeepsBothBytesOfTenBitSamples]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FramePlaneCopyTests testCopySkipsRowPaddingBytes]' started.
+Test Case '-[FramePlanningTests.FramePlaneCopyTests testCopySkipsRowPaddingBytes]' passed (0.000 seconds).
+Test Suite 'FramePlaneCopyTests' passed at 2026-12-05 14:06:10.061.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'HDRPipelineTests' started at 2026-12-05 14:06:10.061.
+Test Case '-[FramePlanningTests.HDRPipelineTests testLiftShadowsIsIdentityAtTwentyNits]' started.
+Test Case '-[FramePlanningTests.HDRPipelineTests testLiftShadowsIsIdentityAtTwentyNits]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.HDRPipelineTests testLiftShadowsKeepsPureBlackAtZero]' started.
+Test Case '-[FramePlanningTests.HDRPipelineTests testLiftShadowsKeepsPureBlackAtZero]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.HDRPipelineTests testLiftShadowsRaisesNearBlackDetail]' started.
+Test Case '-[FramePlanningTests.HDRPipelineTests testLiftShadowsRaisesNearBlackDetail]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.HDRPipelineTests testPQ100NitReferenceMapsToEDROne]' started.
+Test Case '-[FramePlanningTests.HDRPipelineTests testPQ100NitReferenceMapsToEDROne]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.HDRPipelineTests testPQDarkCodeStaysAboveFP16SubnormalRange]' started.
+Test Case '-[FramePlanningTests.HDRPipelineTests testPQDarkCodeStaysAboveFP16SubnormalRange]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.HDRPipelineTests testPQPeakMapsToEDRHundredWithinFP16Range]' started.
+Test Case '-[FramePlanningTests.HDRPipelineTests testPQPeakMapsToEDRHundredWithinFP16Range]' passed (0.000 seconds).
+Test Suite 'HDRPipelineTests' passed at 2026-12-05 14:06:10.062.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'LowLatencyPacerStateTests' started at 2026-12-05 14:06:10.062.
+Test Case '-[FramePlanningTests.LowLatencyPacerStateTests testCommittedAtExposesLastCommit]' started.
+Test Case '-[FramePlanningTests.LowLatencyPacerStateTests testCommittedAtExposesLastCommit]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.LowLatencyPacerStateTests testHoldActiveAfterRecentCommit]' started.
+Test Case '-[FramePlanningTests.LowLatencyPacerStateTests testHoldActiveAfterRecentCommit]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.LowLatencyPacerStateTests testHoldInactiveBeforeFirstCommitAndAfterReset]' started.
+Test Case '-[FramePlanningTests.LowLatencyPacerStateTests testHoldInactiveBeforeFirstCommitAndAfterReset]' passed (0.000 seconds).
+Test Suite 'LowLatencyPacerStateTests' passed at 2026-12-05 14:06:10.063.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'OutputResolutionTests' started at 2026-12-05 14:06:10.063.
+Test Case '-[FramePlanningTests.OutputResolutionTests test1440pResolutionUsesScaledPixels]' started.
+Test Case '-[FramePlanningTests.OutputResolutionTests test1440pResolutionUsesScaledPixels]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.OutputResolutionTests test4KResolutionUsesScaledPixels]' started.
+Test Case '-[FramePlanningTests.OutputResolutionTests test4KResolutionUsesScaledPixels]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.OutputResolutionTests testNativeResolutionUsesStreamPixels]' started.
+Test Case '-[FramePlanningTests.OutputResolutionTests testNativeResolutionUsesStreamPixels]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.OutputResolutionTests testResettableKeysExcludeConnectionPreferencesAndMigrationSentinel]' started.
+Test Case '-[FramePlanningTests.OutputResolutionTests testResettableKeysExcludeConnectionPreferencesAndMigrationSentinel]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.OutputResolutionTests testResolutionLabelsMatchSettingsChoices]' started.
+Test Case '-[FramePlanningTests.OutputResolutionTests testResolutionLabelsMatchSettingsChoices]' passed (0.000 seconds).
+Test Suite 'OutputResolutionTests' passed at 2026-12-05 14:06:10.064.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'Phase0TraceTests' started at 2026-12-05 14:06:10.064.
+Test Case '-[FramePlanningTests.Phase0TraceTests testFrameInterpolationTimingMarksContentionWhenAnyStageIsBusy]' started.
+Test Case '-[FramePlanningTests.Phase0TraceTests testFrameInterpolationTimingMarksContentionWhenAnyStageIsBusy]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.Phase0TraceTests testPhase0PercentilesUseHandCheckedValues]' started.
+Test Case '-[FramePlanningTests.Phase0TraceTests testPhase0PercentilesUseHandCheckedValues]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.Phase0TraceTests testPhase0TraceRecordEncodesPhaseZeroFields]' started.
+Test Case '-[FramePlanningTests.Phase0TraceTests testPhase0TraceRecordEncodesPhaseZeroFields]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.Phase0TraceTests testPhase0TraceRingDropsOldestAndKeepsNewestOrder]' started.
+Test Case '-[FramePlanningTests.Phase0TraceTests testPhase0TraceRingDropsOldestAndKeepsNewestOrder]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.Phase0TraceTests testPhase0TraceWriterFlushesJSONLinesOnExplicitFlush]' started.
+Test Case '-[FramePlanningTests.Phase0TraceTests testPhase0TraceWriterFlushesJSONLinesOnExplicitFlush]' passed (0.002 seconds).
+Test Suite 'Phase0TraceTests' passed at 2026-12-05 14:06:10.067.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'RawSampleRangeTests' started at 2026-12-05 14:06:10.067.
+Test Case '-[FramePlanningTests.RawSampleRangeTests testEmptyRangeIsZero]' started.
+Test Case '-[FramePlanningTests.RawSampleRangeTests testEmptyRangeIsZero]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RawSampleRangeTests testRangeUsesHandCheckedExtrema]' started.
+Test Case '-[FramePlanningTests.RawSampleRangeTests testRangeUsesHandCheckedExtrema]' passed (0.000 seconds).
+Test Suite 'RawSampleRangeTests' passed at 2026-12-05 14:06:10.068.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'ReadySlotRingGenerationTests' started at 2026-12-05 14:06:10.068.
+Test Case '-[FramePlanningTests.ReadySlotRingGenerationTests testDuplicateGiveBackIsRejected]' started.
+Test Case '-[FramePlanningTests.ReadySlotRingGenerationTests testDuplicateGiveBackIsRejected]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.ReadySlotRingGenerationTests testStaleGenerationCannotFreeANewSlot]' started.
+Test Case '-[FramePlanningTests.ReadySlotRingGenerationTests testStaleGenerationCannotFreeANewSlot]' passed (0.000 seconds).
+Test Suite 'ReadySlotRingGenerationTests' passed at 2026-12-05 14:06:10.069.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'RestorationBudgetPolicyTests' started at 2026-12-05 14:06:10.069.
+Test Case '-[FramePlanningTests.RestorationBudgetPolicyTests testEqualBudgetIsNotOverBudget]' started.
+Test Case '-[FramePlanningTests.RestorationBudgetPolicyTests testEqualBudgetIsNotOverBudget]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationBudgetPolicyTests testGoodFrameResetsOverBudgetStreak]' started.
+Test Case '-[FramePlanningTests.RestorationBudgetPolicyTests testGoodFrameResetsOverBudgetStreak]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationBudgetPolicyTests testLockedStateStaysLockedAfterHundredsOfGoodFrames]' started.
+Test Case '-[FramePlanningTests.RestorationBudgetPolicyTests testLockedStateStaysLockedAfterHundredsOfGoodFrames]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationBudgetPolicyTests testResetReturnsActiveState]' started.
+Test Case '-[FramePlanningTests.RestorationBudgetPolicyTests testResetReturnsActiveState]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationBudgetPolicyTests testThirdConsecutiveOverBudgetFrameLocks]' started.
+Test Case '-[FramePlanningTests.RestorationBudgetPolicyTests testThirdConsecutiveOverBudgetFrameLocks]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationBudgetPolicyTests testTwoOverBudgetFramesKeepRunning]' started.
+Test Case '-[FramePlanningTests.RestorationBudgetPolicyTests testTwoOverBudgetFramesKeepRunning]' passed (0.000 seconds).
+Test Suite 'RestorationBudgetPolicyTests' passed at 2026-12-05 14:06:10.070.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'RestorationModeLineTests' started at 2026-12-05 14:06:10.070.
+Test Case '-[FramePlanningTests.RestorationModeLineTests testModeLineKeepsSeparatorBeforeResolution]' started.
+Test Case '-[FramePlanningTests.RestorationModeLineTests testModeLineKeepsSeparatorBeforeResolution]' passed (0.000 seconds).
+Test Suite 'RestorationModeLineTests' passed at 2026-12-05 14:06:10.070.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'RestorationModeTests' started at 2026-12-05 14:06:10.070.
+Test Case '-[FramePlanningTests.RestorationModeTests testCleanupFalseMigratesToOff]' started.
+Test Case '-[FramePlanningTests.RestorationModeTests testCleanupFalseMigratesToOff]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationModeTests testCleanupTrueMigratesToClassic]' started.
+Test Case '-[FramePlanningTests.RestorationModeTests testCleanupTrueMigratesToClassic]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationModeTests testDisplayCasesHideNeural]' started.
+Test Case '-[FramePlanningTests.RestorationModeTests testDisplayCasesHideNeural]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationModeTests testEffectiveModeBypassesBudgetLock]' started.
+Test Case '-[FramePlanningTests.RestorationModeTests testEffectiveModeBypassesBudgetLock]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationModeTests testEffectiveModeBypassesHDR]' started.
+Test Case '-[FramePlanningTests.RestorationModeTests testEffectiveModeBypassesHDR]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationModeTests testEffectiveModeRunsClassicForSDR]' started.
+Test Case '-[FramePlanningTests.RestorationModeTests testEffectiveModeRunsClassicForSDR]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationModeTests testEffectiveModeStaysOff]' started.
+Test Case '-[FramePlanningTests.RestorationModeTests testEffectiveModeStaysOff]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationModeTests testInvalidRestorationFallsBackWithoutUsingLegacyAlias]' started.
+Test Case '-[FramePlanningTests.RestorationModeTests testInvalidRestorationFallsBackWithoutUsingLegacyAlias]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationModeTests testLegacyClearIsNotPublic]' started.
+Test Case '-[FramePlanningTests.RestorationModeTests testLegacyClearIsNotPublic]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationModeTests testMissingRestorationDefaultsOff]' started.
+Test Case '-[FramePlanningTests.RestorationModeTests testMissingRestorationDefaultsOff]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationModeTests testShaderValueMapping]' started.
+Test Case '-[FramePlanningTests.RestorationModeTests testShaderValueMapping]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.RestorationModeTests testStoredRestorationWinsOverCleanupAlias]' started.
+Test Case '-[FramePlanningTests.RestorationModeTests testStoredRestorationWinsOverCleanupAlias]' passed (0.000 seconds).
+Test Suite 'RestorationModeTests' passed at 2026-12-05 14:06:10.073.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Suite 'SDRDarkFloorTests' started at 2026-12-05 14:06:10.073.
+Test Case '-[FramePlanningTests.SDRDarkFloorTests testLimitedRangeDarkCodesKeepTheirLevels]' started.
+Test Case '-[FramePlanningTests.SDRDarkFloorTests testLimitedRangeDarkCodesKeepTheirLevels]' passed (0.000 seconds).
+Test Suite 'SDRDarkFloorTests' passed at 2026-12-05 14:06:10.073.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'SettingsMigrationTests' started at 2026-12-05 14:06:10.073.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testInvalidStoredResolutionFallsBackTo4K]' started.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testInvalidStoredResolutionFallsBackTo4K]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SettingsMigrationTests testMalformedStoredResolutionDoesNotUseLegacyMode]' started.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testMalformedStoredResolutionDoesNotUseLegacyMode]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SettingsMigrationTests testMalformedStoredSharpnessDoesNotUseLegacyKey]' started.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testMalformedStoredSharpnessDoesNotUseLegacyKey]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SettingsMigrationTests testMissingResolutionMigratesTo4K]' started.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testMissingResolutionMigratesTo4K]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SettingsMigrationTests testMissingSharpnessUsesProductDefault]' started.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testMissingSharpnessUsesProductDefault]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SettingsMigrationTests testOldClearTargetKeepsItsTarget]' started.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testOldClearTargetKeepsItsTarget]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SettingsMigrationTests testOldCrispModeMigratesTo4K]' started.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testOldCrispModeMigratesTo4K]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SettingsMigrationTests testOldOffModeMigratesToNative]' started.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testOldOffModeMigratesToNative]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SettingsMigrationTests testOldSharpnessKeyMigratesWhenNewKeyIsAbsent]' started.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testOldSharpnessKeyMigratesWhenNewKeyIsAbsent]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SettingsMigrationTests testSharpnessIsClampedToProductRange]' started.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testSharpnessIsClampedToProductRange]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SettingsMigrationTests testStoredNewResolutionWins]' started.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testStoredNewResolutionWins]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SettingsMigrationTests testStoredSharpnessWins]' started.
+Test Case '-[FramePlanningTests.SettingsMigrationTests testStoredSharpnessWins]' passed (0.000 seconds).
+Test Suite 'SettingsMigrationTests' passed at 2026-12-05 14:06:10.076.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Suite 'ShaderCompileTests' started at 2026-12-05 14:06:10.076.
+Test Case '-[FramePlanningTests.ShaderCompileTests testClampedCasDoesNotBrightenDarkCenterOnBrightEdge]' started.
+Test Case '-[FramePlanningTests.ShaderCompileTests testClampedCasDoesNotBrightenDarkCenterOnBrightEdge]' passed (0.002 seconds).
+Test Case '-[FramePlanningTests.ShaderCompileTests testClampedCasPreservesChromaAndLocalRange]' started.
+Test Case '-[FramePlanningTests.ShaderCompileTests testClampedCasPreservesChromaAndLocalRange]' passed (0.002 seconds).
+Test Case '-[FramePlanningTests.ShaderCompileTests testClampedCasStrengthZeroIsExactIdentity]' started.
+Test Case '-[FramePlanningTests.ShaderCompileTests testClampedCasStrengthZeroIsExactIdentity]' passed (0.002 seconds).
+Test Case '-[FramePlanningTests.ShaderCompileTests testLiveShaderLibraryCompiles]' started.
+Test Case '-[FramePlanningTests.ShaderCompileTests testLiveShaderLibraryCompiles]' passed (0.000 seconds).
+Test Suite 'ShaderCompileTests' passed at 2026-12-05 14:06:10.083.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.006 (0.007) seconds
+Test Suite 'SigmoidRimTests' started at 2026-12-05 14:06:10.083.
+Test Case '-[FramePlanningTests.SigmoidRimTests testEndpointsRoundTrip]' started.
+Test Case '-[FramePlanningTests.SigmoidRimTests testEndpointsRoundTrip]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SigmoidRimTests testNegativeLobeDoesNotCutBelowBackground]' started.
+Test Case '-[FramePlanningTests.SigmoidRimTests testNegativeLobeDoesNotCutBelowBackground]' passed (0.000 seconds).
+Test Suite 'SigmoidRimTests' passed at 2026-12-05 14:06:10.083.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'SlotLifecycleTests' started at 2026-12-05 14:06:10.084.
+Test Case '-[FramePlanningTests.SlotLifecycleTests testGiveBackResetsToAvailable]' started.
+Test Case '-[FramePlanningTests.SlotLifecycleTests testGiveBackResetsToAvailable]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SlotLifecycleTests testNewSlotStartsAvailable]' started.
+Test Case '-[FramePlanningTests.SlotLifecycleTests testNewSlotStartsAvailable]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.SlotLifecycleTests testTransitionUpdatesPhaseAndHeldTime]' started.
+Test Case '-[FramePlanningTests.SlotLifecycleTests testTransitionUpdatesPhaseAndHeldTime]' passed (0.000 seconds).
+Test Suite 'SlotLifecycleTests' passed at 2026-12-05 14:06:10.084.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'StagePhaseTimingTests' started at 2026-12-05 14:06:10.084.
+Test Case '-[FramePlanningTests.StagePhaseTimingTests testDecodeToPreRenderStart]' started.
+Test Case '-[FramePlanningTests.StagePhaseTimingTests testDecodeToPreRenderStart]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.StagePhaseTimingTests testPreRenderEncodeIsStartToCommit]' started.
+Test Case '-[FramePlanningTests.StagePhaseTimingTests testPreRenderEncodeIsStartToCommit]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.StagePhaseTimingTests testPresentCommitToPresented]' started.
+Test Case '-[FramePlanningTests.StagePhaseTimingTests testPresentCommitToPresented]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.StagePhaseTimingTests testPresentEncodeIsTakeToCommit]' started.
+Test Case '-[FramePlanningTests.StagePhaseTimingTests testPresentEncodeIsTakeToCommit]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.StagePhaseTimingTests testReadyWaitExposesPreRenderCommitToPresentTake]' started.
+Test Case '-[FramePlanningTests.StagePhaseTimingTests testReadyWaitExposesPreRenderCommitToPresentTake]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.StagePhaseTimingTests testReadyWaitIsNilWithoutPresentTake]' started.
+Test Case '-[FramePlanningTests.StagePhaseTimingTests testReadyWaitIsNilWithoutPresentTake]' passed (0.000 seconds).
+Test Suite 'StagePhaseTimingTests' passed at 2026-12-05 14:06:10.086.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'StallWatchdogTests' started at 2026-12-05 14:06:10.086.
+Test Case '-[FramePlanningTests.StallWatchdogTests testDoesNotWakeBeforeThreshold]' started.
+Test Case '-[FramePlanningTests.StallWatchdogTests testDoesNotWakeBeforeThreshold]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.StallWatchdogTests testDoesNotWakeWithoutAProgressBaseline]' started.
+Test Case '-[FramePlanningTests.StallWatchdogTests testDoesNotWakeWithoutAProgressBaseline]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.StallWatchdogTests testWakesWhenProgressStopsForThreshold]' started.
+Test Case '-[FramePlanningTests.StallWatchdogTests testWakesWhenProgressStopsForThreshold]' passed (0.000 seconds).
+Test Suite 'StallWatchdogTests' passed at 2026-12-05 14:06:10.087.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'StreamModeTests' started at 2026-12-05 14:06:10.087.
+Test Case '-[FramePlanningTests.StreamModeTests testBothLegacyFlagsResolveToLowLatency]' started.
+Test Case '-[FramePlanningTests.StreamModeTests testBothLegacyFlagsResolveToLowLatency]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.StreamModeTests testFrameGenerationFlagResolvesToFrameGeneration]' started.
+Test Case '-[FramePlanningTests.StreamModeTests testFrameGenerationFlagResolvesToFrameGeneration]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.StreamModeTests testFrameGenerationModeDoesNotEnableLowLatency]' started.
+Test Case '-[FramePlanningTests.StreamModeTests testFrameGenerationModeDoesNotEnableLowLatency]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.StreamModeTests testLowLatencyModeDoesNotEnableFrameGeneration]' started.
+Test Case '-[FramePlanningTests.StreamModeTests testLowLatencyModeDoesNotEnableFrameGeneration]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.StreamModeTests testNoLegacyFlagsResolveToVSync]' started.
+Test Case '-[FramePlanningTests.StreamModeTests testNoLegacyFlagsResolveToVSync]' passed (0.000 seconds).
+Test Suite 'StreamModeTests' passed at 2026-12-05 14:06:10.088.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'FramePlanningTests.xctest' passed at 2026-12-05 14:06:10.088.
+	 Executed 150 tests, with 0 failures (0 unexpected) in 0.113 (0.128) seconds
+Test Suite 'All tests' passed at 2026-12-05 14:06:10.088.
+	 Executed 150 tests, with 0 failures (0 unexpected) in 0.113 (0.129) seconds
+◇ Test run started.
+↳ Testing Library Version: 2403
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite ReadySlotRingTests started.
+◇ Suite NativeDrainPolicyTests started.
+◇ Suite LowLatencyPacerTests started.
+◇ Test rebuildInvalidatesOutstandingSlots() started.
+◇ Suite DecodeInboxPolicyTests started.
+◇ Test borrowsUntilCapacityThenRecycles() started.
+◇ Test doubleReturnIsIgnored() started.
+◇ Test aDrainedQueueClearsBothStreaks() started.
+◇ Test persistentOneFrameBacklogDrainsOnTheFourthPresent() started.
+◇ Test anEmptyBacklogNeverDrains() started.
+◇ Test garbageAndEmptyDataAreNotKeyframes() started.
+◇ Test nearLimitDrainsOnTheSecondConsecutivePresent() started.
+◇ Test aTransientPairBurstNeverDrains() started.
+◇ Test overflowDropsTheNewArrivalAndAsksForKeyframe() started.
+◇ Test normalSixtyHertzSpacingCommits() started.
+◇ Test holdExpiresThenCommits() started.
+◇ Test idrAndParameterSetsAreKeyframes() started.
+◇ Test firstFrameCommits() started.
+◇ Test burstPairHoldsOneBeat() started.
+◇ Test sliceTypesAreNotKeyframes() started.
+✔ Test persistentOneFrameBacklogDrainsOnTheFourthPresent() passed after 0.001 seconds.
+✔ Test borrowsUntilCapacityThenRecycles() passed after 0.001 seconds.
+◇ Test resetForgetsTheLastCommit() started.
+✔ Test rebuildInvalidatesOutstandingSlots() passed after 0.001 seconds.
+✔ Test nearLimitDrainsOnTheSecondConsecutivePresent() passed after 0.001 seconds.
+✔ Test doubleReturnIsIgnored() passed after 0.001 seconds.
+✔ Test anEmptyBacklogNeverDrains() passed after 0.001 seconds.
+✔ Test aTransientPairBurstNeverDrains() passed after 0.001 seconds.
+✔ Test normalSixtyHertzSpacingCommits() passed after 0.001 seconds.
+✔ Test garbageAndEmptyDataAreNotKeyframes() passed after 0.001 seconds.
+✔ Test aDrainedQueueClearsBothStreaks() passed after 0.001 seconds.
+✔ Test overflowDropsTheNewArrivalAndAsksForKeyframe() passed after 0.001 seconds.
+✔ Test resetForgetsTheLastCommit() passed after 0.001 seconds.
+✔ Test idrAndParameterSetsAreKeyframes() passed after 0.001 seconds.
+✔ Test sliceTypesAreNotKeyframes() passed after 0.001 seconds.
+✔ Test holdExpiresThenCommits() passed after 0.001 seconds.
+✔ Suite ReadySlotRingTests passed after 0.001 seconds.
+✔ Test burstPairHoldsOneBeat() passed after 0.001 seconds.
+✔ Suite NativeDrainPolicyTests passed after 0.001 seconds.
+✔ Test firstFrameCommits() passed after 0.001 seconds.
+✔ Suite DecodeInboxPolicyTests passed after 0.001 seconds.
+✔ Suite LowLatencyPacerTests passed after 0.001 seconds.
+✔ Test run with 17 tests in 4 suites passed after 0.001 seconds.

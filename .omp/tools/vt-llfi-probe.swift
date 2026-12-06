@@ -19,7 +19,7 @@ struct FixtureMeta: Decodable {
 }
 
 struct Options {
-    var fixtures = ".omp/research/20261203-restoration-b/task4-heldout/fixtures/scene4-motion"
+    var fixtures = ".omp/research/restoration/restoration-b/task4-heldout/fixtures/scene4-motion"
     var width = 1920
     var height = 1080
     var api = "completion"

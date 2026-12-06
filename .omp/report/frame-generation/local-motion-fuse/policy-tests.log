@@ -1,0 +1,79 @@
+Building for debugging...
+[1 / 18]
+[2 / 5] PS5Stream-product
+[5 / 8] PS5Stream-product
+[9 / 11] PS5Stream-product
+/Users/ahogek/ghq/github.com/AhogeK/macos-nativeplay/Sources/PS5Stream/main.swift:91:18: warning: 'init(pixelBufferAttributes:)' was deprecated in macOS 27.0: Use init(pixelBufferAttributes: CVPixelBuffer.Attributes) instead [#DeprecatedDeclaration]
+ 89 | 
+ 90 |     init(url: URL, view: RenderView) {
+ 91 |         output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+    |                  `- warning: 'init(pixelBufferAttributes:)' was deprecated in macOS 27.0: Use init(pixelBufferAttributes: CVPixelBuffer.Attributes) instead [#DeprecatedDeclaration]
+ 92 |             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+ 93 |             kCVPixelBufferMetalCompatibilityKey as String: true,
+
+/Users/ahogek/ghq/github.com/AhogeK/macos-nativeplay/Sources/PS5Stream/main.swift:99:23: warning: 'AVPlayerItemDidPlayToEndTime' was deprecated in macOS 27.0: Use AVPlayerItem.didPlayToEndTimeNotification instead. [#DeprecatedDeclaration]
+ 97 |         player = AVPlayer(playerItem: item)
+ 98 |         looper = NotificationCenter.default.addObserver(
+ 99 |             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+    |                       `- warning: 'AVPlayerItemDidPlayToEndTime' was deprecated in macOS 27.0: Use AVPlayerItem.didPlayToEndTimeNotification instead. [#DeprecatedDeclaration]
+100 |         ) { [weak self] _ in
+101 |             self?.player.seek(to: .zero)
+
+/Users/ahogek/ghq/github.com/AhogeK/macos-nativeplay/Sources/PS5Stream/main.swift:108:37: warning: 'copyPixelBuffer(forItemTime:itemTimeForDisplay:)' was deprecated in macOS 27.0: Use pixelBufferAndDisplayTime(forItemTime:) instead [#DeprecatedDeclaration]
+106 |             let t = self.output.itemTime(forHostTime: CACurrentMediaTime())
+107 |             if self.output.hasNewPixelBuffer(forItemTime: t),
+108 |                let pb = self.output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) {
+    |                                     `- warning: 'copyPixelBuffer(forItemTime:itemTimeForDisplay:)' was deprecated in macOS 27.0: Use pixelBufferAndDisplayTime(forItemTime:) instead [#DeprecatedDeclaration]
+109 |                 // PS5STREAM_BURST=1 holds every other frame and delivers them in pairs, like Wi-Fi does.
+110 |                 if self.burst {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[11 / 13] PS5Stream-product
+Build complete! (2.48 sec)
+Test Suite 'Selected tests' started at 2026-12-05 14:06:08.746.
+Test Suite 'FramePlanningTests.xctest' started at 2026-12-05 14:06:08.747.
+Test Suite 'FrameGenerationPlanTests' started at 2026-12-05 14:06:08.747.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testActiveOnlyOnHighRefreshPanel]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testActiveOnlyOnHighRefreshPanel]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testFortyMsGapBypassesInterpolation]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testFortyMsGapBypassesInterpolation]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testFrameGenerationIntervalAllowsProMotionJitter]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testFrameGenerationIntervalAllowsProMotionJitter]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testHUDHidesFrameGenerationSuppressedByLowLatency]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testHUDHidesFrameGenerationSuppressedByLowLatency]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLocalMotionPeakBypassesWhenGlobalSadIsLow]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLocalMotionPeakBypassesWhenGlobalSadIsLow]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLocalMotionPeakRequiresBothPeakAndRatio]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLocalMotionPeakRequiresBothPeakAndRatio]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLowLatencySuppressesEffectiveFrameGeneration]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLowLatencySuppressesEffectiveFrameGeneration]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLowSadFramesRemainEligibleBeforeStaticBypass]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testLowSadFramesRemainEligibleBeforeStaticBypass]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testMidpointIsHalfwayBetweenSourceFrames]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testMidpointIsHalfwayBetweenSourceFrames]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testNormalJitterWithin35msStillInterpolates]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testNormalJitterWithin35msStillInterpolates]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testNormalStaticGapInterpolates]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testNormalStaticGapInterpolates]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testNormalVSyncIntervalAllowsSixtyHertzJitter]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testNormalVSyncIntervalAllowsSixtyHertzJitter]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testOutputBeatAt120Hz]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testOutputBeatAt120Hz]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testPacketLossBypassesInterpolation]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testPacketLossBypassesInterpolation]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testRealOnlyFramesKeepTheDisplayBeat]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testRealOnlyFramesKeepTheDisplayBeat]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testSceneCutBypassesInterpolation]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testSceneCutBypassesInterpolation]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testStaticBypassEntersAtLowerThreshold]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testStaticBypassEntersAtLowerThreshold]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testStaticBypassExitsAtUpperThreshold]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testStaticBypassExitsAtUpperThreshold]' passed (0.000 seconds).
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testStaticBypassRemainsActiveInsideHysteresisBand]' started.
+Test Case '-[FramePlanningTests.FrameGenerationPlanTests testStaticBypassRemainsActiveInsideHysteresisBand]' passed (0.000 seconds).
+Test Suite 'FrameGenerationPlanTests' passed at 2026-12-05 14:06:08.752.
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.003 (0.005) seconds
+Test Suite 'FramePlanningTests.xctest' passed at 2026-12-05 14:06:08.752.
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.003 (0.005) seconds
+Test Suite 'Selected tests' passed at 2026-12-05 14:06:08.752.
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.003 (0.006) seconds

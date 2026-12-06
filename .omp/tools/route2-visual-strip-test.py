@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".omp/tools/route2-visual-strip.py"
-FIXTURES = ROOT / ".omp/research/20261203-restoration-b/task4-heldout/fixtures/scene1-hud"
+FIXTURES = ROOT / ".omp/research/restoration/restoration-b/task4-heldout/fixtures/scene1-hud"
 
 if not SCRIPT.exists():
     raise SystemExit(f"missing {SCRIPT}")

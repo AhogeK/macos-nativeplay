@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_RUNS = ROOT / ".omp/research/20261203-restoration-b/task4-training-v2/runs"
+DEFAULT_RUNS = ROOT / ".omp/research/restoration/restoration-b/task4-training-v2/runs"
 MIN_EDGE_RATIO = 1.01
 MIN_VAL_GAIN = 0.001
 MIN_BEST_EPOCH = 3

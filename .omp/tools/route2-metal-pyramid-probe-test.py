@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / ".omp/tools/route2-metal-pyramid-probe.swift"
-FIXTURES = ROOT / ".omp/research/20261203-restoration-b/task4-heldout/fixtures/scene4-motion"
+FIXTURES = ROOT / ".omp/research/restoration/restoration-b/task4-heldout/fixtures/scene4-motion"
 
 if not SOURCE.exists():
     raise SystemExit(f"missing {SOURCE}")

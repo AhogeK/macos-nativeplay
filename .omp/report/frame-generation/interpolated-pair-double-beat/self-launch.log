@@ -1,0 +1,44 @@
+fi: session started 1920x1080, source pool yes, destination pool yes
+render: pixel format bgra8
+render: geometry bounds=1512x850 backing=2.00 contentsScale 1.0 -> 2.0 drawable=0x0 -> 1920x1080 gravity=resizeAspect
+window: testing on built-in display Built-in Retina Display
+input: DualSense Wireless Controller connected
+dualsense: feedback over USB
+dualsense: raw sticks -1157,-643 128,128
+stream: DualSense features on
+stream: connecting to 192.168.5.224 (1920x1080@60 requested, 100000 kbps, SDR), DualSense features
+chiaki: Reported Application Reason: 0x80108b10 (Remote is already in use)
+stream: ended (Remote Play on Console is already in use)
+stream: console busy, retrying in 3 s (1/5)
+heartbeat: record age 2.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 215, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/215, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:2080.849791673245,available:2080.8497083344264,available:2080.8497083344264, pacerHold no, pacerAgeMs 0.0, cbState none/none
+heartbeat: record age 3.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 335, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/335, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:3080.8544583269395,available:3080.854374988121,available:3080.854374988121, pacerHold no, pacerAgeMs 0.0, cbState none/none
+chiaki: Reported Application Reason: 0x80108b10 (Remote is already in use)
+stream: ended (Remote Play on Console is already in use)
+stream: console busy, retrying in 3 s (2/5)
+heartbeat: record age 4.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 455, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/455, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:4080.844124997384,available:4080.8440416585654,available:4080.8440416585654, pacerHold no, pacerAgeMs 0.0, cbState none/none
+heartbeat: record age 5.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 573, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/573, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:5080.870000005234,available:5080.8699166664155,available:5080.8699166664155, pacerHold no, pacerAgeMs 0.0, cbState none/none
+dualsense connected | from PS5: rumble 0, haptic frames 0 (0 non-silent), trigger effects 0, lightbar 0 | reports sent 5
+heartbeat: record age 6.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 693, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/693, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:6080.843500007177,available:6080.843416668358,available:6080.843416668358, pacerHold no, pacerAgeMs 0.0, cbState none/none
+chiaki: Reported Application Reason: 0x80108b10 (Remote is already in use)
+stream: ended (Remote Play on Console is already in use)
+stream: console busy, retrying in 3 s (3/5)
+heartbeat: record age 7.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 812, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/812, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:7080.863208335359,available:7080.86312499654,available:7080.86312499654, pacerHold no, pacerAgeMs 0.0, cbState none/none
+heartbeat: record age 8.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 932, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/932, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:8080.849458332523,available:8080.849374993704,available:8080.849374993704, pacerHold no, pacerAgeMs 0.0, cbState none/none
+heartbeat: record age 9.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 1052, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/1052, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:9080.844541662373,available:9080.844458323554,available:9080.844458323554, pacerHold no, pacerAgeMs 0.0, cbState none/none
+chiaki: Reported Application Reason: 0x80108b10 (Remote is already in use)
+stream: ended (Remote Play on Console is already in use)
+stream: console busy, retrying in 3 s (4/5)
+heartbeat: record age 10.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 1172, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/1172, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:10080.847166667809,available:10080.84708332899,available:10080.84708332899, pacerHold no, pacerAgeMs 0.0, cbState none/none
+dualsense connected | from PS5: rumble 0, haptic frames 0 (0 non-silent), trigger effects 0, lightbar 0 | reports sent 9
+heartbeat: record age 11.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 1292, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/1292, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:11080.844249998336,available:11080.844166659517,available:11080.844166659517, pacerHold no, pacerAgeMs 0.0, cbState none/none
+heartbeat: record age 12.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 1412, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/1412, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:12080.86537499912,available:12080.865291660302,available:12080.865291660302, pacerHold no, pacerAgeMs 0.0, cbState none/none
+chiaki: Reported Application Reason: 0x80108b10 (Remote is already in use)
+stream: ended (Remote Play on Console is already in use)
+stream: console busy, retrying in 3 s (5/5)
+heartbeat: record age 13.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 1532, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/1532, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:13080.847208329942,available:13080.847124991124,available:13080.847124991124, pacerHold no, pacerAgeMs 0.0, cbState none/none
+heartbeat: record age 14.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 1649, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/1649, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:14080.844583339058,available:14080.84450000024,available:14080.84450000024, pacerHold no, pacerAgeMs 0.0, cbState none/none
+heartbeat: record age 15.1 s, decode age 0.0 s, emit age 0.0 s, link ticks 1769, taken 0, pending 0, ready 0, avail 3, low no, hdr no, inFlight 0/0, visible yes, cb c/e/x 0/0/0, present cb/fb 0/0, throttle/pending 0/1769, fail d/t/c/e 0/0/0/0, no_drawable 0, slot available:15080.84791667352,available:15080.847833334701,available:15080.847833334701, pacerHold no, pacerAgeMs 0.0, cbState none/none
+dualsense connected | from PS5: rumble 0, haptic frames 0 (0 non-silent), trigger effects 0, lightbar 0 | reports sent 11
+chiaki: Reported Application Reason: 0x80108b10 (Remote is already in use)
+stream: ended (Remote Play on Console is already in use)
+quitting: Remote Play on Console is already in use

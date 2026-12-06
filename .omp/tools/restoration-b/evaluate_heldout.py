@@ -16,9 +16,9 @@ from metrics import top1_gradient_2d
 from train import local_overshoot, model_from_checkpoint
 
 ROOT = Path(__file__).resolve().parents[3]
-DATASET = ROOT / ".omp/research/20261203-restoration-b/dataset"
+DATASET = ROOT / ".omp/research/restoration/restoration-b/dataset"
 DEFAULT_PROBE = ROOT / ".build/out/Products/Debug/EnhancementProbe"
-DEFAULT_WEIGHTS = (ROOT / ".omp/research/20261203-restoration-b/task4-training/"
+DEFAULT_WEIGHTS = (ROOT / ".omp/research/restoration/restoration-b/task4-training/"
                    "runs/base24_l1_gradient/weights.pt")
 Y_BYTES = 1920 * 1080
 ROI = (40, 60, 900, 300)
@@ -78,7 +78,7 @@ def main():
     parser.add_argument("--dataset", default=str(DATASET))
     parser.add_argument("--probe", default=str(DEFAULT_PROBE))
     parser.add_argument("--output", default=str(
-        ROOT / ".omp/research/20261203-restoration-b/task4-heldout"))
+        ROOT / ".omp/research/restoration/restoration-b/task4-heldout"))
     parser.add_argument("--device", default="auto")
     parser.add_argument("--probe-cache", default=None)
     args = parser.parse_args()

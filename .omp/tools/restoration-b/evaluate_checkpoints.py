@@ -21,7 +21,7 @@ def main():
     parser.add_argument("--weights", nargs="+", required=True)
     parser.add_argument("--dataset", default=str(DATASET))
     parser.add_argument("--baselines", default=str(
-        ROOT / ".omp/research/20261203-restoration-b/task4-baselines/baselines.json"))
+        ROOT / ".omp/research/restoration/restoration-b/task4-baselines/baselines.json"))
     parser.add_argument("--output", required=True)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--frames", type=int, default=2)

@@ -12,9 +12,9 @@ from metrics import top1_gradient_2d
 from probe_luma import load_probe_luma
 
 ROOT = Path(__file__).resolve().parents[3]
-DATASET = ROOT / ".omp/research/20261203-restoration-b/dataset"
-CACHE = ROOT / ".omp/research/20261203-restoration-b/task4-heldout-probe-cache"
-OUTPUT = ROOT / ".omp/research/20261204-temporal-probe"
+DATASET = ROOT / ".omp/research/restoration/restoration-b/dataset"
+CACHE = ROOT / ".omp/research/restoration/restoration-b/task4-heldout-probe-cache"
+OUTPUT = ROOT / ".omp/research/frame-generation/temporal-probe"
 CLIPS = ("scene1-hud", "scene2-saturated-ui", "scene3-dark", "scene4-motion")
 STRIP_CLIPS = ("scene1-hud", "scene4-motion")
 ROI = (40, 60, 900, 300)

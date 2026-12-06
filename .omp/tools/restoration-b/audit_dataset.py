@@ -10,7 +10,7 @@ import numpy as np
 from metrics import PSNR_PEAK, mean_abs_error, psnr_db
 
 ROOT = Path(__file__).resolve().parents[3]
-DATASET = ROOT / ".omp/research/20261203-restoration-b/dataset"
+DATASET = ROOT / ".omp/research/restoration/restoration-b/dataset"
 
 
 def load_y(path):

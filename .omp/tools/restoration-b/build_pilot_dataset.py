@@ -23,14 +23,14 @@ from dataset_spec import (
 from metrics import limited_luma  # noqa: F401 - documents the shared normalization contract
 
 ROOT = Path(__file__).resolve().parents[3]
-DATASET = ROOT / ".omp/research/20261203-restoration-b/dataset"
+DATASET = ROOT / ".omp/research/restoration/restoration-b/dataset"
 PILOT = DATASET / "pilot"
 HELDOUT = DATASET / "heldout"
 SOURCE = DATASET / "sources"
 TOS = SOURCE / "tos"
 OVERLAYS = SOURCE / "overlays"
-GATE0 = ROOT / ".omp/research/20261202-1445-1080p-restore/gate0"
-TASK4 = ROOT / ".omp/research/20261202-1445-1080p-restore/task4"
+GATE0 = ROOT / ".omp/research/restoration/restoration-gate0/gate0"
+TASK4 = ROOT / ".omp/research/restoration/restoration-gate0/task4"
 FRAMES = 16
 Y_BYTES = WIDTH * HEIGHT
 FRAME_BYTES = Y_BYTES * 3 // 2

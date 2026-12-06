@@ -8,7 +8,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-LOCKED_DATASET = (ROOT / ".omp/research/20261203-restoration-b/"
+LOCKED_DATASET = (ROOT / ".omp/research/restoration/restoration-b/"
                   "dataset-softened-calibrated/dataset.json")
 from audit_dataset import load_y  # noqa: E402
 from metrics import (  # noqa: E402
@@ -59,7 +59,7 @@ class DatasetSpecTests(unittest.TestCase):
             self.assertEqual(len(plan["validation"][scene]), 2, scene)
 
     def test_train_validation_hashes_are_disjoint(self):
-        manifest = ROOT / ".omp/research/20261203-restoration-b/dataset/dataset.json"
+        manifest = ROOT / ".omp/research/restoration/restoration-b/dataset/dataset.json"
         pairs = json.loads(manifest.read_text())["pairs"]
 
         for scene in SCENES:
@@ -74,7 +74,7 @@ class DatasetSpecTests(unittest.TestCase):
             self.assertFalse(train_deg & val_deg, scene)
 
     def test_degraded_frames_are_dynamic(self):
-        manifest = ROOT / ".omp/research/20261203-restoration-b/dataset/dataset.json"
+        manifest = ROOT / ".omp/research/restoration/restoration-b/dataset/dataset.json"
         pairs = json.loads(manifest.read_text())["pairs"]
 
         for pair in pairs:
@@ -86,9 +86,9 @@ class DatasetSpecTests(unittest.TestCase):
                                     pair["frames"] - 2, pair["id"])
 
     def test_gt_frames_use_limited_range_luma(self):
-        manifest = ROOT / ".omp/research/20261203-restoration-b/dataset/dataset.json"
+        manifest = ROOT / ".omp/research/restoration/restoration-b/dataset/dataset.json"
         pairs = json.loads(manifest.read_text())["pairs"]
-        data_root = ROOT / ".omp/research/20261203-restoration-b/dataset"
+        data_root = ROOT / ".omp/research/restoration/restoration-b/dataset"
         samples = 0
 
         for pair in pairs:
@@ -132,9 +132,9 @@ class DatasetSpecTests(unittest.TestCase):
         self.assertAlmostEqual(limited_luma(128), 112 / 219)
 
     def test_top1_gradient_reproduces_task2a_baseline(self):
-        cas = (ROOT / ".omp/research/20261203-restoration-b/early-stop/"
+        cas = (ROOT / ".omp/research/restoration/restoration-b/early-stop/"
                "hevc-classicClampedCas/frame-000-classic-clamped-cas-c0.50.png")
-        gt = ROOT / ".omp/research/20261202-1445-1080p-restore/task4/gt-000.png"
+        gt = ROOT / ".omp/research/restoration/restoration-gate0/task4/gt-000.png"
 
         self.assertAlmostEqual(image_top1_gradient(cas), 0.6081, places=4)
         self.assertAlmostEqual(image_top1_gradient(gt), 0.7051, places=4)
@@ -142,9 +142,9 @@ class DatasetSpecTests(unittest.TestCase):
 
 
     def test_hud_text_gt_reaches_limited_range_white(self):
-        manifest = ROOT / ".omp/research/20261203-restoration-b/dataset/dataset.json"
+        manifest = ROOT / ".omp/research/restoration/restoration-b/dataset/dataset.json"
         pairs = json.loads(manifest.read_text())["pairs"]
-        data_root = ROOT / ".omp/research/20261203-restoration-b/dataset"
+        data_root = ROOT / ".omp/research/restoration/restoration-b/dataset"
         peaks = []
 
         for pair in pairs:
@@ -158,9 +158,9 @@ class DatasetSpecTests(unittest.TestCase):
         self.assertLessEqual(max(peaks), 235)
 
     def test_text_rois_contain_rendered_text(self):
-        manifest = ROOT / ".omp/research/20261203-restoration-b/dataset/dataset.json"
+        manifest = ROOT / ".omp/research/restoration/restoration-b/dataset/dataset.json"
         pairs = json.loads(manifest.read_text())["pairs"]
-        data_root = ROOT / ".omp/research/20261203-restoration-b/dataset"
+        data_root = ROOT / ".omp/research/restoration/restoration-b/dataset"
         checked = 0
 
         for pair in pairs:
@@ -182,7 +182,7 @@ class DatasetSpecTests(unittest.TestCase):
         self.assertEqual(mean_abs_error(reference, reference - 10), 10.0)
 
     def test_y_loader_keeps_full_eight_bit_frames(self):
-        manifest = ROOT / ".omp/research/20261203-restoration-b/dataset/dataset.json"
+        manifest = ROOT / ".omp/research/restoration/restoration-b/dataset/dataset.json"
         pair = next(p for p in json.loads(manifest.read_text())["pairs"]
                     if p["role"] == "train" and p["scene"] == "hud_text" and p["qp"] == 22)
         codes = load_y(pair["gt"][0])
@@ -192,7 +192,7 @@ class DatasetSpecTests(unittest.TestCase):
 
 
     def test_heldout_fixtures_use_video_range_metadata(self):
-        root = ROOT / ".omp/research/20261203-restoration-b/dataset/heldout"
+        root = ROOT / ".omp/research/restoration/restoration-b/dataset/heldout"
         metas = [json.loads(path.read_text()) for path in root.glob("*/meta.json")]
 
         self.assertEqual(len(metas), 4)
@@ -200,7 +200,7 @@ class DatasetSpecTests(unittest.TestCase):
             self.assertEqual(meta["pixelFormat"], 875704438)
 
     def test_probe_baselines_include_gt_png_in_same_domain(self):
-        baselines = ROOT / ".omp/research/20261203-restoration-b/task4-baselines/baselines.json"
+        baselines = ROOT / ".omp/research/restoration/restoration-b/task4-baselines/baselines.json"
         entries = json.loads(baselines.read_text())["entries"]
 
         self.assertTrue(entries)
