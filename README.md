@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AhogeK/macos-nativeplay/actions/workflows/build.yml"><img src="https://github.com/AhogeK/macos-nativeplay/actions/workflows/build.yml/badge.svg" alt="Build"></a>
+  <a href="https://github.com/AhogeK/macos-nativeplay/actions/workflows/build.yml"><img src="https://github.com/AhogeK/macos-nativeplay/actions/workflows/build.yml/badge.svg?branch=v0.3.1" alt="Build"></a>
   <img src="https://img.shields.io/badge/macOS-27%2B-lightgrey" alt="macOS 27 or later">
   <img src="https://img.shields.io/badge/Apple%20silicon-M1%2B-black" alt="Apple silicon M1 or later">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 license"></a>
@@ -13,7 +13,7 @@
 
 PS5Stream is a native macOS PS5 Remote Play client for Apple silicon. It decodes the console's 1080p60 HEVC stream in hardware, renders SDR or HDR10 through Metal, and lets you choose between stable VSync, direct low-latency presentation, and VideoToolbox 60→120 frame generation.
 
-The source stream stays at 1080p60. SDR upscale uses AMD FSR 1 EASU+RCAS, HDR upscale uses EWA Lanczos, and downscaled output uses bilinear sampling. All output is mapped to the drawable's exact backing pixels, clamped only by Metal's maximum texture dimension; there is no fixed 1440p or 4K intermediate tier.
+The source stream stays at 1080p60. SDR upscale uses AMD FSR 1 EASU+RCAS, HDR upscale uses FSR 1 with luma-only perceptual shoulder and output dither, and downscaled output uses bilinear sampling. All output is mapped to the drawable's exact backing pixels, clamped only by Metal's maximum texture dimension; there is no fixed 1440p or 4K intermediate tier.
 
 > Not affiliated with or endorsed by Sony Interactive Entertainment. “PlayStation” and “PS5” are trademarks of Sony Interactive Entertainment Inc.
 
