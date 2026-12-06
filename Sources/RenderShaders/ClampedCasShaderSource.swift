@@ -1,6 +1,6 @@
-/// Optional 1080p second pass used only by EnhancementProbe. It sharpens luma contrast in the
-/// perceptual (sqrt-linear) domain and applies one shared RGB delta, bounded by the local 3x3
-/// per-channel min/max so chroma differences survive.
+/// Shared Clamped CAS helpers and the final present fragment. The 3x3 kernel steps in source
+/// texels even when the final pass writes to a larger drawable; one RGB delta preserves chroma.
+/// `clampedCasFrag` remains for offline comparisons.
 public let clampedCasShaderSource = """
 struct ClampedCasUniforms { float strength; };
 
@@ -14,14 +14,10 @@ static float3 clampedCasRead(texture2d<float> src, int2 p, int2 size) {
     return src.read(uint2(x, y)).rgb;
 }
 
-fragment float4 clampedCasFrag(VOut in [[stage_in]],
-                               texture2d<float> src [[texture(0)]],
-                               constant ClampedCasUniforms &u [[buffer(0)]]) {
-    int2 size = int2(int(src.get_width()), int(src.get_height()));
-    int2 p = int2(in.uv * float2(size));
+static float3 clampedCasSharpen(texture2d<float> src, int2 p, int2 size, float strength) {
     float3 center = clampedCasRead(src, p, size);
-    float strength = clamp(u.strength, 0.0, 1.0);
-    if (strength <= 0.0) { return float4(center, 1.0); }
+    strength = clamp(strength, 0.0, 1.0);
+    if (strength <= 0.0) { return center; }
 
     float3 lo = center;
     float3 hi = center;
@@ -55,8 +51,47 @@ fragment float4 clampedCasFrag(VOut in [[stage_in]],
     // channel inside the local 3x3 range even at clamp boundaries.
     float minDelta = max(max(lo.r - center.r, lo.g - center.g), lo.b - center.b);
     float maxDelta = min(min(hi.r - center.r, hi.g - center.g), hi.b - center.b);
-    if (minDelta > maxDelta) { return float4(center, 1.0); }
+    if (minDelta > maxDelta) { return center; }
     float d = clamp(deltaLinear, minDelta, maxDelta);
-    return float4(clamp(center + float3(d), lo, hi), 1.0);
+    return clamp(center + float3(d), lo, hi);
+}
+
+fragment float4 clampedCasFrag(VOut in [[stage_in]],
+                               texture2d<float> src [[texture(0)]],
+                               constant ClampedCasUniforms &u [[buffer(0)]]) {
+    int2 size = int2(int(src.get_width()), int(src.get_height()));
+    int2 p = int2(in.uv * float2(size));
+    return float4(clampedCasSharpen(src, p, size, u.strength), 1.0);
+}
+
+fragment float4 linearCopyFrag(VOut in [[stage_in]],
+                               texture2d<float> src [[texture(0)]]) {
+    constexpr sampler s(filter::nearest, address::clamp_to_edge);
+    return float4(src.sample(s, in.uv).rgb, 1.0);
+}
+
+struct PresentUniforms { float4 geometry; float4 render; };
+
+fragment float4 finalPresentFrag(VOut in [[stage_in]],
+                                  texture2d<float> src [[texture(0)]],
+                                  constant PresentUniforms &u [[buffer(0)]],
+                                  constant float *transfer [[buffer(1)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float2 uv = clamp(in.uv * u.geometry.xy + u.geometry.zw, float2(0.0), float2(1.0));
+    float2 size = float2(src.get_width(), src.get_height());
+    int2 p = int2(uv * size);
+    float3 color = u.render.x > 0.001
+        ? clampedCasSharpen(src, p, int2(size), u.render.x)
+        : src.sample(s, uv).rgb;
+    if (u.render.y > 0.5) {
+        float3 pq = clamp(color, 0.0, 1.0);
+        return float4(hdrMapToHeadroom(hdrLiftShadows(hdrPQToLinear(pq) * 100.0, 0.45), u.render.z), 1.0);
+    }
+    float3 v = clamp(color, 0.0, 1.0);
+    float3 outColor = float3(transfer[clamp(uint(v.r * 4095.0), 0u, 4095u)],
+                             transfer[clamp(uint(v.g * 4095.0), 0u, 4095u)],
+                             transfer[clamp(uint(v.b * 4095.0), 0u, 4095u)]);
+    outColor = clamp(outColor + finalDither(in.pos.xy) * (0.5 / 255.0), 0.0, 1.0);
+    return float4(outColor, 1.0);
 }
 """

@@ -20,20 +20,21 @@ final class ClampedCasPolicyTests: XCTestCase {
         XCTAssertEqual(ClampedCasLevel(strength: .nan), .off)
     }
 
-    func testCasIsActiveOnlyForEffectiveClassicNativeSdrWithNonOffLevel() {
+    func testCasIsActiveOnlyForEffectiveClassicSdrWithNonOffLevelAndFullScale() {
         let active = ClampedCasState(level: .medium)
 
         XCTAssertTrue(ClampedCasPolicy.isActive(
-            effectiveMode: .classic, resolution: .native, isTenBit: false, state: active))
+            effectiveMode: .classic, isTenBit: false, state: active, casStrengthScale: 1))
         XCTAssertFalse(ClampedCasPolicy.isActive(
-            effectiveMode: .off, resolution: .native, isTenBit: false, state: active))
+            effectiveMode: .off, isTenBit: false, state: active, casStrengthScale: 1))
         XCTAssertFalse(ClampedCasPolicy.isActive(
-            effectiveMode: .classic, resolution: .p1440, isTenBit: false, state: active))
+            effectiveMode: .classic, isTenBit: true, state: active, casStrengthScale: 1))
         XCTAssertFalse(ClampedCasPolicy.isActive(
-            effectiveMode: .classic, resolution: .native, isTenBit: true, state: active))
+            effectiveMode: .classic, isTenBit: false,
+            state: active, casStrengthScale: 0))
         XCTAssertFalse(ClampedCasPolicy.isActive(
-            effectiveMode: .classic, resolution: .native, isTenBit: false,
-            state: ClampedCasState(level: .off)))
+            effectiveMode: .classic, isTenBit: false,
+            state: ClampedCasState(level: .off), casStrengthScale: 1))
     }
 
     func testBudgetLockedEffectiveModeDisablesCas() {
@@ -42,7 +43,7 @@ final class ClampedCasPolicyTests: XCTestCase {
 
         XCTAssertEqual(effective, .off)
         XCTAssertFalse(ClampedCasPolicy.isActive(
-            effectiveMode: effective, resolution: .native, isTenBit: false, state: state))
+            effectiveMode: effective, isTenBit: false, state: state, casStrengthScale: 1))
     }
 
     func testMigrationDefaultsAndSnapsStoredStrengths() {
@@ -93,7 +94,7 @@ final class ClampedCasPolicyTests: XCTestCase {
     func testStateNotesDescribeTheVisibleCTarget() {
         let off = ClampedCasState()
         let active = ClampedCasState(level: .medium)
-        XCTAssertEqual(off.note, "Native Classic SDR CAS Off · C enables Medium")
-        XCTAssertEqual(active.note, "Native Classic SDR CAS Medium · C disables")
+        XCTAssertEqual(off.note, "Clamped CAS Off · RCAS active in SDR upscale")
+        XCTAssertEqual(active.note, "Clamped CAS Medium stored · RCAS active in SDR upscale")
     }
 }

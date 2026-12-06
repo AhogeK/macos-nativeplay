@@ -1,14 +1,14 @@
 import Foundation
 
-/// HUD/telemetry line for the 1080p source path. Kept pure so the separator cannot regress.
+/// Telemetry line for the source stream and the real drawable output. Kept pure so the
+/// separator, arrow and mode label cannot drift.
 public enum RestorationModeLine {
-    public static func native(sourceHeight: Int, isHDR: Bool, cleaned: Bool, casActive: Bool,
-                              resolution: OutputResolution, outWidth: Int,
-                              outHeight: Int) -> String {
+    public static func native(sourceWidth: Int, sourceHeight: Int, isHDR: Bool,
+                              cleaned: Bool, casActive: Bool,
+                              drawableWidth: Int, drawableHeight: Int,
+                              mode: ScalingMode) -> String {
         let state = casActive ? " classic+cas" : cleaned ? " classic" : ""
-        let target = resolution == .native
-            ? "\(resolution.label) \(resolution.size.width)x\(resolution.size.height)"
-            : "Clear \(resolution.label) \(outWidth)x\(outHeight)"
-        return "native \(sourceHeight)p60 \(isHDR ? "HDR10" : "SDR")\(state) · \(target)"
+        return "native \(sourceHeight)p60 \(isHDR ? "HDR10" : "SDR")\(state) · "
+            + "\(sourceWidth)x\(sourceHeight) -> \(drawableWidth)x\(drawableHeight) [\(mode.rawValue)]"
     }
 }

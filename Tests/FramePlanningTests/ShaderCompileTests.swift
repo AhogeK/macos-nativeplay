@@ -1,4 +1,5 @@
 import Metal
+import simd
 import RenderShaders
 import XCTest
 
@@ -8,9 +9,14 @@ final class ShaderCompileTests: XCTestCase {
             throw XCTSkip("Metal device unavailable")
         }
         let library = try device.makeLibrary(
-            source: renderShaderSource + clearShaderSource + clampedCasShaderSource, options: nil)
+            source: renderShaderSource + clearShaderSource + clampedCasShaderSource + fsrShaderSource, options: nil)
         XCTAssertTrue(library.functionNames.contains("clearfrag"))
         XCTAssertTrue(library.functionNames.contains("clampedCasFrag"))
+        XCTAssertTrue(library.functionNames.contains("linearCopyFrag"))
+        XCTAssertTrue(library.functionNames.contains("finalPresentFrag"))
+        XCTAssertTrue(library.functionNames.contains("fsrEasuFrag"))
+        XCTAssertTrue(library.functionNames.contains("fsrRcasFrag"))
+        XCTAssertTrue(library.functionNames.contains("finalEwaFrag"))
         XCTAssertFalse(library.functionNames.contains("restorationLuma"))
     }
 
@@ -52,7 +58,7 @@ final class ShaderCompileTests: XCTestCase {
     private func runClampedCas(_ device: MTLDevice, input: MTLTexture,
                                strength: Float) throws -> [UInt16] {
         let library = try device.makeLibrary(
-            source: renderShaderSource + clearShaderSource + clampedCasShaderSource, options: nil)
+            source: renderShaderSource + clearShaderSource + clampedCasShaderSource + fsrShaderSource, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: "vmain")
         descriptor.fragmentFunction = library.makeFunction(name: "clampedCasFrag")
@@ -133,5 +139,139 @@ final class ShaderCompileTests: XCTestCase {
         let out = (0..<3).map { Float(Float16(bitPattern: output[center + $0])) }
         let outLuma = out[0] * 0.2126 + out[1] * 0.7152 + out[2] * 0.0722
         XCTAssertLessThanOrEqual(outLuma, 0.0001 + 0.0002)
+    }
+    private struct TestPresentUniforms {
+        var geometry: simd_float4
+        var render: simd_float4
+    }
+
+    private func runFinalPresentLinearFallback(_ device: MTLDevice) throws -> UInt8 {
+        let library = try device.makeLibrary(
+            source: renderShaderSource + clearShaderSource + clampedCasShaderSource + fsrShaderSource, options: nil)
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = library.makeFunction(name: "vmain")
+        descriptor.fragmentFunction = library.makeFunction(name: "finalPresentFrag")
+        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+
+        let inputDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: 2, height: 2, mipmapped: false)
+        inputDesc.usage = [.shaderRead, .renderTarget]
+        let input = device.makeTexture(descriptor: inputDesc)!
+        var pixels = [UInt16](repeating: 0, count: 2 * 2 * 4)
+        let last = (3 * 4)
+        pixels[last] = Float16(1).bitPattern
+        pixels[last + 3] = Float16(1).bitPattern
+        input.replace(region: MTLRegionMake2D(0, 0, 2, 2), mipmapLevel: 0,
+                      withBytes: pixels, bytesPerRow: 2 * 8)
+
+        var transfer = [Float](repeating: 0, count: 4096)
+        for i in transfer.indices { transfer[i] = Float(i) / 4095 }
+        let transferBuffer = device.makeBuffer(
+            bytes: transfer, length: transfer.count * MemoryLayout<Float>.stride,
+            options: .storageModeShared)!
+
+        let outputDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: 4, height: 1, mipmapped: false)
+        outputDesc.usage = [.shaderRead, .renderTarget]
+        let output = device.makeTexture(descriptor: outputDesc)!
+        guard let queue = device.makeCommandQueue(), let buffer = queue.makeCommandBuffer() else {
+            throw XCTSkip("Metal command queue unavailable")
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = output
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        let encoder = buffer.makeRenderCommandEncoder(descriptor: pass)!
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setFragmentTexture(input, index: 0)
+        var uniforms = TestPresentUniforms(
+            geometry: simd_float4(1, 1, 0.625, 0),
+            render: simd_float4(0, 0, 1, 0))
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<TestPresentUniforms>.stride, index: 0)
+        encoder.setFragmentBuffer(transferBuffer, offset: 0, index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        buffer.commit()
+        buffer.waitUntilCompleted()
+
+        var bytes = [UInt8](repeating: 0, count: 4 * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            output.getBytes(raw.baseAddress!, bytesPerRow: 4 * 4,
+                            from: MTLRegionMake2D(0, 0, 4, 1), mipmapLevel: 0)
+        }
+        return bytes[2]
+    }
+
+    func testFinalPresentFallbackUsesLinearSamplingWhenCasIsBypassed() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal device unavailable")
+        }
+        let red = try runFinalPresentLinearFallback(device)
+        XCTAssertGreaterThan(red, 20)
+        XCTAssertLessThan(red, 128)
+    }
+    private struct TestFsrRcasUniforms {
+        var sharpness: Float
+        var contentRect: simd_float4
+    }
+
+    private func runFsrRcasDither(_ device: MTLDevice) throws -> [UInt8] {
+        let library = try device.makeLibrary(
+            source: renderShaderSource + clearShaderSource + clampedCasShaderSource + fsrShaderSource,
+            options: nil)
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = library.makeFunction(name: "vmain")
+        descriptor.fragmentFunction = library.makeFunction(name: "fsrRcasFrag")
+        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+
+        let inputDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: 4, height: 1, mipmapped: false)
+        inputDesc.usage = [.shaderRead, .renderTarget]
+        let input = device.makeTexture(descriptor: inputDesc)!
+        let half = Float16(0.5).bitPattern
+        let pixels = [UInt16](repeating: half, count: 4 * 4)
+        input.replace(region: MTLRegionMake2D(0, 0, 4, 1), mipmapLevel: 0,
+                      withBytes: pixels, bytesPerRow: 4 * 8)
+
+        let outputDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: 4, height: 1, mipmapped: false)
+        outputDesc.usage = [.shaderRead, .renderTarget]
+        let output = device.makeTexture(descriptor: outputDesc)!
+        guard let queue = device.makeCommandQueue(), let buffer = queue.makeCommandBuffer() else {
+            throw XCTSkip("Metal command queue unavailable")
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = output
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        let encoder = buffer.makeRenderCommandEncoder(descriptor: pass)!
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setFragmentTexture(input, index: 0)
+        var uniforms = TestFsrRcasUniforms(
+            sharpness: 0, contentRect: simd_float4(0, 0, 4, 1))
+        encoder.setFragmentBytes(&uniforms,
+                                  length: MemoryLayout<TestFsrRcasUniforms>.stride,
+                                  index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        buffer.commit()
+        buffer.waitUntilCompleted()
+
+        var bytes = [UInt8](repeating: 0, count: 4 * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            output.getBytes(raw.baseAddress!, bytesPerRow: 4 * 4,
+                            from: MTLRegionMake2D(0, 0, 4, 1), mipmapLevel: 0)
+        }
+        return stride(from: 2, to: bytes.count, by: 4).map { bytes[$0] }
+    }
+
+    func testFsrRcasAddsSdrDitherBeforeEightBitOutput() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal device unavailable")
+        }
+        let red = try runFsrRcasDither(device)
+        XCTAssertGreaterThan(Set(red).count, 1)
     }
 }
