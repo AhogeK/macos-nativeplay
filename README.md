@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AhogeK/macos-nativeplay/actions/workflows/build.yml"><img src="https://github.com/AhogeK/macos-nativeplay/actions/workflows/build.yml/badge.svg?branch=v0.3.1" alt="Build"></a>
+  <a href="https://github.com/AhogeK/macos-nativeplay/actions/workflows/build.yml"><img src="https://github.com/AhogeK/macos-nativeplay/actions/workflows/build.yml/badge.svg?branch=v0.3.2" alt="Build"></a>
   <img src="https://img.shields.io/badge/macOS-27%2B-lightgrey" alt="macOS 27 or later">
   <img src="https://img.shields.io/badge/Apple%20silicon-M1%2B-black" alt="Apple silicon M1 or later">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 license"></a>
@@ -226,7 +226,7 @@ swift test
 
 ## Releases
 
-CI triggers on `v*` tags and manual dispatch; branch pushes and pull requests do not build. Pushed tags must match `vMAJOR.MINOR.PATCH` or the job fails. A valid tag publishes a zipped app and SHA-256 checksum through GitHub Release; manual dispatch uploads an artifact. The latest published milestone is `v0.3.1`.
+CI triggers on `v*` tags and manual dispatch; branch pushes and pull requests do not build. Pushed tags must match `vMAJOR.MINOR.PATCH` or the job fails. A valid tag publishes a zipped app and SHA-256 checksum through GitHub Release; manual dispatch uploads an artifact. The latest published milestone is `v0.3.2`.
 
 ## Contributing
 
