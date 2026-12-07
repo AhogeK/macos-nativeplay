@@ -216,7 +216,7 @@ swift test
 | Area | Role |
 |---|---|
 | `Sources/PS5Stream` | Session, decode, renderer, HUD, settings, audio, input, and controller feedback |
-| `Sources/FramePlanning` | Stream modes, frame planning, color, viewport scaling, and presentation policies |
+| `Sources/FramePlanning` | Stream modes, frame planning, color, viewport scaling, controller input policy, and presentation policies |
 | `Sources/RenderShaders` | Clear shader, SDR restoration, EWA Lanczos, FSR1 EASU/RCAS, and HDR/SDR transfer |
 | `Sources/CPS5` | chiaki-ng bridge |
 | `Sources/EnhancementProbe` | Offline super-resolution research executable; not part of the app |
