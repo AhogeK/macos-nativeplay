@@ -1,12 +1,18 @@
 # Active Context
 
-## Previous task (2026-12-02)
-
-Unit 1 busy-VT fallback and SDR 720p interpolation were rejected and reverted to `25d058c`:
-green flicker, 90 fps cap. The restored 1080p baseline logged `1920x1080`, `in/shown 120 fps`,
-`no_pend 0`, interpolation 15–27 ms. Do not reintroduce either path without a new measured contract.
-Patch and rejected plans: `.omp/report/ai-workflow/rollback/720p-unit1.patch`,
-`.omp/plans/frame-generation/sdr-frame-generation-jitter.md`, `.omp/plans/frame-generation/sdr-fps-regression.md`.
+## Current task (2026-12-08)
+- Touchpad contract: physical click sends touch immediately; bare static/jitter touch is suppressed;
+  only deliberate swipe beyond 0.25 normalized movement forwards a bare touch. `0c07f36` gated all
+  touches on click; the first fix overcorrected to all bare touches.
+- TDD: `TouchpadGestureTrackerTests` plus `TouchpadForwardingTests`; pure mapping/tracker in
+  `DualSenseTouchInput.swift`, wired through `Input.swift`. Full suite and app build pass.
+- Veyra research sealed in `.omp/research/frame-generation/veyra-nrvideo-apple/report.md`; color-only 60→120 cannot
+  guarantee no hollow, so midpoint 0.5 stays the smoothness-first baseline.
+- Historical rollback: Unit 1 busy-VT and SDR 720p were reverted to `25d058c` after green flicker and 90 fps cap.
+- Restored 1080p baseline: `in/shown 120 fps`, `no_pend 0`, FI 15–27 ms. Do not retry without a measured contract.
+- Rejected patch: `.omp/report/ai-workflow/rollback/720p-unit1.patch`.
+- Rejected plans: `.omp/plans/frame-generation/sdr-frame-generation-jitter.md` and
+  `.omp/plans/frame-generation/sdr-fps-regression.md`.
 
 ## Current task: 1080p restoration
 
@@ -183,18 +189,12 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   `.omp/report/renderer-latency/low-latency-phase0-instrumentation.md`.
 - Phase 0 baseline: window Low latency decoded→present p50 `2.84 ms`; fullscreen VSync+FG
   GPU→present p50 `7.72 ms`; SDR `420v`, restoration off, CAS 0. Initial deadlock was fixed.
-- Isolated VT LLFI probe complete: 1080p is `14.1–14.3 ms` p50 across raw/resolved attributes,
-  decoder/copy buffers, completion/Metal APIs, and QoS variants; 720p is about `3.9 ms`.
-  API variants did not explain the App's extra cost; render contention remains unconfirmed.
-- Route 2 Apple optical-flow full-chain probe failed `p95 <= 5 ms`: best p50 `7.03 ms`, p95 around
-  `20 ms`; downsample/warp are cheap. Three-way visual strips exist, but `scene4-motion` has no HUD.
-- Route 2 handwritten STOP was a false negative: 4 implementation bugs found. Fixes are in the
-  probe but corrected compute/visual rerun is still pending; do not treat the old visual STOP as final.
-- Route 1 tail: Low-latency p95 and steady fallback are presentation/VSync alignment, not network.
-- High-buffer Path A LLFI is STOP: first matrix `16.88–17.90 ms/frame`, corrected matrix
-  `14.21–15.02 ms`, and 3000-frame matrix `12.68–21.49 ms`; cadence confirmed but gate unstable.
-- High-buffer VTFRC STOPPED; Step 1 visually passed, Step 2A reverted; pair pacer midpoint 0.5 mandatory.
-- develop a75f8c0 pushed; master ac0a67b picked 5f1d5e2, 6ba0d42, a75f8c0.
-- v0.3.0 shipped dynamic scaling + FSR1; no banding, GPU p95 2.89 ms, gap 8.3, FI delta unisolated.
-- HDR accepted: FSR luma-shoulder + dither; residual softness is composited-UI limit; README badge pinned to v0.3.1.
+- VT LLFI probe: 1080p p50 `14.1–14.3 ms`, 720p `3.9 ms`; API variants did not explain App cost.
+- Route 2 Apple flow full chain failed `p95 <= 5 ms` (best p50 `7.03 ms`); handwritten STOP was a
+  false negative pending rerun; Route 1 tail is presentation/VSync alignment.
+- High-buffer LLFI/VTFRC STOPPED; pair pacer midpoint 0.5 mandatory.
+- develop a75f8c0 pushed; master ac0a67b picked 5f1d5e2, 6ba0d42, a75f8c0; v0.3.0 shipped
+  dynamic scaling + FSR1 with 2.89 ms GPU p95.
+- Strict 120/no-hollow guarantee unavailable; midpoint LLFI stays bounded tradeoff.
+  Veyra report: `.omp/research/frame-generation/veyra-nrvideo-apple/report.md`.
 - v0.3.1 pushed: develop b64d62b/a6acbc2/12544dc/b8afc95; master 35c0396/c92bbbd/aebdb90; tag v0.3.1.

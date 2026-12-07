@@ -38,3 +38,20 @@ truth for the tested build.
 - Do not reintroduce a reduced-resolution VT path or a real-frame cooldown without a new
   measured contract and a real-display artifact check.
 - Rejected patch: `.omp/report/ai-workflow/rollback/720p-unit1.patch`.
+
+## Strict guarantee boundary
+
+A strict no-hollow 120fps promise is not derivable from two 1080p60 color frames. Native 120 source or renderer-side
+depth, dense motion vectors, and UI buffers are required; midpoint LLFI remains a bounded tradeoff, not a guarantee.
+
+## Veyra research boundary
+
+- Veyra's portable value is policy: deadline-aware pacing, typed frame trace, confidence/admission,
+  honest fallback, and static-UI repair. Its GPLv3/AGPL/proprietary runtime and Windows
+  D3D12/CUDA/DirectML backends are not a code port.
+- Apple replacement is input-limited: VT LLFI uses two color frames; MetalFX frame interpolation needs
+  renderer-supplied color, motion, depth, camera data and optional separated UI texture. Remote Play
+  provides none of those renderer buffers.
+- Keep midpoint 0.5 as the smoothness-first baseline. A new artifact experiment must preserve
+  unique-picture count and `8.3/8.3/8.3` present cadence; do not silently restore phase shift or
+  real-only bypass.

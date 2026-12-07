@@ -192,9 +192,9 @@ version.
 - HDR FSR now analyzes in perceptual shoulder domain; inverse returns to PQ before tone mapping.
 - Verification: 165+17 tests pass, release build 0 warnings; same-scene HDR/SDR visual A/B still pending.
 - Deep research: .omp/research/hdr-pipeline/chiaki-ng-hdr-upscaling/report.md; chiaki-ng is EWA/FSR options.
-- HDR A/B reverted after user compared against pre-research baseline; baseline rebuilt and tests pass.
-- Deep HDR research: .omp/research/hdr-pipeline/hdr-quality-toward-sdr/report.md; EWA-AR first candidate.
-- HDR EWA sharp candidate rejected for visible font mosaic.
-- HDR FSR luma-shoulder candidate built after EWA sharp rejection; tests and release build pass.
-- HDR FSR luma-shoulder accepted by user; minor residual font softness left as source/UI compositing limit.
-- Release sync: v0.3.1 pushed; non-AI picked to master; README CI badge pinned to v0.3.1.
+- HDR FSR luma-shoulder accepted; residual font softness remains a source/UI compositing limit;
+  EWA sharp was rejected for mosaic.
+- 120/no-hollow strict guarantee unavailable; Veyra report:
+  `.omp/research/frame-generation/veyra-nrvideo-apple/report.md`.
+- Touchpad gesture contract fixed: click immediate, static/small touch suppressed, deliberate swipe
+  forwarded after threshold; tests and app build pass, user A/B pending.
