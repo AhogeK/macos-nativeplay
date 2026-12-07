@@ -1,6 +1,7 @@
 // Controller (and fallback keyboard) input -> PS5 controller state.
 
 import CPS5
+import FramePlanning
 import GameController
 import QuartzCore
 
@@ -10,6 +11,7 @@ final class Input {
     private var keyButtons: UInt32 = 0
     private var hidPS = false
     private var hidTouchpad = false
+    private var touchpadGesture = TouchpadGestureTracker()
     private var rawSticks: RawSticks?
     private var observers: [NSObjectProtocol] = []
     private var motionTimer: Timer?
@@ -215,20 +217,15 @@ final class Input {
         }
 
         if let ds = pad as? GCDualSenseGamepad {
-            // GameController reports each finger as -1...1 with (0, 0) meaning no finger.
-            func touch(_ p: GCControllerDirectionPad) -> (Bool, UInt16, UInt16) {
-                let x = p.xAxis.value, y = p.yAxis.value
-                let active = x != 0 || y != 0
-                return (active, UInt16((x + 1) / 2 * 1919), UInt16((1 - y) / 2 * 1079))
-            }
-            let t0 = touch(ds.touchpadPrimary), t1 = touch(ds.touchpadSecondary)
-            // Some PS5 titles open the touchpad UI for a bare surface contact over Remote
-            // Play, while a directly connected controller only reacts to the click. Forward
-            // touch points only while the physical touchpad button is down.
-            let clicked = hidTouchpad
-            s.touch_active = clicked ? (t0.0, t1.0) : (false, false)
-            s.touch_x = clicked ? (t0.1, t1.1) : (0, 0)
-            s.touch_y = clicked ? (t0.2, t1.2) : (0, 0)
+            let contacts = touchpadGesture.update(
+                primaryX: ds.touchpadPrimary.xAxis.value,
+                primaryY: ds.touchpadPrimary.yAxis.value,
+                secondaryX: ds.touchpadSecondary.xAxis.value,
+                secondaryY: ds.touchpadSecondary.yAxis.value,
+                physicalClickDown: hidTouchpad)
+            s.touch_active = contacts.active
+            s.touch_x = contacts.x
+            s.touch_y = contacts.y
         } else if let ds4 = pad as? GCDualShockGamepad {
             set(ds4.touchpadButton.isPressed, PS_BTN_TOUCHPAD)
         }
