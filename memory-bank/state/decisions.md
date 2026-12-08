@@ -122,6 +122,17 @@ README and the settings note use the same level names and keyboard behavior.
 guard and local pre-commit hook now fail any mixed commit. Repair the history and sync public
 changes only; keep AI reports, plans, scripts, and memory on `develop`.
 
+## 2026-12-08 · CAS is internal telemetry state
+
+The renderer passes `render.x = 0` in both present paths and the shader only runs CAS above
+`0.001`, so a stored CAS level cannot change the rendered image. Do not rewire it into the render
+path on a UI-label fix. The user-facing row and `C` shortcut are removed because they only changed
+recorded state. Persistence keys and level names remain internal. Any future visual CAS change needs
+its own measured A/B gate because earlier CAS work showed weak visual gain and higher GPU cost.
+
+Settings popups open below their button through `BelowPopUpButton` and `SettingsSurfacePolicy`;
+AppKit default selected-item alignment could cover the row above.
+
 ## 2026-12-04 · Approve revised Gate A only
 
 The AI perceptual path may proceed only through Gate A: full 1920x1080 graph timing on MPSGraph and

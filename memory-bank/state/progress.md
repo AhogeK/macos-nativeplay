@@ -169,13 +169,11 @@ Milestone baseline for explicit stream modes, SDR/HDR paths, 1440p/4K upscaling,
 - develop `a75f8c0` pushed; master `ac0a67b` picked `5f1d5e2`, `6ba0d42`, `a75f8c0` only.
 
 ## Planned versions
-
 - `v0.3.0`: dynamic viewport scaling, SDR FSR1 upscale, HDR EWA upscale, and final-pass dither.
 - `v0.4.0`: Phase 2 independent GPU compute path.
 - `v1.0.0`: after full real-console validation.
 
 ## Rule
-
 A version entry records delivered outcome, not every intermediate edit. Verify against git history before citing a
 version.
 - Dynamic viewport scaling replaced fixed OutputResolution tiers with exact backing-pixel drawables
@@ -198,3 +196,5 @@ version.
   `.omp/research/frame-generation/veyra-nrvideo-apple/report.md`.
 - Touchpad gesture contract fixed: click immediate, static/small touch suppressed, deliberate swipe
   forwarded after threshold; tests and app build pass, user A/B pending.
+- CAS levels are telemetry only and leave the image unchanged. The settings row and `C` key are
+  removed; README and memory state the internal-only role. Popup menus open below their button.

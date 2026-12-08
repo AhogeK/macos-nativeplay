@@ -1,9 +1,13 @@
 # Active Context
 
+- 2026-12-08: CAS is telemetry only. `Renderer.swift` passes `render.x = 0`; stored levels cannot
+  change the image. The user-facing CAS row and `C` shortcut are removed; persistence keys and level
+  names remain internal. Settings popups now open below their button via `BelowPopUpButton`.
+  Version comes from the latest `v*` tag, so no source version bump on develop.
+
 ## Current task (2026-12-08)
-- Touchpad contract: physical click sends touch immediately; bare static/jitter touch is suppressed;
-  only deliberate swipe beyond 0.25 normalized movement forwards a bare touch. `0c07f36` gated all
-  touches on click; the first fix overcorrected to all bare touches.
+- Touchpad: physical click sends touch immediately; bare static/jitter touch is suppressed; only
+  deliberate swipe past 0.25 forwards a bare touch. `0c07f36` gated all touches on click; reverted.
 - TDD: `TouchpadGestureTrackerTests` plus `TouchpadForwardingTests`; pure mapping/tracker in
   `DualSenseTouchInput.swift`, wired through `Input.swift`. Full suite and app build pass.
 - Veyra research sealed in `.omp/research/frame-generation/veyra-nrvideo-apple/report.md`; color-only 60→120 cannot
@@ -15,13 +19,10 @@
   `.omp/plans/frame-generation/sdr-fps-regression.md`.
 
 ## Current task: 1080p restoration
-
 Plan: `.omp/plans/restoration/1080p-restoration.md`; design: `.omp/design/restoration/1080p-restoration-design.md`.
 Phase A starts with Gate 0, not with a filter.
-
 Current validation scope is the 1080p60 SDR source path only. HDR, output resolution (1440p/4K),
 and 120 Hz frame generation are deferred to later rework and must not be mixed into Gate A.
-
 - Task 1 implements `FramePacketStats`, per-packet NAL/IRAP/IDR stats in `HEVCDecoder`,
   `FrameDump.armSequence`, `packets.jsonl`, and `--dump-sequence` on `develop`.
 - Four real SDR Gate 0 sequences were captured (HUD/text, saturated UI, dark gradient, motion);
@@ -61,7 +62,6 @@ and 120 Hz frame generation are deferred to later rework and must not be mixed i
   Phase A is closed. The explicit CAS option below is the current uncommitted change.
 
 ## AI engineering direction
-
 - `develop` is the working branch; `master` receives only cherry-picked non-AI commits.
 - `AGENTS.md` is the behavior contract; product facts belong in `memory-bank/domains/`.
 - Raw evidence belongs in category-first `.omp/report/<category>/<topic>/`; durable conclusions belong in domain packs.
