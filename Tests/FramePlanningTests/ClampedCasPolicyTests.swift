@@ -91,10 +91,10 @@ final class ClampedCasPolicyTests: XCTestCase {
         XCTAssertEqual(state.lastNonZeroLevel, .medium)
     }
 
-    func testStateNotesDescribeTheVisibleCTarget() {
+    func testStateNotesSayTelemetryOnlyDoesNotChangeTheImage() {
         let off = ClampedCasState()
         let active = ClampedCasState(level: .medium)
-        XCTAssertEqual(off.note, "Clamped CAS Off · RCAS active in SDR upscale")
-        XCTAssertEqual(active.note, "Clamped CAS Medium stored · RCAS active in SDR upscale")
+        XCTAssertEqual(off.note, "Clamped CAS Off · telemetry only · image unchanged")
+        XCTAssertEqual(active.note, "Clamped CAS Medium · telemetry only · image unchanged")
     }
 }
