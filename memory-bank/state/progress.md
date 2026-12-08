@@ -196,5 +196,5 @@ version.
   `.omp/research/frame-generation/veyra-nrvideo-apple/report.md`.
 - Touchpad gesture contract fixed: click immediate, static/small touch suppressed, deliberate swipe
   forwarded after threshold; tests and app build pass, user A/B pending.
-- CAS levels are telemetry only and leave the image unchanged. The settings row and `C` key are
-  removed; README and memory state the internal-only role. Popup menus open below their button.
+- v0.3.3: CAS control removed, popup occlusion fixed; develop bf0a9d4 and master 08a54cd pushed,
+  tag v0.3.3 created on master with only public commits picked.

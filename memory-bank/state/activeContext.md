@@ -3,7 +3,7 @@
 - 2026-12-08: CAS is telemetry only. `Renderer.swift` passes `render.x = 0`; stored levels cannot
   change the image. The user-facing CAS row and `C` shortcut are removed; persistence keys and level
   names remain internal. Settings popups now open below their button via `BelowPopUpButton`.
-  Version comes from the latest `v*` tag, so no source version bump on develop.
+  README declares v0.3.3; the tag is created on master after public commits are picked.
 
 ## Current task (2026-12-08)
 - Touchpad: physical click sends touch immediately; bare static/jitter touch is suppressed; only
