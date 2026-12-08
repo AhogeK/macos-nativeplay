@@ -31,7 +31,7 @@ public enum ClampedCasLevel: String, CaseIterable, Sendable {
     }
 }
 
-/// Persisted current level and the last non-zero level used by the C shortcut.
+/// Persisted current level and the last non-zero level retained for internal telemetry.
 public struct ClampedCasState: Equatable, Sendable {
     public private(set) var level: ClampedCasLevel
     public private(set) var lastNonZeroLevel: ClampedCasLevel
@@ -59,9 +59,7 @@ public struct ClampedCasState: Equatable, Sendable {
     }
 
     public var note: String {
-        level == .off
-            ? "Clamped CAS Off · RCAS active in SDR upscale"
-            : "Clamped CAS \(level.label) stored · RCAS active in SDR upscale"
+        "Clamped CAS \(level.label) · telemetry only · image unchanged"
     }
 }
 

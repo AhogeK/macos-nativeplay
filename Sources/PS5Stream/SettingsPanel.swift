@@ -1,7 +1,15 @@
-// The settings surface: stream readout, viewport scaling, restoration, latency, CAS, HUD, audio and controller.
+// The settings surface: stream readout, viewport scaling, restoration, latency, HUD, audio and controller.
 
 import AppKit
 import FramePlanning
+
+private final class BelowPopUpButton: NSPopUpButton {
+    override func mouseDown(with event: NSEvent) {
+        guard let menu else { return }
+        let y = SettingsSurfacePolicy.popupMenuOriginY(forButtonMaxY: Double(bounds.maxY))
+        _ = menu.popUp(positioning: nil, at: NSPoint(x: 0, y: CGFloat(y)), in: self)
+    }
+}
 
 final class SettingsPanel: NSVisualEffectView {
     private weak var renderView: RenderView?
@@ -9,8 +17,7 @@ final class SettingsPanel: NSVisualEffectView {
     var toggleMic: (() -> Void)?
     var audioVolume: (() -> Float?)?
     var setAudioVolume: ((Float) -> Void)?
-
-    private let restoration = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let restoration = BelowPopUpButton(frame: .zero, pullsDown: false)
     private let hud = NSButton(checkboxWithTitle: "Performance HUD", target: nil, action: nil)
     private let hudOpacity = NSSlider(value: 0.45, minValue: 0.1, maxValue: 1, target: nil, action: nil)
     private let hudNote = NSTextField(labelWithString: "")
@@ -19,17 +26,13 @@ final class SettingsPanel: NSVisualEffectView {
     private let mic = NSButton(checkboxWithTitle: "Microphone", target: nil, action: nil)
     private let vibration = NSSlider(value: 0.2, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let vibrationNote = NSTextField(labelWithString: "")
-    private let mode = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let mode = BelowPopUpButton(frame: .zero, pullsDown: false)
     private let modeNote = NSTextField(labelWithString: "")
     private let stream = NSTextField(labelWithString: "1080p60 · SDR")
-    private let scalingMode = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let casLevel = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let casLevelNote = NSTextField(labelWithString: "")
-    private var casLevelRow: NSView?
+    private let scalingMode = BelowPopUpButton(frame: .zero, pullsDown: false)
     private let reset = NSButton(title: "Reset to defaults", target: nil, action: nil)
     private var trackingMenus = Set<ObjectIdentifier>()
     private var menuObservers: [NSObjectProtocol] = []
-
     init(renderView: RenderView) {
         self.renderView = renderView
         super.init(frame: .zero)
@@ -66,7 +69,7 @@ final class SettingsPanel: NSVisualEffectView {
         let header = NSStackView(views: [title, hint, NSView(), close])
         header.alignment = .firstBaseline
 
-        for note in [hudNote, volumeNote, vibrationNote, modeNote, casLevelNote] {
+        for note in [hudNote, volumeNote, vibrationNote, modeNote] {
             note.font = .systemFont(ofSize: 11)
             note.textColor = .secondaryLabelColor
             note.maximumNumberOfLines = 2
@@ -85,9 +88,6 @@ final class SettingsPanel: NSVisualEffectView {
         restoration.addItems(withTitles: RestorationMode.displayCases.map(\.label))
         restoration.target = self
         restoration.action = #selector(restorationChanged)
-        casLevel.addItems(withTitles: ClampedCasLevel.allCases.map(\.label))
-        casLevel.target = self
-        casLevel.action = #selector(casLevelChanged)
 
 
         reset.bezelStyle = .rounded
@@ -128,15 +128,12 @@ final class SettingsPanel: NSVisualEffectView {
             return r
         }
 
-        let casLevelRow = row("CAS", casLevel, casLevelNote)
-        self.casLevelRow = casLevelRow
         let stack = NSStackView(views: [
             header,
             row("Stream", stream),
             row("Restoration", restoration),
             row("Mode", mode, modeNote),
             row("Scaling", scalingMode),
-            casLevelRow,
             row("Monitor", hud, hudOpacity, hudNote),
             row("Audio", volume, volumeNote, mic),
             row("Controller", vibration, vibrationNote),
@@ -177,10 +174,6 @@ final class SettingsPanel: NSVisualEffectView {
         if let index = ScalingMode.allCases.firstIndex(of: v.viewportMode) {
             setPopupSelection(scalingMode, index: index)
         }
-        if let index = ClampedCasLevel.allCases.firstIndex(of: v.clampedCasLevel) {
-            setPopupSelection(casLevel, index: index)
-        }
-        casLevelNote.stringValue = v.clampedCasNote
 
         let level = audioVolume?() ?? 1
         volume.floatValue = level
@@ -220,12 +213,6 @@ final class SettingsPanel: NSVisualEffectView {
     }
 
 
-    @objc private func casLevelChanged() {
-        let levels = ClampedCasLevel.allCases
-        let index = min(max(casLevel.indexOfSelectedItem, 0), levels.count - 1)
-        renderView?.setClampedCasLevel(levels[index])
-        done()
-    }
 
     @objc private func resetToDefaults() {
         renderView?.resetSettings()

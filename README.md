@@ -85,7 +85,7 @@ The Clear shader converts YCbCr to RGB at source resolution. SDR output uses FSR
 
 Restoration is `Off` or `Classic`. Classic is an SDR-only luma pass with a 3×3 bilateral step and a grainless wide-tap deband. It is off for new profiles, migrates old `cleanup=true` settings to Classic, and is bypassed for 10-bit HDR. Neural is not available in the runtime app.
 
-The `CAS` popup stores Off, Low, Medium, or High for the Native Classic SDR path. The SDR upscale itself uses fixed RCAS sharpness `0`; the stored level is reported in telemetry.
+The persisted CAS level is intentionally not user-facing: both present paths pass zero strength, so it cannot change the rendered image. SDR output uses fixed RCAS sharpness `0`.
 
 ## Controls
 
@@ -97,19 +97,17 @@ Press **S** or **⌘,** to open settings.
 | **Restoration** | `Off` or `Classic`; Neural is not available |
 | **Mode** | `VSync 60`, `Low latency`, or `Frame generation 60→120` |
 | **Scaling** | `Fit`, `Zoom`, or `Stretch` |
-| **CAS** | `Off`, `Low`, `Medium`, or `High` |
 | **Monitor** | Performance HUD checkbox and opacity slider |
 | **Audio** | Stream volume and microphone checkbox |
 | **Controller** | DualSense vibration strength |
 | **Reset** | Restore defaults |
 
-Defaults: VSync, Fit scaling, Restoration Off, CAS Off with Medium as the last non-zero level, HUD on at 0.35 opacity, volume 1.0, and vibration 0.2.
+Defaults: VSync, Fit scaling, Restoration Off, HUD on at 0.35 opacity, volume 1.0, and vibration 0.2.
 
 | Key | Action |
 |---|---|
 | `S` / `⌘,` | Show or hide settings |
 | `D` | Toggle Restoration between `Off` and `Classic` |
-| `C` | Toggle CAS between `Off` and the last non-zero level |
 | `V` | Arm the next decoded-frame dump |
 | `M` | Toggle microphone |
 | `⌃⌘F` | Toggle full screen |

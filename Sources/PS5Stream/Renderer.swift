@@ -87,16 +87,6 @@ final class RenderView: NSView {
     private static let initialSettings = UserDefaults.standard.dictionaryRepresentation()
     private(set) var viewportMode = SettingsMigration.viewportMode(from: initialSettings)
     private var casState = ClampedCasState()
-    var clampedCasLevel: ClampedCasLevel {
-        lock.lock()
-        defer { lock.unlock() }
-        return casState.level
-    }
-    var clampedCasNote: String {
-        lock.lock()
-        defer { lock.unlock() }
-        return casState.note
-    }
     private var settingsGeneration = 0
     private var displayLink: CADisplayLink?
     private var activity: NSObjectProtocol?
@@ -733,36 +723,6 @@ final class RenderView: NSView {
     }
 
 
-    /// Persist the selected CAS level and remember non-zero choices for the C shortcut.
-    func setClampedCasLevel(_ level: ClampedCasLevel) {
-        lock.lock()
-        let before = casState
-        casState.setLevel(level)
-        let changed = before != casState
-        let current = casState.storedStrength
-        let last = casState.lastNonZeroLevel.strength
-        lock.unlock()
-        guard changed else { return }
-        UserDefaults.standard.set(current, forKey: "clampedCasStrength")
-        UserDefaults.standard.set(last, forKey: "clampedCasLastStrength")
-        print(String(format: "render: CAS level %@ strength %.2f", level.label, current))
-        onSettingsChanged?()
-    }
-
-    /// C toggles Off to the last non-zero level, or back to Off; both states persist.
-    func toggleClampedCas() {
-        lock.lock()
-        casState.toggleLevel()
-        let level = casState.level
-        let current = casState.storedStrength
-        let last = casState.lastNonZeroLevel.strength
-        lock.unlock()
-        UserDefaults.standard.set(current, forKey: "clampedCasStrength")
-        UserDefaults.standard.set(last, forKey: "clampedCasLastStrength")
-        print(String(format: "render: CAS level %@ strength %.2f", level.label, current))
-        onSettingsChanged?()
-    }
-
     private func resetClampedCas() {
         lock.lock()
         let before = casState
@@ -1156,7 +1116,6 @@ final class RenderView: NSView {
         let cmd = event.modifierFlags.contains(.command)
         switch event.charactersIgnoringModifiers {
         case "d" where !cmd: setRestorationMode(cleanup ? .off : .classic)
-        case "c" where !cmd: toggleClampedCas()
         case "v" where !cmd: armFrameDump()
         case "s" where !cmd: onToggleSettings?()
         case "q" where cmd: NSApp.terminate(nil)
